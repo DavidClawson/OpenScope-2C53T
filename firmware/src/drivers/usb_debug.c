@@ -42,6 +42,7 @@
 #define DEBUG_SHELL_RTT_ONLY 0
 #endif
 #include "scope_trigger.h"
+#include "mcu_cal.h"
 #include "fpga.h"
 #include "acq_gate.h"
 #include "lcd.h"
@@ -2158,6 +2159,21 @@ static void cmd_cal_status(void)
                          (unsigned long)r.backup_src_addr);
         usb_debug_printf("match : %s\r\n", r.match ? "yes (live == backup)"
                                                    : "NO (live differs from backup)");
+    }
+}
+
+static void cmd_cal_offset(void)
+{
+    switch (mcu_cal_status()) {
+    case MCU_CAL_OK:
+        usb_send_str("offset cal source: FACTORY page 0x08006000 (per-device)\r\n");
+        break;
+    case MCU_CAL_NO_PAGE:
+        usb_send_str("offset cal source: PLACEHOLDER (page signature != 0x55/0xAA)\r\n");
+        break;
+    case MCU_CAL_NO_TABLE:
+        usb_send_str("offset cal source: PLACEHOLDER (sentinel: stock rewrote defaults)\r\n");
+        break;
     }
 }
 
@@ -8551,6 +8567,8 @@ static const shell_cmd_t shell_cmds[] = {
           "flash diag                      W25Q SR1/SR2/SR3 + WEL-latch check\r\n"),
     CMD_V("cal status", cmd_cal_status, SC_EXACT,
           "cal status                      Factory-cal page + W25Q backup state\r\n"),
+    CMD_V("cal offset", cmd_cal_offset, SC_EXACT,
+          "cal offset                      Offset-DAC cal source (factory page vs placeholder)\r\n"),
     CMD_V("cal backup", cmd_cal_backup, SC_EXACT,
           "cal backup                      Copy MCU factory-cal page to W25Q (safe)\r\n"),
     CMD_A("cal restore", cmd_cal_restore, SC_NEEDARGS,
