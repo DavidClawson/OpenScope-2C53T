@@ -3145,3 +3145,15 @@ void draw_waterfall_screen(void)
 }
 
 #endif /* FEATURE_FFT */
+
+/*
+ * Throttled badge refresh, called from the display task (main.c) at a low
+ * fixed rate -- NOT from the capture-rate compositor (see the 2026-08-14
+ * warning in scope_ui_draw_waveform_area). Same code a full repaint runs, so
+ * the badges show what a repaint would; the caller gates on a new committed
+ * frame so a settled screen is not re-measured.
+ */
+void scope_ui_badges_refresh(void)
+{
+    draw_measurement_badges(scope_state_get(), theme_get());
+}

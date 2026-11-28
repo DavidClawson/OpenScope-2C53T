@@ -654,6 +654,30 @@ static void vDisplayTask(void *pvParameters)
                     g_mask_slot_epoch = me;
                 }
             }
+#ifndef EMULATOR_BUILD
+            /* Measurement badges: refresh at most every 250 ms, only when a
+             * new capture has been committed, never on a heartbeat frame.
+             * The 2026-08-14 attempt ran this at the capture rate from the
+             * compositor and stalled acquisition; this is ~4 Hz, and it is
+             * the same work every full repaint already does. */
+            {
+                static uint32_t g_badge_gen;
+                const uint32_t gen = fpga_acq_frame_generation();
+#ifdef FEATURE_FFT
+                const bool badge_view = (scope_view == SCOPE_VIEW_TIME);
+#else
+                const bool badge_view = true;
+#endif
+                if (badge_view && ss_anim->running
+                    && (frame % 5) == 2 && (frame % 7) != 0
+                    && (frame - scope_entered_frame) >= 10
+                    && (gen & 1u) == 0u && gen != g_badge_gen
+                    && fpga_data_ready() && !scope_popup_active()) {
+                    scope_ui_badges_refresh();
+                    g_badge_gen = gen;
+                }
+            }
+#endif
             if (ss_anim->running) {
                 /* ── Scope heartbeat / acquisition re-arm ───────────
                  * Keep the existing warmup and cadence for now, but use the
