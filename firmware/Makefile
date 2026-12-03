@@ -497,6 +497,17 @@ $(BUILD_DIR)/test_meter_data: tests/test_meter_data.c src/drivers/meter_data.c s
 test-meter-data: $(BUILD_DIR)/test_meter_data
 	$<
 
+# The decoder against stock V1.2.0's own readings: frames one retail unit's
+# meter chip sent, each with what stock had on screen for it. See
+# tests/test_meter_stock_corpus.c and the fixture's header for where they
+# come from.
+$(BUILD_DIR)/test_meter_stock_corpus: tests/test_meter_stock_corpus.c tests/fixtures/meter_stock_frames.h src/drivers/meter_data.c src/drivers/meter_data.h src/drivers/fpga_meter_plan.c src/drivers/fpga_meter_plan.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -DMETER_DATA_HOST_TESTS -Isrc/drivers -Itests $< src/drivers/meter_data.c src/drivers/fpga_meter_plan.c -lm -pthread -o $@
+
+.PHONY: test-meter-stock-corpus
+test-meter-stock-corpus: $(BUILD_DIR)/test_meter_stock_corpus
+	$<
+
 $(BUILD_DIR)/test_meter_auto: tests/test_meter_auto.c src/drivers/meter_auto.c src/drivers/meter_auto.h src/drivers/meter_data.h src/drivers/fpga_meter_plan.c src/drivers/fpga_meter_plan.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/drivers $< src/drivers/meter_auto.c src/drivers/fpga_meter_plan.c -lm -o $@
 
