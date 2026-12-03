@@ -1717,8 +1717,11 @@ void meter_data_process_frame(const volatile uint8_t *frame, uint8_t submode)
      * probes read as " 0.17" on unit #2 and " 0.14" on unit #1, which is lead
      * resistance, not 0.5 Ohm). Measured on both units, EXP-27 / EXP-205:
      *
-     *   frame[7] & 0x04           upper band: digits are hundreds of ohms and
-     *                             carry no point ("2978" -> 297.8 kOhm)
+     *   frame[7] & 0x04           upper band, no point in the digits. With
+     *                             frame[8] bit 7 they are hundreds of ohms
+     *                             ("2978" -> 297.8 kOhm); without it they are
+     *                             kilohms, which stock writes as megaohms
+     *                             with three decimals ("3006" -> 3.006 MOhm)
      *   a point in the frame      the text as shown; frame[6] upper nibble 4
      *                             is the kOhm regime ("9.924" -> 9.924 kOhm),
      *                             otherwise ohms (" 0.17" -> 0.17 Ohm)
@@ -1733,7 +1736,16 @@ void meter_data_process_frame(const volatile uint8_t *frame, uint8_t submode)
         char *s = r->display_str;
         bool kohm_regime = (flags & 0xF0U) == 0x40U;
 
-        if (status & 0x04U) {
+        if ((status & 0x04U) && !(frame[8] & 0x80U)) {
+            /* The megaohm range above 2 MOhm. Measured 2026-12-03 on a stock
+             * unit with 1 MOhm resistors in series, in Resistance and in
+             * Automatic: three sent 3006 (stock 3.006 MOhm, a Brymen BM869s
+             * 3.0064 MOhm) and five sent 5004 (stock 5.004, the Brymen
+             * 5.0290). Read as hundreds of ohms they came out a tenth:
+             * 300.6 and 500.4 kOhm. */
+            format_5digit(r, 3);
+            r->unit_suffix = "MOhm";
+        } else if (status & 0x04U) {
             float kohm = (float)r->bcd_value * 0.1f;
             r->value = kohm;
             r->unit_suffix = "kOhm";
