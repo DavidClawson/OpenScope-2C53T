@@ -105,13 +105,24 @@ DOWN after it changed the frequency by 1.
 ## Held keys (2026-12-04)
 
 Each held by hand for about a second, one after another, and the mode `+0xF68` read
-after each. How long a key has to be held was not timed.
+after each.
 
 | Key held | Pressed in | `+0xF68` after it | From |
 |---|---|---|---|
 | MOVE | the oscilloscope | 1, the multimeter. The owner: it comes up in Automatic | by hand, 2026-12-04 |
 | SELECT | the multimeter | 2, the oscilloscope | by hand, 2026-12-04 |
 | TRIGGER | the oscilloscope | 3, the signal generator | by hand, 2026-12-04 |
+
+How long a key has to be held was timed on MENU the same day, by reading the key
+scan's own bytes about every 2 ms while the owner held it, twice
+([`menu_held.txt`](https://github.com/Metalaria/fnirsi-2c53t-link/blob/main/sessions/2026-12-04_held_key_scope_frequency/menu_held.txt)).
+While MENU is down the scan's word at `0x20002D56` has its bit 9 and the byte at
+`0x20002D61` counts, one every 10.0 ms. The click's counter `0x20002D67` is first read
+non-zero together with that count at 71, 700 ms after the count's first reading in one
+hold and 701 ms in the other; it reads 1 to 10 over the next 100 ms and then 0. The
+count went on to 108 and to 164, until the key was let go, and the click's counter did
+not start again. That is the 70 of the static notes at 10 ms a scan: 0.7 s, and one
+event for a hold. What the screen did in those two holds was not noted.
 
 ## The screen where the mode is chosen
 
@@ -144,8 +155,8 @@ the position of CH1, the trigger's channel, and not with CH2's.
 
 ## Not covered
 
-- A long press of any key but MENU, MOVE, SELECT and TRIGGER; MENU's only as the owner
-  saw it, and none of them timed.
+- A long press of any key but MENU, MOVE, SELECT and TRIGGER; what MENU's does only as
+  the owner saw it. Only MENU's hold was timed.
 - PRM in the multimeter in any function but DC Voltage.
 - The keys inside the panels that CH1, CH2, TRIGGER and PRM open, and the arrows with
   the cursors on (`+0x354` nibble 3).
