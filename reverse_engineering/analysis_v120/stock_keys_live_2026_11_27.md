@@ -27,6 +27,17 @@ presses are short unless said. The logs:
 [`sessions/2026-11-26_keys/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-11-26_keys)
 (the six `guided_*` files).
 
+Rows marked **by hand, 2026-12-04** are from a later session on the same unit: the owner
+pressed the key at the unit and the bytes were read over the link right after it
+([`sessions/2026-12-04_key_orders/before_flash.txt`](https://github.com/Metalaria/fnirsi-2c53t-link/blob/main/sessions/2026-12-04_key_orders/before_flash.txt)).
+The image on the unit that day was stock with the link's patch 8 and its options. Against
+stock, byte for byte, nothing differs in the handler of PRM (`0x0800D548` to
+`0x0800D6AB`), in those of MOVE and SELECT held (`0x0800E2F4` to `0x0800E4F3`), in the
+meter's task (`0x0803DAC0` to `0x0803E3F3`) or anywhere below `0x0800A9C2`, where
+`0x080098F2` is. In the handler of TRIGGER held (from `0x0800E4F4`) two bytes differ,
+at `0x0800E5F8` and `0x0800E5FC`: they set the row the generator's list of waveforms
+opens at.
+
 The key that this document calls **blue** is the one in the middle of the arrows.
 
 ## Multimeter
@@ -37,12 +48,36 @@ The key that this document calls **blue** is the one in the middle of the arrows
 | MOVE | The other variant of the entry, both ways: DC and AC voltage in entry 1 (`+0xF2E` 1 and 2, `+0xF36` 1 and 2), continuity and diode in entry 2 (`+0xF2E` 3 and 4, `+0xF36` 2 and 1) | keys |
 | AUTO | Back to entry 0, Automatic, from entry 1 and from entry 2 | keys |
 | blue | `+0xF3C` (HOLD) 0 to 1 | keys |
-| SELECT, TRIGGER, PRM, SAVE, CH1, CH2, UP, DOWN, MENU | Nothing | keys |
+| PRM | `+0xF3D` 0 to 1, and back to 0 at the next press: a relative reading (below). In the logs above it showed as nothing: `+0xF3D` is not among the bytes they read | by hand, 2026-12-04 |
+| SELECT, TRIGGER, SAVE, CH1, CH2, UP, DOWN, MENU | Nothing | keys |
 | MENU held a few seconds | The screen where the mode is chosen (below) | owner |
 
 Entering an entry with RIGHT or LEFT, the log has: entry 1 with function 1 (DC Voltage)
 and variant 1; entry 2 with function 3 (Continuity) and variant 2; entry 7 with function
 10 (Large DC current) and variant 1.
+
+### PRM: a relative reading (2026-12-04)
+
+In DC Voltage (entry 1), with a full-scale sine of 3.0 V at 400 Hz from the instrument's
+own generator on the leads:
+
+| | `+0xF3C`, `+0xF3D` | `+0xF38` | `+0xF30` | The owner, at the screen |
+|---|---|---|---|---|
+| Before | 0, 0 | 1 (V) | 1.5064 | not noted |
+| PRM | 0, 1 | 0 | not logged | The unit changes to mV; between -0.1000 and -0.3000 mV |
+| PRM again | 0, 0 | not read | not read | 1.5064 V |
+
+So `+0xF3D` is 1 while the relative reading is on, next to HOLD at `+0xF3C`. 0 is not
+among the codes [STATE_STRUCTURE.md](STATE_STRUCTURE.md) has for `+0xF38`; the three
+boxes' unit codes there have 0 for mV.
+
+From stock's code, and run in emulation on RAM of this unit, not read on the unit: the
+handler of PRM stores 1 in `+0xF3D`, copies the reading at `+0xF30` to `+0xF40` and
+zeroes `+0xF30`; with `+0xF3D` set, the handling of the meter chip's next frame leaves in
+`+0xF30` the reading less the float at `+0xF40` (`0x080098F2` reads both). On RAM showing
+9.199 V, PRM and then the same frame again left 0.0.
+
+Only DC Voltage, at that one input, was tried.
 
 ## Signal generator
 
@@ -66,6 +101,17 @@ edited.
 
 In one log of two the request for LEFT at level 2 was followed by no change, and UP and
 DOWN after it changed the frequency by 1.
+
+## Held keys (2026-12-04)
+
+Each held by hand for about a second, one after another, and the mode `+0xF68` read
+after each. How long a key has to be held was not timed.
+
+| Key held | Pressed in | `+0xF68` after it | From |
+|---|---|---|---|
+| MOVE | the oscilloscope | 1, the multimeter. The owner: it comes up in Automatic | by hand, 2026-12-04 |
+| SELECT | the multimeter | 2, the oscilloscope | by hand, 2026-12-04 |
+| TRIGGER | the oscilloscope | 3, the signal generator | by hand, 2026-12-04 |
 
 ## The screen where the mode is chosen
 
@@ -98,7 +144,9 @@ the position of CH1, the trigger's channel, and not with CH2's.
 
 ## Not covered
 
-- A long press of any key but MENU, and MENU's only as the owner saw it.
+- A long press of any key but MENU, MOVE, SELECT and TRIGGER; MENU's only as the owner
+  saw it, and none of them timed.
+- PRM in the multimeter in any function but DC Voltage.
 - The keys inside the panels that CH1, CH2, TRIGGER and PRM open, and the arrows with
   the cursors on (`+0x354` nibble 3).
 - The trigger on CH2.
