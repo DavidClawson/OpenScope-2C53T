@@ -136,11 +136,36 @@ python3 scripts/run_tests.py -k iap     # just the suites matching a substring
 
 **A skipped test is not a passing test.** Several suites skip when a local artifact
 is missing — the stock archive image (not redistributable) or a firmware binary you
-haven't built yet — and those skips remove real coverage. Build first
-(`make -C firmware`, `make -C firmware/bootloader`, and the `stage0` /
-`stock_dispatcher` / `bootloader_updater` / `high_layout_updater` targets) so the
-checks that inspect **built binaries** actually run. `--strict` is the honest setting
-when you're about to claim a change is verified.
+haven't built yet — and those skips remove real coverage. Provide these artifacts
+first so the checks that inspect **built binaries** actually run. `--strict` is the
+honest setting when you're about to claim a change is verified.
+
+To run every suite with no skips:
+
+1. Build the firmware targets. Build `bootloader` before `bootloader_updater`, because
+   the updater includes the bootloader binary.
+
+   ```bash
+   make -C firmware
+   make -C firmware/bootloader
+   make -C firmware/bootloader_updater
+   make -C firmware/high_layout_updater
+   make -C firmware/stock_dispatcher
+   make -C firmware/stage0
+   ```
+
+2. Put the stock V1.2.0 image at
+   `archive/2C53T Firmware V1.2.0/APP_2C53T_V1.2.0_251015.bin`. Get it from FNIRSI's
+   2C53T download page. Its SHA-256 is
+   `a17c5c35c97bb898f15672a1747bc1041d8ed507c16999ddba0d1e4e2ec0c760`. Do not commit
+   it. Add `/archive/2C53T Firmware V1.2.0/` to `.git/info/exclude`.
+
+3. Put the v0.4.0 release asset `openscope-2c53t-v0.4.0-coldtrace.bin` in a `bin/`
+   directory in a parent of the checkout (for example `../bin/`), or set
+   `OPENSCOPE_RELEASE_BIN` to its path. `test_ramfunc_isolated.py` uses it as the
+   known-bad case for issue #42.
+
+A `make clean` removes the build outputs, and the tests that read them skip again.
 
 This matters more than it sounds. In August 2026 a bootloader regression that would
 have NACKed half of every flash passed a clean build, the full suite and a manual
