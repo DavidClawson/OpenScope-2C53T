@@ -184,7 +184,15 @@ The `dfu-util` + `make flash-all` path above is what I use and test on macOS. Us
 
 ### Stock USB update channel — no case opening (macOS / Linux / Windows)
 
-Separate from the ROM DFU path above: the device's **stock bootloader** also accepts firmware over USB-C with the case closed. Hold **MENU + tap Power** to enter upgrade mode (LCD shows "firmware upgrade") — the device mounts a FAT12 drive named `IAP`. This is the first-flash route for `guest` images (README Path A); run the `caldump` image first.
+Separate from the ROM DFU path above: the device's **stock bootloader** also accepts firmware over USB-C with the case closed. To put the device in upgrade mode:
+
+1. Disconnect the USB cable.
+2. Hold **MENU** and tap **Power**. The LCD shows "firmware upgrade".
+3. Connect the USB cable. The device shows a FAT12 drive named `IAP`.
+
+If you connect the USB cable before you tap **Power**, the device does not start upgrade mode.
+
+This is the first-flash route for `guest` images (README Path A); run the `caldump` image first.
 
 > **If MENU + Power does nothing** (for example the app slot is half-written and the screen stays dark): keep USB attached, **hold MENU and press the pinhole reset**, and keep holding MENU for a few seconds. The bootloader checks MENU at reset, and on bench unit #1 this reached the `IAP` drive when MENU + Power from off did not (EXP-57, 2026-09-22). A half-written app slot like this is what the USB-staged `fwapply` installer leaves behind when it hangs: the v0.4.0 release build calls a flash-resident `memset` from a page it has just erased ([#42](https://github.com/DavidClawson/OpenScope-2C53T/issues/42); fixed from v0.4.1 by #45). Use the `IAP` drive, not USB staging, for a first flash. This is the channel for restoring the original FNIRSI firmware, or flashing an image without the HID bootloader.
 

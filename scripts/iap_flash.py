@@ -2,8 +2,9 @@
 """
 iap_flash — flash the FNIRSI 2C53T over its stock USB IAP (upgrade-mode) channel.
 
-The 2C53T's resident bootloader exposes a FAT12 "IAP" volume when you hold
-MENU + tap Power. Dropping an APP_*.bin onto it makes the bootloader flash and
+The 2C53T's resident bootloader exposes a FAT12 "IAP" volume in upgrade mode.
+To start upgrade mode, disconnect USB. Hold MENU and tap Power. Then connect
+USB. Dropping an APP_*.bin onto it makes the bootloader flash and
 reboot. On macOS, Finder drag-drop FAILS — the OS FAT driver mishandles the
 volume's 2048-byte logical sectors and litters AppleDouble (._*) junk the
 bootloader scans as firmware.
@@ -288,13 +289,14 @@ def print_device_status(d):
         return True
     if mode == "running":
         warn("Device is running normally (CDC), not in upgrade mode.")
-        info("Enter upgrade mode:  hold MENU + tap Power  (or pinhole reset while holding MENU).")
+        info("To start upgrade mode: disconnect USB. Hold MENU and tap Power. Connect USB.")
+        info("Or: hold MENU and push the pinhole reset.")
     elif mode == "romdfu":
         warn("Device is in ROM DFU mode (BOOT0+reset).")
         info("That's a different channel — use dfu-util / the first-time-setup path, not this tool.")
     else:
         err("No 2C53T detected over USB.")
-        info("Plug in via USB-C, then enter upgrade mode: hold MENU + tap Power.")
+        info("To start upgrade mode: disconnect USB. Hold MENU and tap Power. Connect USB.")
         info("On macOS: keep the ST-Link UNPLUGGED while in upgrade mode (it browns out USB power).")
     return False
 
@@ -576,9 +578,11 @@ def flash_image(dev, image):
 GUIDE = f"""{C.BOLD}FNIRSI 2C53T — flashing over the stock IAP (upgrade-mode) channel{C.RESET}
 
 {C.CYAN}1. Enter upgrade mode{C.RESET}
-   • Connect the device to this computer with USB-C.
+   • Disconnect the USB cable. If you connect USB first, MENU + Power does
+     not start upgrade mode.
    • Hold {C.BOLD}MENU{C.RESET} and tap {C.BOLD}Power{C.RESET}  (works even from a frozen app —
      the bootloader checks MENU at boot). The screen shows "firmware upgrade".
+   • Connect the device to this computer with the USB-C cable.
    • The device mounts a FAT12 volume named "{IAP_VOLUME_LABEL}".
 
 {C.CYAN}2. Flash{C.RESET}

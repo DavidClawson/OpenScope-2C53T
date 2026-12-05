@@ -162,10 +162,17 @@ Two kinds of backup, and only one of them restores:
 
 Steps, before you flash anything else:
 
-1. Enter upgrade mode: **MENU + tap Power**. The unit mounts a drive named `IAP`.
+1. Put the unit in upgrade mode:
+   1. Disconnect the USB cable.
+   2. Hold **MENU** and tap **Power**.
+   3. Connect the USB cable. The unit shows a drive named `IAP`.
 2. Flash the release asset `openscope-2c53t-v0.4.1-caldump.bin` (or the v0.4.0 one; they read the page identically) (`python3 scripts/iap_flash.py flash <path>`, or drag it onto the `IAP` drive on Windows). It is read-only: it writes nothing, it only reports the page.
 3. The unit reboots into it. Photograph the screen and write down the CRC32. If you can run PR #41's `caldump` and `mem read 0x08006000 1024`, save the 4096 bytes too — that is the copy you can restore from.
-4. Re-enter upgrade mode and flash the scope image.
+4. Re-enter upgrade mode and flash the scope image. The caldump image shows its pages in a loop and does not read the buttons. **Power** does not turn it off. To start upgrade mode from caldump:
+   1. Disconnect the USB cable.
+   2. Hold **MENU**.
+   3. Push the pinhole reset. Hold **MENU** for 2–3 seconds more.
+   4. Connect the USB cable. The unit shows a drive named `IAP`.
 
 To put your own page back later, enter ROM DFU (open case, BOOT0 + pinhole reset; see the [DFU Mode Guide](docs/dfu_mode_guide.md)) and run:
 
@@ -220,7 +227,7 @@ There are two ways in. They differ in whether you open the case and in what happ
 
 #### Path A: a guest image through the factory IAP (default; case closed; nothing erased)
 
-`make guest-coldtrace` and the release's `*-coldtrace.bin` link at `0x08007000` and run under FNIRSI's own bootloader. Hold **MENU + tap Power**, the unit mounts the `IAP` drive, and `scripts/iap_flash.py` writes the image ([Restoring Stock or Flashing via USB-C](#restoring-stock-or-flashing-via-usb-c-macos--linux)). The factory bootloader is never touched, so MENU + Power keeps working, and no step on this path can wipe it.
+`make guest-coldtrace` and the release's `*-coldtrace.bin` link at `0x08007000` and run under FNIRSI's own bootloader. Disconnect the USB cable. Hold **MENU** and tap **Power**. Then connect the USB cable. The unit shows the `IAP` drive, and `scripts/iap_flash.py` writes the image ([Restoring Stock or Flashing via USB-C](#restoring-stock-or-flashing-via-usb-c-macos--linux)). The factory bootloader is never touched, so MENU + Power keeps working, and no step on this path can wipe it.
 
 **You do not need ROM DFU if the unit has ever run FNIRSI's firmware.** The stock app sets EOPB0 = `0xFE` (224 KB SRAM) itself on its first boot (disassembly: [`stock_iap_bootloader.md`](reverse_engineering/analysis_v120/stock_iap_bootloader.md) §5A, guard at `0x1FFFF810`), and it cannot run in 96 KB mode: its initial stack pointer is `0x20036F90`. A unit that has ever booted stock therefore already has the byte. Checked on a pristine V1.4 (unit #3): the v0.4.0 `caldump` and `coldtrace` images booted through the IAP drive with no DFU step.
 
@@ -283,7 +290,13 @@ gesture.
 
 ### Restoring Stock or Flashing via USB-C (macOS & Linux)
 
-The device's **stock bootloader** also accepts firmware over USB-C — handy for restoring the original FNIRSI firmware or flashing without the HID bootloader. Hold **MENU + tap Power** to enter upgrade mode (the LCD shows "firmware upgrade"); the device mounts a FAT12 volume named `IAP`.
+The device's **stock bootloader** also accepts firmware over USB-C — handy for restoring the original FNIRSI firmware or flashing without the HID bootloader. To put the device in upgrade mode:
+
+1. Disconnect the USB cable.
+2. Hold **MENU** and tap **Power**. The LCD shows "firmware upgrade".
+3. Connect the USB cable. The device shows a FAT12 volume named `IAP`.
+
+If you connect the USB cable before you tap **Power**, the device does not start upgrade mode.
 
 > **macOS users:** do **not** drag-drop the `.bin` in Finder — macOS's FAT driver corrupts the write (the volume uses 2048-byte sectors and Finder adds AppleDouble `._` junk the bootloader misreads as firmware). Use the bundled flasher, which writes the device correctly:
 
