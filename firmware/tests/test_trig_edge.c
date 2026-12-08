@@ -10,7 +10,11 @@
  *     invisible by construction) must be refused, not guessed.
  * [7] what happens to a record of the other edge (trig_edge_show_wrong_edge):
  *     the rule, and a simulated AUTO loop in which every record is the other
- *     edge, with the old rule (always drop) as the negative control.
+ *     edge, with the old rule (always drop) as the negative control. The old
+ *     rule is modelled here (drop, fallback counted from the last handover),
+ *     not the old fpga.c code called, and nothing on the host exercises the
+ *     fpga.c wiring (the hook, the free-run commit, the counters): that part
+ *     is checked on hardware only.
  */
 #include <math.h>
 #include <stdio.h>
