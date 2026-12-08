@@ -59,7 +59,17 @@ volatile device_mode_t current_mode = MODE_OSCILLOSCOPE;
 #else
 volatile device_mode_t current_mode = MODE_MULTIMETER;
 #endif
-volatile startup_mode_t startup_mode = STARTUP_METER;
+/* Startup on Boot when no record is saved (a new or erased unit). The release
+ * image (guest-coldtrace) defaults to the scope: its meter cannot select a
+ * function and only DC V works (EXP-23), and the scope is what people flash it
+ * for. Builds with the complete meter keep the Meter default. A saved choice
+ * always wins. */
+#if FPGA_WARM_HANDOFF_TEST && !FPGA_METER_SUBMODES
+#define STARTUP_MODE_DEFAULT  STARTUP_SCOPE
+#else
+#define STARTUP_MODE_DEFAULT  STARTUP_METER
+#endif
+volatile startup_mode_t startup_mode = STARTUP_MODE_DEFAULT;
 volatile uint32_t      uptime_seconds = 0;
 volatile int8_t        settings_selected = 0;
 volatile int8_t        settings_depth = 0;
