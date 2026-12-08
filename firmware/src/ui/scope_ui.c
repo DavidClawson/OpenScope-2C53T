@@ -2100,8 +2100,15 @@ static void xy_line_persist(int x0, int y0, int x1, int y1)
  * in the time view until a reboot. Now the display task notes
  * every scope frame's view (scope_xy_note_view, from main.c's scope_render):
  * entering X-Y saves the codes in force and starts the servo from them,
- * leaving restores them. The servo runs in the same task, so nothing races
- * the restore. A code of 0 (never armed: the emulator) is not restored. */
+ * leaving restores them. The display task also calls it with false when the
+ * mode key leaves the scope, since scope_view survives the mode change. The
+ * servo runs in the same task, so nothing races the restore. A code of 0
+ * (never armed: the emulator) is not restored.
+ *
+ * A `fpga scope center` or `trig raw` / `trig2 raw` done while in X-Y is
+ * overwritten by the restore on exit. That is deliberate: the servo fights
+ * those codes while X-Y is up, and the codes worth keeping are the ones the
+ * time view had. */
 static bool     xy_on;          /* the last scope frame was X-Y */
 static bool     xy_reseed;      /* entered: start the servo from the saved codes */
 static uint16_t xy_saved1, xy_saved2;

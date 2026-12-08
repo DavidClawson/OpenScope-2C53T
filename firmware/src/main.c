@@ -490,6 +490,13 @@ static void vDisplayTask(void *pvParameters)
                 scope_entered_frame = frame;
                 ui_popup_overlay_cancel();    /* scope popups are the scope's own */
             }
+#ifdef FEATURE_FFT
+            /* Leaving the scope while in X-Y: scope_view survives the mode
+             * change and scope_render stops running, so restore the offset
+             * references here. Coming back into X-Y saves them again. */
+            if (current_mode != MODE_OSCILLOSCOPE)
+                scope_xy_note_view(false);
+#endif
             redraw_gate_invalidate(&scope_gate);
             redraw_gate_invalidate(&siggen_gate);
             last_rendered_mode = current_mode;
