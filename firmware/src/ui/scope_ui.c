@@ -365,6 +365,10 @@ static void draw_one_badge(uint16_t x, uint16_t y, const char *label,
 
 /* Shown wherever the instrument cannot measure the quantity today. */
 #define MEAS_NA  "--"
+/* Shown, in the warning colour, instead of an amplitude taken from a record
+ * that touches an ADC rail (scope_measure_t.clipped): the number would be
+ * the rail's, not the signal's. */
+#define MEAS_CLIP "clip"
 
 /*
  * Measure one channel's live capture record.
@@ -600,11 +604,13 @@ void scope_ui_mask_slot_refresh(void)
  * instrument can actually defend (see scope_measure.h):
  *
  *   Vpp / Vrms   VOLTS wherever scope_cal.c has a bench-measured
- *                volts-per-count for that CHANNEL on that range: ranges 4-9,
- *                with 5/6/7 cross-validated three ways and 4/8/9 provisional.
- *                Ranges 0-3 rail on both channels and have no gain at all, so
- *                they still show honest ADC COUNTS ("Ncnt") rather than a
- *                plausible-but-invented voltage.
+ *                volts-per-count for that CHANNEL on that range (since
+ *                2026-11-27 every range, docs/calibration/scope_gain.md);
+ *                honest ADC COUNTS ("Ncnt") where it has none. A record with
+ *                a sample on an ADC rail shows "clip" instead, on any range:
+ *                its extremes are the rail's, and on range 0 (about 100 mV
+ *                over the whole ADC) a railed trace would otherwise print a
+ *                confident Vpp.
  *   Duty         a pure ratio; invariant under any affine counts->volts
  *                mapping, so it is already correct and stays correct once
  *                calibration lands. Asserted in tests/test_scope_measure.c.
@@ -710,7 +716,9 @@ static void draw_measurement_badges(const scope_state_t *ss, const theme_t *th)
     /* Calibrated ranges show volts; all others fall back to ADC counts. */
     const float k1 = scope_cal_volts_per_count(1u, ss->ch1.vdiv_idx);
 
-    if (have1) {
+    if (have1 && m1.clipped) {
+        draw_one_badge(x, y1, "Vpp", MEAS_CLIP, th->warning, th);
+    } else if (have1) {
         /* pp_robust, not pp: raw max-min is noise-inflated by +4..+10% of
          * the commanded amplitude (EXP-19) — see scope_measure.h. */
         if (k1 > 0.0f) fmt_volts(buf, sizeof(buf), (float)m1.pp_robust * k1);
@@ -721,7 +729,9 @@ static void draw_measurement_badges(const scope_state_t *ss, const theme_t *th)
     }
     x += BADGE_W + 2;
 
-    if (have1) {
+    if (have1 && m1.clipped) {
+        draw_one_badge(x, y1, "Vrms", MEAS_CLIP, th->warning, th);
+    } else if (have1) {
         if (k1 > 0.0f) fmt_volts(buf, sizeof(buf), m1.ac_rms * k1);
         else           fmt_counts(buf, sizeof(buf), (unsigned)(m1.ac_rms + 0.5f));
         draw_one_badge(x, y1, "Vrms", buf, th->ch1, th);
@@ -766,7 +776,9 @@ static void draw_measurement_badges(const scope_state_t *ss, const theme_t *th)
     }
     x += BADGE_W + 2;
 
-    if (have2) {
+    if (have2 && m2.clipped) {
+        draw_one_badge(x, y2, "CH2pp", MEAS_CLIP, th->warning, th);
+    } else if (have2) {
         const float k2 = scope_cal_volts_per_count(2u, ss->ch2.vdiv_idx);
         if (k2 > 0.0f) fmt_volts(buf, sizeof(buf), (float)m2.pp_robust * k2);
         else           fmt_counts(buf, sizeof(buf), m2.pp_robust);

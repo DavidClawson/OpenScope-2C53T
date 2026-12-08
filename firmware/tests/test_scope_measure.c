@@ -514,6 +514,46 @@ static int test_soft_trigger(void)
     return bad;
 }
 
+/* A record on an ADC rail (review of #112): its extremes are the rail's, so
+ * any voltage from it must be refused. The flag must be set by one sample at
+ * either rail and must stay clear for a record that only comes close. */
+static int test_clip(void)
+{
+    static uint8_t b[1024];
+    scope_measure_t m;
+    int bad = 0;
+
+    gen_sine(b, 1024, 64, 120.0f, 128.0f, 0.0f);          /* 8..248 */
+    scope_measure_record(b, 1024, &m);
+    bad += chk("sine inside the ADC: not clipped", m.valid && !m.clipped);
+
+    gen_sine(b, 1024, 64, 200.0f, 128.0f, 0.0f);          /* overdriven, flat tops */
+    scope_measure_record(b, 1024, &m);
+    bad += chk("overdriven sine: clipped", m.valid && m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 1u, 254u);
+    scope_measure_record(b, 1024, &m);
+    bad += chk("square at 1 / 254: not clipped", !m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 1u, 254u);
+    b[700] = 255u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 255: clipped", m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 1u, 254u);
+    b[3] = 0u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 0: clipped", m.clipped);
+
+    gen_const(b, 1024, 255u);                              /* range 0-3 in August */
+    scope_measure_record(b, 1024, &m);
+    bad += chk("railed flat at 255: clipped", m.clipped);
+
+    scope_measure_record(NULL, 0, &m);
+    bad += chk("no record: not clipped", !m.valid && !m.clipped);
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     g_verbose = (argc > 1 && strcmp(argv[1], "-v") == 0);
@@ -554,6 +594,12 @@ int main(int argc, char **argv)
     printf("   %d failed check(s) -> %s\n\n", trig_bad,
            trig_bad == 0 ? "PASS" : "*** FAIL ***");
     if (trig_bad) fail = 1;
+
+    printf("records on an ADC rail (review of #112)\n");
+    int clip_bad = test_clip();
+    printf("   %d failed check(s) -> %s\n\n", clip_bad,
+           clip_bad == 0 ? "PASS" : "*** FAIL ***");
+    if (clip_bad) fail = 1;
 
     printf(fail ? "RESULT: FAIL\n" : "RESULT: PASS\n");
     return fail;
