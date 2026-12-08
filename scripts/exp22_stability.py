@@ -106,8 +106,29 @@ STATUS_RE = dict(edges=r"PC0 edges: (\d+)", ok=r"SPI3 OK: (\d+)",
                  kept=r"acq edge filter: \w+  kept (\d+)", dropped=r"dropped (\d+)  unclassified",
                  unclassified=r"unclassified (\d+)")
 
-# r6 gains, raw table * SOURCE_SCALE (scope_cal.c / scope_cal.h). Volts/count.
-K_R6 = {1: 42.95e-3 * 0.92, 2: 41.71e-3 * 0.92}
+def load_gain(range_idx):
+    """Volts per count per channel on one range, straight out of scope_cal.c
+    times SCOPE_CAL_SOURCE_SCALE from scope_cal.h -- one source of truth. Until
+    2026-12-08 this was a copy of bench unit #1's r6 row times 0.92, which went
+    stale when the table was re-derived (#112)."""
+    here = os.path.join(os.path.dirname(__file__), "..", "firmware", "src", "ui")
+    rows = {}
+    for line in open(os.path.join(here, "scope_cal.c")):
+        m = re.match(r"\s*/\*\s*CH([12])\s*\*/\s*\{([^}]*)\}", line)
+        if m:
+            rows[int(m.group(1))] = [float(v.strip().rstrip("f")) for v in m.group(2).split(",")]
+    scale = None
+    for line in open(os.path.join(here, "scope_cal.h")):
+        m = re.match(r"\s*#define\s+SCOPE_CAL_SOURCE_SCALE\s+([0-9.]+)f", line)
+        if m:
+            scale = float(m.group(1))
+    if set(rows) != {1, 2} or scale is None:
+        raise RuntimeError("could not read the gain table from scope_cal.c / scope_cal.h")
+    return {ch: rows[ch][range_idx] * scale / 1000.0 for ch in (1, 2)}
+
+
+# r6 gains (the range this script runs on). Volts/count.
+K_R6 = load_gain(6)
 
 
 def load_rates():
