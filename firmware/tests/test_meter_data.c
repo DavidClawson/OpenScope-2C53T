@@ -2857,6 +2857,47 @@ static int test_live_resistance_bands_unit2_and_unit1(void)
 }
 
 /*
+ * Megaohms. With frame[7] bit 2 and frame[8] bit 7, stock shows the digits
+ * as "x.xxxx" MOhm (0.9473 and 1.0048 MOhm on this unit; the 297.8 kOhm
+ * frame above carries the same bits). Without bit 7 the same four digits
+ * are "x.xxx" MOhm.
+ *
+ * Frames from a retail unit on stock V1.2.0, 2026-12-03: three and five
+ * 1 MOhm resistors in series, in the Resistance function and in stock's
+ * Automatic. The text of each case is what stock's own state held for that
+ * frame (unit code MOhm, three decimals). A Brymen BM869s on the same two
+ * chains read 3.0064 and 5.0290 MOhm. The fifth frame is the one megaohm
+ * reading of this range in the earlier logs, taken with fingers across the
+ * probes.
+ */
+static int test_megaohms_without_bit7_have_three_decimals(void)
+{
+    static const struct { const char *hex, *disp; float mohm; } cases[] = {
+        { "5AA584FFEBEB0724000000CF", "3.006", 3.006f },   /* Resistance, 3 x 1 MOhm */
+        { "5AA5C4F7EB4B0E24000000CD", "5.004", 5.004f },   /* Resistance, 5 x 1 MOhm */
+        { "5AA584FF0B4A0E24000000D4", "3.014", 3.014f },   /* Automatic,  3 x 1 MOhm */
+        { "5AA5C4F7EB8B0A24000000D6", "5.007", 5.007f },   /* Automatic,  5 x 1 MOhm */
+        { "5AA5445EEE0F0A24000000C8", "4.481", 4.481f },   /* Automatic,  fingers    */
+    };
+    uint8_t frame[12];
+
+    meter_data_init();
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        raw_frame(frame, cases[i].hex);
+        process_frame(frame, 6);
+        ASSERT(expect_normal_reading(cases[i].disp, "MOhm", cases[i].mohm, 0.0005f));
+        ASSERT(!meter_reading.is_ac);
+    }
+
+    /* With bit 7, one 1 MOhm resistor: stock 1.0048 MOhm, the Brymen
+     * 1.0059 MOhm. This range is not touched. */
+    raw_frame(frame, "5AA5ECEB4BEE0F24800000D1");
+    process_frame(frame, 6);
+    ASSERT(expect_normal_reading("1005", "kOhm", 1004.8f, 0.05f));
+    return 1;
+}
+
+/*
  * frame[7] bit 2 is the x100 resistance range, and the same bit is the AC
  * diagnostic for the voltage and current families (`meter_data.h`: "frame[7].2
  * diagnostic only; not AC confidence"). Nothing downstream trusts it, but a
@@ -3235,6 +3276,7 @@ int main(void)
     TEST(live_frames_carry_their_own_decimal_point);
     TEST(live_resistance_bands_unit2_and_unit1);
     TEST(resistance_band_bit_is_not_ac);
+    TEST(megaohms_without_bit7_have_three_decimals);
     TEST(live_capacitance_frames_self_describe);
     TEST(live_ol_second_spelling_and_leading_blanks);
     TEST(saul_frames_37);
