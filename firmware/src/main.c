@@ -414,6 +414,9 @@ static void scope_render(uint32_t frame, redraw_action_t action)
     (void)action;
 
 #ifdef FEATURE_FFT
+    /* X-Y borrows the offset references; this restores them when it is
+     * left (scope_ui.c, 2026-11-27). */
+    scope_xy_note_view(scope_view == SCOPE_VIEW_XY);
     if (scope_view == SCOPE_VIEW_FFT)       { ui_scope_full_draws++;
                                               draw_fft_screen();        return; }
     if (scope_view == SCOPE_VIEW_SPLIT)     { ui_scope_full_draws++;
@@ -487,6 +490,13 @@ static void vDisplayTask(void *pvParameters)
                 scope_entered_frame = frame;
                 ui_popup_overlay_cancel();    /* scope popups are the scope's own */
             }
+#ifdef FEATURE_FFT
+            /* Leaving the scope while in X-Y: scope_view survives the mode
+             * change and scope_render stops running, so restore the offset
+             * references here. Coming back into X-Y saves them again. */
+            if (current_mode != MODE_OSCILLOSCOPE)
+                scope_xy_note_view(false);
+#endif
             redraw_gate_invalidate(&scope_gate);
             redraw_gate_invalidate(&siggen_gate);
             last_rendered_mode = current_mode;
