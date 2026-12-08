@@ -545,14 +545,21 @@ test-scope-measure: $(BUILD_DIR)/test_scope_measure
 $(BUILD_DIR)/test_scope_cal: tests/test_scope_cal.c src/ui/scope_cal.c src/ui/scope_cal.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_cal.c -lm -o $@
 
+# The same tests with a source scale other than 1.0: at 1.0 a lookup that
+# skipped the multiply would pass (review of #112).
+SCOPE_CAL_SCALED := -DSCOPE_CAL_SCALED_TEST -DSCOPE_CAL_SOURCE_SCALE=0.75f
+$(BUILD_DIR)/test_scope_cal_scaled: tests/test_scope_cal.c src/ui/scope_cal.c src/ui/scope_cal.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra $(SCOPE_CAL_SCALED) -Isrc/ui $< src/ui/scope_cal.c -lm -o $@
+
 # Per-channel, per-range vertical calibration. Tests the PROPERTIES that stop
 # this table failing the way its two hardcoded predecessors did: uncalibrated
 # ranges must return exactly zero, out-of-domain channels must refuse rather
 # than clamp, the source-scale factor must reach every row uniformly (so one
 # calibrated measurement can rescale the instrument), and the MEASURED tier's
 # agreement/doubling claims must actually hold.
-test-scope-cal: $(BUILD_DIR)/test_scope_cal
-	$<
+test-scope-cal: $(BUILD_DIR)/test_scope_cal $(BUILD_DIR)/test_scope_cal_scaled
+	$(BUILD_DIR)/test_scope_cal
+	$(BUILD_DIR)/test_scope_cal_scaled
 
 $(BUILD_DIR)/test_fw_loader: tests/test_fw_loader.c src/drivers/fw_loader.c src/drivers/fw_loader.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -DFW_LOADER_HOST_TEST -Isrc/drivers $< src/drivers/fw_loader.c -o $@
@@ -585,6 +592,11 @@ $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c 
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< \
 		src/ui/scope_cursor.c src/ui/scope_cal.c src/ui/scope_timebase.c -lm -o $@
 
+$(BUILD_DIR)/test_scope_cursor_scaled: tests/test_scope_cursor.c src/ui/scope_cursor.c src/ui/scope_cursor.h \
+                                       src/ui/scope_cal.c src/ui/scope_timebase.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra $(SCOPE_CAL_SCALED) -Isrc/ui $< \
+		src/ui/scope_cursor.c src/ui/scope_cal.c src/ui/scope_timebase.c -lm -o $@
+
 # Cursor delta readouts. The cursor is the one feature whose whole purpose is
 # measurement, and its units used to come from two floats nothing ever updated.
 # The tests assert the two properties that stop that returning: the answer must
@@ -592,8 +604,9 @@ $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c 
 # and where there is no calibration there must be no unit. Includes four
 # negative controls, among them the historical constants transcribed verbatim.
 .PHONY: test-scope-cursor
-test-scope-cursor: $(BUILD_DIR)/test_scope_cursor
-	$<
+test-scope-cursor: $(BUILD_DIR)/test_scope_cursor $(BUILD_DIR)/test_scope_cursor_scaled
+	$(BUILD_DIR)/test_scope_cursor
+	$(BUILD_DIR)/test_scope_cursor_scaled
 
 $(BUILD_DIR)/test_scope_freq: tests/test_scope_freq.c src/ui/scope_freq.c src/ui/scope_freq.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Isrc/ui $< src/ui/scope_freq.c -lm -o $@

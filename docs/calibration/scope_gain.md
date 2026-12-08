@@ -52,6 +52,10 @@ At 32 counts per division the table reads, CH1: 13 mV, 26 mV, 64 mV, 126 mV,
 3. **Tiers.** MEASURED: two units agree within 3 %, or one unit's
    multi-level fit with both channels within 2 % (ranges 0-3). PROVISIONAL:
    one unit at usable resolution (ranges 8-9). The label then carries a `~`.
+   So MEASURED now includes single-unit rows (ranges 0-3); until this table
+   it meant cross-checked on more than one unit or method. A second unit on
+   ranges 0-3 would make them cross-checked; one on ranges 8-9 would move
+   them to MEASURED.
 4. **No source scale.** Both references are absolute, so
    `SCOPE_CAL_SOURCE_SCALE` is 1.0.
 

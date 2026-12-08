@@ -426,6 +426,12 @@ static void negctl_source_scale_reaches_the_cursor(void)
 
 int main(void)
 {
+#ifdef SCOPE_CAL_SCALED_TEST
+    /* The *_scaled build: with a unity scale the source-scale negative
+     * control below could not tell whether the multiply is applied. */
+    CHECK(SCOPE_CAL_SOURCE_SCALE != 1.0f,
+          "the scaled build must set a source scale other than 1.0");
+#endif
     test_time_comes_from_the_rate_table();
     test_volts_come_from_the_gain_table();
     test_the_vertical_transform_is_the_renderers();

@@ -59,7 +59,8 @@ static const float mv_per_count[2][SCOPE_CAL_RANGE_COUNT] = {
  * Confidence per range, the same for both channels (they agree within 1.8 %
  * on every range).
  *
- *   r0-r3  MEASURED     one unit, 7-9-level fits, channels within 1.3 %
+ *   r0-r3  MEASURED     ONE unit only (s00500's), 7-9-level fits, channels
+ *                       within 1.3 %: MEASURED does not imply cross-checked
  *   r4-r7  MEASURED     two units within 2.6 %
  *   r8-r9  PROVISIONAL  one unit at usable resolution; the label carries '~'
  *

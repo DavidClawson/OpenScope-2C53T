@@ -97,9 +97,13 @@ static void test_rows_follow_the_rule(void)
      * reference fails here, which is the intent: the way to add a reference
      * is to add its unit to the doc and to the arrays above, and re-derive.
      * The table is rounded to the units' precision, hence the tolerance.
+     *
+     * The scale is not pinned here: the knob stays (scope_cal.h), and a
+     * correction common to the whole table must not need a test edit. That
+     * the multiply is applied at all is what the *_scaled build checks: the
+     * same assertion with a scale of 0.75, where a lookup that skipped the
+     * multiply would be 33 % off on every row.
      */
-    CHECK(SCOPE_CAL_SOURCE_SCALE == 1.0f,
-          "both units are absolutely referenced: the source scale must be 1.0");
 
     for (uint8_t ch = 1; ch <= 2; ch++) {
         for (uint8_t r = 0; r < SCOPE_CAL_RANGE_COUNT; r++) {
@@ -208,8 +212,13 @@ static void test_labels(void)
     CHECK(buf[0] != '~', "r6 is MEASURED and must not be marked, got \"%s\"", buf);
     CHECK(strchr(buf, 'V') != NULL, "r6 label should carry units, got \"%s\"", buf);
 
+    /* The exact strings below are the shipped table's at a source scale of
+     * 1.0. Under any other scale (the *_scaled build) the values are the
+     * rows test's job, and only the format and marking are checked here. */
+    const int unity = (SCOPE_CAL_SOURCE_SCALE == 1.0f);
+
     /* 39.63 mV/count * 1.0 source scale * 32 counts/div = 1.268 V/div. */
-    CHECK(strcmp(buf, "1.27V") == 0,
+    CHECK(!unity || strcmp(buf, "1.27V") == 0,
           "r6 label should be derived as 1.27V, got \"%s\"", buf);
 
     /* Provisional -> same number, marked. */
@@ -218,12 +227,12 @@ static void test_labels(void)
 
     /* Sub-volt divisions read in mV. 19.92 * 32 = 637.4 mV. */
     scope_cal_range_label(1, 5, buf, sizeof(buf));
-    CHECK(strcmp(buf, "637mV") == 0,
+    CHECK(!unity || strcmp(buf, "637mV") == 0,
           "r5 label should be derived as 637mV, got \"%s\"", buf);
 
     /* The most sensitive range. 0.4028 * 32 = 12.9 mV. */
     scope_cal_range_label(1, 0, buf, sizeof(buf));
-    CHECK(strcmp(buf, "13mV") == 0,
+    CHECK(!unity || strcmp(buf, "13mV") == 0,
           "r0 label should be derived as 13mV, got \"%s\"", buf);
 
     /*
@@ -308,6 +317,12 @@ static void test_probe_factor(void)
 
 int main(void)
 {
+#ifdef SCOPE_CAL_SCALED_TEST
+    /* The *_scaled build: a unity scale here would make it vacuous. */
+    CHECK(SCOPE_CAL_SOURCE_SCALE != 1.0f,
+          "the scaled build must set a source scale other than 1.0");
+    printf("test_scope_cal: source scale %.2f\n", (double)SCOPE_CAL_SOURCE_SCALE);
+#endif
     test_every_range_has_a_gain();
     test_out_of_domain_arguments();
     test_true_scale_gate_matches_calibration();
