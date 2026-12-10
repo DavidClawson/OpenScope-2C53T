@@ -162,6 +162,34 @@ and +0xF36 are 2. By the table that is Automatic and Continuity. In Continuity, 
 unit, `0x20002D67` never read above 1 while the leads were shorted and counted 1 to 10 at
 10 ms a step after release (see #102).
 
+### Oscilloscope: the menu and its panels (2026-12)
+
+Read on the same unit on 2026-12-04 and 2026-12-10 while the owner pressed, one at a
+time, the keys that a host tool named, with the bytes logged after each: **keys**.
+**emulated** is stock's own handler for the key, from the unmodified V1.2.0 image, run
+in an emulator; it was not read on the unit. The keys themselves, panel by panel, are
+in [stock_keys_live_2026_11_27.md](stock_keys_live_2026_11_27.md); the logs are
+[`sessions/2026-12-04_panel_keys/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-04_panel_keys)
+and
+[`sessions/2026-12-10_menu_keys/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-10_menu_keys).
+The menu's eight entries are named by stock's English labels in the order of its table
+of texts; no screen was photographed.
+
+| Offset | Abs Address | Live reading | Checked |
+|--------|-------------|--------------|---------|
+| +0x34 | 2000012C | The setting of the menu's first entry, Display Mode: the blue key on either of its two rows took it from 0 to 1 and back | keys |
+| +0x35 | 2000012D | The choice of the menu's last entry, Mathematics: 0, or the number of the place the cursor was on when the blue key was pressed (`+0xF6B`: 1 and 5 on the unit); the blue key on the place it holds puts it back to 0 | keys at 1 and 5; 2 to 4 and 6 to 8 emulated |
+| +0x3C | 20000134 | The choice of the entry Persistence: 0, or the number of the row the blue key was pressed on (1, 2 and 3); the blue key on the row it holds puts it back to 0 | keys |
+| +0x4C, +0x4E | 20000144, 20000146 | Two 16-bit words: which of twelve measurements are on for CH1 and for CH2. Bit n is cell n of the grid that the entry Parameter Measurement (and the PRM key) leads to. They read `0x0F35` and `0x0125`; the blue key switched bits 0, 4 and 5 of CH1's and bit 0 of CH2's off and on again | keys; the other bits emulated |
+| +0x232 to +0x238 | 2000032A to 20000330 | Four signed 16-bit numbers that read -75, 75, 50 and -50 throughout 2026-12-10. The cursors' numbers below are what cursors at those columns and counts give | read; not changed with a key |
+| +0x23A | 20000332 | The cursors: 0 off; 1 after the blue key on row 0 of the entry Cursor Measurement, 2 after it on row 1; the blue key on the same row again, 0 | keys |
+| +0x23C to +0x25B | 20000334 to 20000353 | Written when the cursors are switched on, 32-bit floats: -6.0, 6.0, 12.0 at `+0x23C` / `+0x240` / `+0x244` and 83.33 at `+0x254` with `+0x23A` 1; 1.2, 400.0, 800.0 at `+0x248` / `+0x24C` / `+0x250` with `+0x23A` 2; and the bytes `02 02 02 01` at `+0x258` to `+0x25B`. At 2 ms and 200 mV per division with CH1's position at -100 they fit -6 ms, 6 ms, their difference and its inverse in Hz, and 1.2 V, 400 mV and their difference (the arithmetic is in stock_keys_live_2026_11_27.md) | keys, one setting of the scales |
+| +0x355 | 2000044D | 1 after CH1, CH2, TRIGGER or PRM has put a panel up, and with it at 1 MENU closes everything and puts it back to 0; with it at 0 MENU goes back a level at a time. On the unit MENU did the first after those keys and the second after MENU's own list; the byte itself was not read there | emulated |
+| +0xF68 | 20001060 | 9 while the oscilloscope's menu or one of its panels is up | keys |
+| +0xF69 | 20001061 | As a byte, the level: 0 the menu's list, 1 a panel, 2 the grid of the measurements | keys |
+| +0xF6A | 20001062 | Low four bits: the entry of the list the cursor is on, and in a panel which one is up: 0 Display Mode, 1 Cursor Measurement, 2 Parameter Measurement, 3 CH1, 4 CH2, 5 Trigger, 6 Persistence, 7 Mathematics. High four bits: 0 to 2 (`16` and `27` at the list's last two entries); in the code that draws the list, six entries at a time, the first one drawn | keys; code for the high bits |
+| +0xF6B | 20001063 | The row of the panel the cursor is on. On the grid of the measurements: low four bits the channel (0 CH1, 1 CH2), high four bits the cell, 0 to 11; RIGHT adds four to the cell and DOWN one | keys; the cells not reached on the unit emulated |
+
 ### System
 
 | Offset | Abs Address | Live reading | Checked |
@@ -237,6 +265,8 @@ Dynamic state that changes during oscilloscope operation.
 | +0x3D | 20000135 | `frame_counter` | uint8 | **1** | — | Frame/update counter (wraps at 99) |
 | +0x40 | 20000138 | `measurement_state` | uint32 | **25** | scope_measure + many unknowns | Current label is provisional. In the newer posture-cluster trace this field behaves like a pointer/list head with elements at offsets `+4`, `+8`, and `+16`, and is cleared to `0` when exhausted. That looks more structured than a plain scalar measurement selector. |
 
+> ⚠ **LIVE 2026-12:** set from the oscilloscope's menu on a running unit, `+0x34` is the setting of its entry Display Mode (0 and 1, the blue key switching it), `+0x35` the choice of its entry Mathematics (0, and 1 and 5 on the unit) and `+0x3C` the choice of its entry Persistence (0, or 1 to 3): each of those two is the number in `+0xF6B` when the blue key was pressed, and 0 again at a second press there. `+0x4C` and `+0x4E`, which have no row, are two 16-bit words, one for CH1 and one for CH2, with a bit for each cell of the grid of the measurements (four of the bits switched on the unit). See "Live Readings" above.
+
 > ⚠ **LIVE 2026-11:** on a running unit `+0x20` read as one signed 64-bit number, the horizontal position in ns; `+0x28` and `+0x2A` are 16-bit counters and `+0x2C` an 8-bit one that run down after a key changed the time base or a position; `+0x2F` steps through the AUTO key's sequence (0 when none runs), `+0x31` holds the couplings that sequence restores and `+0x32` its count of 10 ms ticks. See "Live Readings" above.
 
 ---
@@ -283,6 +313,8 @@ Used by `scope_mode_math` (FUN_0801efc0) for FFT, add/subtract, multiply operati
 | +0x25D | 20000355 | `cal_extra_b` | uint8 | 2 | Additional calibration parameter |
 | +0x25E | 20000356 | `cal_extra_c` | uint8 | 3 | Additional calibration parameter |
 
+> ⚠ **LIVE 2026-12:** on a running unit this block follows the cursors, not the mathematics: `+0x23A` read 0 with the cursors off, 1 and 2 after the blue key on the two rows of the menu's entry Cursor Measurement, and the Mathematics entry changed `+0x35` instead. `+0x232` to `+0x238` held -75, 75, 50 and -50, and switching the cursors on wrote floats from `+0x23C` to `+0x254` that are those positions as times, volts, their differences and a frequency, with four bytes at `+0x258` to `+0x25B`. See "Live Readings" above.
+
 ---
 
 ## Section 6: Calibration Tables (offsets 0x260 – 0x33C)
@@ -321,6 +353,8 @@ These 6 entries (stride = 0x14 = 20 bytes each, at addresses 0x20000358–0x2000
 | +0x353 | 2000044B | `ch2_probe_detect` | uint8 | **2** | CH2 probe type detected. Same validation. |
 
 > ⚠ **LIVE 2026-11:** the next byte, `+0x354` (`2000044C`), holds in its low nibble what the arrow keys do; SELECT steps it. See "Live Readings" above.
+
+> ⚠ **LIVE 2026-12:** the byte after that, `+0x355` (`2000044D`), is 1 in an emulator after CH1, CH2, TRIGGER or PRM has put a panel up, and decides what MENU does there. See "Live Readings" above.
 
 ---
 
@@ -470,6 +504,8 @@ Update 2026-04-08:
 | +0xF69 | 20001061 | `mode_transition_flags` | uint16 | **15** | Packed mode-transition / phase gate. Reader-side code treats value `2` as a special draw-state condition, and raw objdump now shows concrete decrement/increment/reset writers at `0x08003036`, `0x08004236`, and `0x08004806`. See [scope_state_commit_bridge_2026_04_08.md](/Users/david/Desktop/osc/reverse_engineering/analysis_v120/scope_state_commit_bridge_2026_04_08.md) and [packed_scope_state_writers_2026_04_08.md](/Users/david/Desktop/osc/reverse_engineering/analysis_v120/packed_scope_state_writers_2026_04_08.md). |
 | +0xF6A | 20001062 | `scope_ui_state_flags` | uint8 | **9** | Packed scope UI / subview selector byte. Scope-side draw paths split high/low nibbles for list selection and `scope_ui_draw_main` switches on `& 0xF`. Also used by the helper cluster's `9 -> 2` collapse check. Current exact-byte xrefs show reads plus a boot/config restore write at `0x08027006`; runtime mutation may happen through a wider packed-state helper rather than a simple standalone `strb`. See [scope_low_byte_2_path_2026_04_08.md](/Users/david/Desktop/osc/reverse_engineering/analysis_v120/scope_low_byte_2_path_2026_04_08.md) and [scope_state_commit_bridge_2026_04_08.md](/Users/david/Desktop/osc/reverse_engineering/analysis_v120/scope_state_commit_bridge_2026_04_08.md). |
 | +0xF6B | 20001063 | `mode_flags` | uint8 | **15** | Packed display / marker mode byte. Nearby scope-panel helpers branch on `== 3` and decode its high bits into marker/highlight positions, and raw objdump now shows real normalization/step writers at `0x080030F6`, `0x0800311E`, `0x0800440E`, and `0x0800450C`. See [scope_state_commit_bridge_2026_04_08.md](/Users/david/Desktop/osc/reverse_engineering/analysis_v120/scope_state_commit_bridge_2026_04_08.md) and [packed_scope_state_writers_2026_04_08.md](/Users/david/Desktop/osc/reverse_engineering/analysis_v120/packed_scope_state_writers_2026_04_08.md). |
+
+> ⚠ **LIVE 2026-12:** with the oscilloscope's menu or a panel up `+0xF68` read 9, and the three bytes after it are, one byte each: `+0xF69` the level (0 the list, 1 a panel, 2 the grid of the measurements), `+0xF6A` the entry or panel in its low four bits and the first entry drawn in its high four, `+0xF6B` the row. See "Live Readings" above.
 
 ---
 
