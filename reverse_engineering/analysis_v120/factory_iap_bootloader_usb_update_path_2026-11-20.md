@@ -12,6 +12,10 @@ nothing was written to the device. No flash, option-byte or protection
 register was touched at any point.
 **Follow-up (2026-11-23):** the same unit was then updated through this path
 three times. Section 8 lists what that confirmed and what it did not.
+**Follow-up (2026-12-10):** the bootloader's code and the flash behind the
+application were read on the same unit, from inside the application.
+Section 9: the code is the archived dump's, and eight pages behind the
+application hold FAT directory sectors from an earlier update.
 **Why this matters:** the docs describe this path as "MENU + tap Power, a
 FAT12 drive named `IAP` appears, drag the `.bin`". That is what the user
 sees, but not what the bootloader does, and the gap explains three things
@@ -292,6 +296,8 @@ The status file is renamed to report progress. The name table is at
 - The comparison in section 4 cannot tell whether the bootloader on a
   V1.2.0 retail unit is byte-identical to the archived unit-1 dump. Flash
   access protection prevents reading it out, and no attempt was made.
+  **Answered on 2026-12-10 for this unit's code, read from inside the
+  application: section 9.1.**
 
 ---
 
@@ -321,3 +327,88 @@ All three updates completed and the unit booted each time.
 
 Still open, unchanged: PC9 timing during a MENU + Power start, the `JUMP`
 file, the name-addressed target and the vector-table fallback.
+
+---
+
+## 9. Follow-up on hardware (2026-12-10)
+
+Same retail unit. It now runs stock V1.2.0 with the HID link of
+[Metalaria/fnirsi-2c53t-link](https://github.com/Metalaria/fnirsi-2c53t-link)
+patched in: an application image of 759,100 B that ends at `0x080C053C`.
+The link has a request that reads MCU flash and SRAM. It is served by code
+inside the application, so the read-out protection that stops a debugger
+does not come into it. Everything below was read with it and nothing was
+written. Each hex dump went through a pipe into a few lines of Python that
+printed counts, and was not kept. What they printed, and the commands, are
+in [`sessions/2026-12-10_flash_map`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-10_flash_map).
+
+### 9.1 The bootloader's code is the archived dump's
+
+| Read | Result |
+|---|---|
+| `0x08000000-0x08005FFF`, twelve pages of 2048 B | The SHA-256 of each page equals that of the same page of `archive/factory_iap_bootloader_2C53T.bin`. The first 48 bits of each hash were compared. |
+
+In the archived dump the last byte below `0x08006000` that is not `FF` is at
+`0x08005873`. The two pages after that, `0x08006000` (settings) and
+`0x08006800` (the flag of 5.5), are each unit's own and were not compared;
+the sha256 at the top of this note covers them too, so it is not the figure
+to compare a unit against.
+
+So what sections 2, 3 and 5 read in the dump is the code this retail unit
+runs. Nothing more of those sections was exercised than section 8 lists.
+
+### 9.2 What is in the application slot behind the image
+
+| Read | Result |
+|---|---|
+| `0x080C0000-0x080FFFFF`, 128 pages | One run of pages with bytes that are not `FF`: `0x080C0000-0x080C47FF`, nine pages. The first holds the end of the current image. The 119 pages after the run are all `FF`. |
+| `0x080C0800-0x080C47FF`, the eight pages after the image's last | 16,162 of 16,384 bytes are not `FF`; 14,864 are zero; 1,063 are printable ASCII. The last byte that is not `FF` is `0x080C47FF`, the last of a page. |
+| The same eight pages, as aligned 32-bit words | None is an address in `0x08007000-0x080CFFFF` or in `0x20000000-0x20037FFF`. |
+| The same eight pages, page by page | Three are all zeros. The other five start with `2e 20 20 20 20 20 20 20 20 20 20 10`: the entry `.` of a FAT directory, attribute `0x10`. |
+| Runs of eight or more printable characters in them | 32. The first twelve were printed: `.`, `..` and ten 8.3 short names of the kind `COMxxx~1.yyy`, short forms of folders named after Android application packages. They are the owner's tablet's and are not reproduced. |
+
+Those eight pages are not firmware. They are sectors of a FAT volume's data
+area, directories of the kind Android creates on a volume it mounts, and
+they sit in MCU flash at the addresses that follow an application image.
+
+What is known about how they got there:
+
+- The owner's first update of this unit, more than a year before, was done
+  from an Android tablet. Which firmware version that was is not known,
+  and the update was not observed.
+- The three updates of section 8 and every later one were written with
+  `scripts/iap_flash.py`, directory entry first, then the file's data.
+- The arithmetic fits a stream that went on past the firmware file. The
+  V1.2.0 image is 751,232 B, 367 sectors of 2048 B, which end at
+  `0x080BE800`. From there to `0x080C47FF` there are exactly twelve more
+  sectors; `0x08007000-0x080C47FF` is 379 sectors. The later images, of up
+  to 759,100 B, have rewritten the first four of the twelve.
+
+That is what 5.3 describes: blocks of the data area programmed in arrival
+order, whatever file they belong to, until a size closes the run. Step 4
+(data first, the size taken as the whole slot until a root-directory write
+brings one) is the path that fits a host that writes the file's data, then
+its own directories, then the entry's size. It is a fit, not a trace: no
+update from Android was repeated or captured.
+
+### 9.3 What it does and does not affect
+
+- Stock V1.2.0 did not read those pages. Its start-up table at
+  `0x080BE314` has two entries: `0x080BE480`, decompressed to `0x20000000`
+  by the routine at `0x080071C0`, which is inside the image; and
+  `0x080BE680`, the end of the image, with the routine at `0x0800721C`,
+  which stores zeros over `0x20001240` and reads nothing. Five other
+  aligned words of the image have a value past its end; each decodes as one
+  instruction that writes `r8` (a `movt`, four `add.w`), not as a literal.
+- None of the updates of section 8 or later wrote those pages: the
+  longest image, 759,100 B, ends before them. The unit has run stock
+  V1.2.0 and the patched images with them there.
+- By the code, an update erases only the pages it programs (5.3, step 7):
+  a longer image erases them as it reaches them, a shorter one leaves them.
+- A full-chip comparison of a unit's application slot against a release
+  file will differ past the end of the file on a unit updated this way.
+
+Not done: reading the flash-size register (`0x1FFFF7E0`), which the link
+does not serve, so section 6's largest application, the flash size less
+`0x7000` (1,019,904 B if the register reads 1024), was not confirmed by a
+read; and no image longer than 759,100 B has been written to the unit.
