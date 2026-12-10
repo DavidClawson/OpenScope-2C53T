@@ -51,6 +51,7 @@ Feature brainstorms, market research, and community feedback. These capture the 
 
 RE methodology and analysis docs. The primary RE artifacts live in [`reverse_engineering/`](../reverse_engineering/) — these are supplementary.
 
+- [FPGA Bitstream RE](../reverse_engineering/fpga-bitstream/README.md) — the stock GW1N-UV2 bitstream decoded from the inside (clock tree, receiver FSM, BSRAM architecture, custom-bitstream plan + mode-library decision); analysis tools and regeneration steps included
 - [Firmware Analysis](re/firmware_analysis.md) — Binary structure, version history (V1.0.3-V1.2.0), size comparison
 - [Function Map](re/function_map.md) — Named functions, variables, two-region string system
 - [RE Guide](re/re_guide.md) — Tools (Ghidra, binwalk), methodology, how to get started

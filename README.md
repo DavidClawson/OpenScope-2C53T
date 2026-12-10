@@ -340,6 +340,8 @@ reverse_engineering/    Hardware analysis and protocol documentation
   ARCHITECTURE.md       System overview (start here for RE)
   HARDWARE_PINOUT.md    Complete MCU pin assignments
   FPGA_PROTOCOL_COMPLETE.md   Full FPGA command/data specification
+  fpga-bitstream/       FPGA-internal bitstream RE: decoded stock image
+                        (clock tree, receiver FSM, BSRAM map, custom plan)
   COVERAGE.md           309 functions mapped from stock firmware
   analysis_v120/        Detailed V1.2.0 analysis artifacts
 
@@ -355,6 +357,7 @@ Start with the [Documentation Index](docs/README.md). Key documents:
 
 - [Architecture Overview](reverse_engineering/ARCHITECTURE.md) — How the hardware works
 - [FPGA Protocol](reverse_engineering/FPGA_PROTOCOL_COMPLETE.md) — ADC sampling and command interface
+- [FPGA Bitstream RE](reverse_engineering/fpga-bitstream/README.md) — The stock bitstream decoded from the inside: clock tree, receiver FSM, BSRAM architecture, custom-bitstream plan
 - [Hardware Pinout](reverse_engineering/HARDWARE_PINOUT.md) — Every MCU pin mapped
 - [Roadmap](docs/roadmap.md) — What's done, what's next, future plans
 - [Devlog](docs/devlog/) — Dated notes on what we tried, including the wrong turns
@@ -362,6 +365,8 @@ Start with the [Documentation Index](docs/README.md). Key documents:
 ## Reverse Engineering
 
 The stock firmware was reverse-engineered using [Ghidra](https://ghidra-sre.org/). We've identified and named 309 functions, mapped all ~40 FPGA commands, fully documented the ADC data format, and traced every hardware pin. About 98% of the stock firmware is now understood.
+
+The FPGA side is decoded too. The stock GW1N-UV2 bitstream itself — the image the MCU streams over SPI3 at every boot — has been reverse-engineered from the binary with an open apicula-based toolchain (GW1N-2 support built for this project) and the vendor Gowin Education toolchain used as an oracle: the SPI receiver FSM (edge-verified in sim), the clock tree, the BSRAM capture/readout architecture, and the surprise that the stock design **never configures its PLL** (it appears to run on defaults + a dedicated input). Full record, tools, and the custom-bitstream plan: [`reverse_engineering/fpga-bitstream/`](reverse_engineering/fpga-bitstream/README.md) · [devlog entry](docs/devlog/2026-12-09-the-pll-was-never-configured.md).
 
 No FNIRSI source code is distributed in this repository. See [reverse_engineering/README.md](reverse_engineering/README.md) for methodology and legal basis.
 
@@ -386,6 +391,13 @@ The old ask here said netlist analysis showed **no sample-rate register in the F
 
 ### 3b. A calibrated signal source — the highest-value ask now
 Every vertical gain in this firmware traces to an amplitude *commanded* from a bench generator that has never been checked against a reference, and we found out the hard way that the same generator was delivering 0.825× its commanded **frequency**. The relative numbers are cross-validated and solid; the absolute scale is one unknown constant. If you have a 2C53T and a calibrated source, a handful of known amplitudes at known frequencies would close it — `python3 scripts/verify_scope_cal.py` exists to consume exactly that.
+
+### 3c. The FPGA hood is open — three bench asks
+The stock bitstream is now decoded (see [fpga-bitstream RE](reverse_engineering/fpga-bitstream/README.md)), and three questions need a probe, not a processor:
+1. **Measure the ADC-clock forwarder** — one Saleae channel on the clock the FPGA forwards to the ADC (left edge, near the 25 MHz oscillator site). The stock PLL carries *zero* configuration fuses yet clocks the capture path, so the actual sample rate is an open question — and it reconciles (or not) the old "250 MS/s" note against 60 MHz SPI3 physics.
+2. **Attempt a JTAG/SPI flash read of the DMM image** (FPGA user flash, ~12 KB class). If readable, it's tiny — and it yields the exact meter-format spec behind the decoder's range/format corner cases.
+3. **Identify the one live mystery output** — a single OBUF on the right edge (tile R13C20) driven by a flop near the measurement engine: trigger line? status? A probe + the PCB trace would name it.
+Details and the full staged plan: [`docs/09-custom-bitstream-plan.md`](reverse_engineering/fpga-bitstream/docs/09-custom-bitstream-plan.md) (S0 bundle).
 
 ### 4. Board variant documentation
 We know of two board revisions: V1.4, and an earlier unlabelled board documented in detail by [@saulvalenzuela23](https://github.com/saulvalenzuela23). Both revisions are now confirmed to run `guest-coldtrace` and capture live traces. See [docs/board_revisions.md](docs/board_revisions.md) for full hardware inventories and architecture differences. If your 2C53T looks different from [our photos](docs/images/), photos of your PCB are extremely valuable — especially near the FPGA, SPI flash, and analog frontend.

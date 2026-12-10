@@ -19,6 +19,7 @@ The replacement firmware in `firmware/src/` is a clean-room implementation that 
 - `ARCHITECTURE.md` — System architecture overview (start here)
 - `HARDWARE_PINOUT.md` — Complete MCU pin assignments
 - `FPGA_PROTOCOL_COMPLETE.md` — Full FPGA command/data protocol specification
+- `fpga-bitstream/` — FPGA-internal bitstream RE: the decoded stock GW1N-UV2 image (clock tree, receiver FSM, BSRAM architecture, custom-bitstream plan), analysis tools, and regeneration steps. See `fpga-bitstream/README.md`
 - `CALIBRATION.md` — ADC calibration data format and pipeline
 - `HARDWARE_TESTS.md` — Hardware probing procedures and results
 - `COVERAGE.md` — RE coverage tracker (309 functions catalogued)
