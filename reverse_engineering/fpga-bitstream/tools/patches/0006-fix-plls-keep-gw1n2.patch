@@ -1,0 +1,28 @@
+diff --git a/tools/apicula/apycula/gowin_unpack.py b/tools/apicula/apycula/gowin_unpack.py
+index d979231..6b076da 100644
+--- a/tools/apicula/apycula/gowin_unpack.py
++++ b/tools/apicula/apycula/gowin_unpack.py
+@@ -1310,11 +1310,20 @@ def fix_pll_ports(pll):
+ 
+ def fix_plls(db, mod):
+     for pll_name, pll in [pr for pr in mod.primitives.items() if pr[1].typ in {'rPLL', 'PLLVR'}]:
++        # M19 (GW1N-2): this die's PLL attrs never decode an INSEL param
++        # (its fuse layout differs; see docs/06-progress-log.md), and the old
++        # unconditional deletion threw away every PLL primitive on the stock
++        # 2C53T bitstream. Keep the primitive whenever the portmap carries at
++        # least one wire; still run the param-driven fixes when present.
+         if 'INSEL' not in pll.params.keys():
+-            del mod.primitives[pll_name]
+-            continue
++            if _device == 'GW1N-2' and pll.portmap:
++                pass
++            else:
++                del mod.primitives[pll_name]
++                continue
++        else:
++            modify_pll_inputs(db, pll)
+         disable_unused_pll_ports(pll)
+-        modify_pll_inputs(db, pll)
+         mod.wires.update(pll.portmap.values())
+         fix_pll_ports(pll)
+ 

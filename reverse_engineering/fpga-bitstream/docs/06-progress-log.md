@@ -1,0 +1,2471 @@
+# 06 — Progress log
+
+## 2026-06-13 — Environment up + GW1N-2 recognized & unpacking (M0 ✅, M1 ✅)
+
+Went from "GW1N-2 unrecognized" to "a real GW1N-2 bitstream unpacks through Apicula"
+in one session. All work runs on **mars** (`david@mars.local`); see
+`docs/01-environment-setup.md`, `docs/05-needs-david.md`, and the project memories.
+
+### Environment (M0)
+- Gowin EDA **Education V1.9.11.03** installed at `~/gowin/V1.9.11.03_Education`
+  (license-free). Standard edition needs a license — avoided.
+- Headless `gw_sh` works with: `QT_QPA_PLATFORM=offscreen` +
+  `LD_PRELOAD=<system libfreetype>` (bundled 2019 libs are too old for Ubuntu 24.04).
+  Codified in `tools/gowin-env.sh`; `apycula/codegen.py` patched to honor
+  `$GOWIN_LD_PRELOAD`.
+- Apicula editable-installed; OSS-CAD-Suite fetched to `tools/oss-cad-suite`.
+- GW1NZ-1 chipdb rebuilt from scratch: 34/36 Device fields identical to the official
+  PyPI build → toolchain + parsers proven against this vendor version.
+
+### The key discovery
+The GW1N-2 die is sold license-free in Education only as **GW1N-1P5C** (same silicon
+— shared `.fse` family). **Verified**: synthesizing for `GW1N-UV1P5QN48XFC7/I6` emits
+device-ID `06 00 00 00 01 20 68 1b` = **IDCODE 0x0120681B**, exactly the scope's.
+So we drive the oracle as GW1N-1P5C and label the Apicula device `GW1N-2`.
+
+The real reason GW1N-2 was never finished upstream: its `.dat` is **partType 1**,
+which `dat_parser.py` explicitly rejected. Reverse-engineered: partType-1 files
+(538638 B) are byte-identical to partType-0 (505000 B) in the fixed-offset region
+parsed by Apicula, and only *append* a ~33 KB extended table at `0x7b4a8`. Treating
+partType 1 like partType 0 parses the grid/IO/logic cleanly (asserts all pass).
+
+### Changes (7 files, ~52 lines — see `tools/patches/0000-gw1n2-bringup-ALL.patch`)
+- `bslib.py` — recognize IDCODE 0x0120681B.
+- `chipdb_builder.py` — `DEVICE_PARAMS['GW1N-2']` (device=GW1N-1P5C, pkg=QFN48XF,
+  pn=GW1N-UV1P5QN48XFC7/I6), `_chip_id['GW1N-2']`, GSR at db[0,0]/C4, Makefile target.
+- `dat_parser.py` — accept partType 1 (parse as partType 0; extended table TBD).
+- `chipdb.py` — `json_pinout`/`get_pins` for GW1N-1P5C; OSCO osc stub; non-fatal
+  unknown-IO-cfg for GW1N-2.
+- `gowin_unpack.py` — `_packages['GW1N-2']='QFN48XF'`.
+- `codegen.py` — `$GOWIN_LD_PRELOAD` override for headless gw_sh.
+
+### Result (M1 validation)
+`make apycula/GW1N-2.msgpack.xz` builds a chipdb matching the datasheet
+(2304 LUT4 / 4 BSRAM / no DSP / 136 IOB). A real AND-gate bitstream
+`gowin_unpack -d GW1N-2`s cleanly, recovering the LUT4 (`INIT=16'ha0a0`) and IO buffers.
+
+### Open items / next (M2+)
+- **M2 (next): DFF/LUT config bits.** A FF-less design unpacks with ~1726 spurious
+  `DFFSE` — DFF mode/config bit positions need diff-fuzzing to confirm/correct.
+- Map the 10 `UNKNOWN_CFG_*` special-pin IO config codes (e.g. code 45 @ IOR3A).
+- Parse the partType-1 extended table at `0x7b4a8`; map the OSCO oscillator ports
+  and the PLL (M4).
+- Run the M0 blinky round-trip through yosys + nextpnr-himbaechel.
+
+### How to reproduce on mars
+```bash
+cd ~/gw1n2-apicula/tools/apicula && source .venv/bin/activate && source ../gowin-env.sh
+make apycula/GW1N-2.msgpack.xz            # build the chipdb
+# synth a design for GW1N-UV1P5QN48XFC7/I6 with gw_sh, then:
+python3 -m apycula.gowin_unpack -d GW1N-2 <design>.fs -o out.v
+```
+
+## 2026-06-13 (cont.) — M2 started: LUT4 truth-table fuses verified ✅
+
+Built a diff-fuzzing harness (`tools/fuzz.py`) and confirmed the GW1N-2 LUT logic
+config bits are correct.
+
+- **DFF "noise" is not a bug.** The known-good GW1NZ-1 unpacks a FF-less AND gate with
+  862 `DFFSE` (≈ its DFF count); GW1N-2 shows 1726 (≈ its DFF count). `gowin_unpack`
+  emits a DFF bel per CLS for *every* device — GW1N-2 decodes identically to a
+  supported part. De-risks M2.
+- **LUT4 fuses fully mapped & verified** (`tools/m2_lut_full.py`). Single-bit
+  diff-fuzzing of a single LUT4 (INIT base 0x6996): each of the 16 INIT bits flips
+  **exactly one** bitstream fuse, all in one tile (rows 410–411, cols 76–83), control
+  run = 0 diffs (deterministic flow). `gowin_unpack` recovers the exact (physical)
+  truth table every time. Recovered INIT differs from the source INIT only by a
+  consistent input-pin permutation (PnR assigns a,b,c,d→I0..I3 in a permuted order);
+  the logical→physical bit map is a clean bijection — i.e. the LUT bits are read 100%
+  correctly. So LUT truth-table support for GW1N-2 is **confirmed**, not just plausible.
+
+### M2 remaining
+- DFF config bits (clock enable, set/reset polarity, sync/async) — same diff-fuzz
+  method on registered designs. Then M3 routing.
+
+## 2026-06-13 (cont.) — M2 DFF config bits checked ✅ (M2 substantially done)
+
+- **DFF config fuses are present and cleanly locatable by diff-fuzz**
+  (`tools/m2_dff.py`). Same single-DFF design, vary one attribute, diff bitstreams:
+  - `DFF` vs `DFFN` (clock edge): **exactly 1 fuse** flips, at (398,1).
+  - `DFF` vs `DFFC` (async clear): 8 fuses, clustered in the FF tile (rows 394–411).
+- **No GW1N-2-specific DFF decode gap.** `gowin_unpack` emits a structural `DFFSE`
+  for *every* CLS on GW1N-2 (1728) — but the known-good **GW1NZ-1 does the same**
+  (864 `DFFSE`, a `DFFC` design decodes identically). So GW1N-2 DFFs behave exactly
+  like the reference device; the DFF primitive support is inherited correctly from the
+  shared family code. (`tools/m2_dff_cmp.py`.)
+- **M2 status:** LUT4 truth-table fuses fully mapped & verified read-correct; DFF
+  config fuses located and confirmed at parity with the reference device. The deepest
+  per-mode DFF validation (and a full LUT+DFF *pack→unpack* round-trip) needs the
+  gowin_pack/routing side, which comes with **M3 (routing)** — the next milestone.
+
+## 2026-06-13 (cont.) — M3 routing decode validated ✅ (reference parity)
+
+**Key realization:** GW1N-2 routing is **not** a from-scratch fuzz job. The pip
+fuse maps come straight from the GW1N-1P5C vendor `.fse` that Apicula's
+`fse_pips()`/`fse_clock_pips()` already parse — and they are fully populated in our
+chipdb: **97,916 pip dest↔src options + 3,440 clock-pip options** across all 37 tile
+types. So M3 = *validate that gowin_unpack decodes that routing correctly*, not
+reverse-engineer it.
+
+**Method — route-sensitivity diff-fuzzing** (`tools/m3_routing.py`). A static
+connectivity graph can't fully resolve Apicula's netlist because inter-tile wires go
+through the node/alias system (a leading backtick, e.g.
+`assign R12C2_A0 = `R12C1_E11;`). So instead: keep one LUT4 fixed, move the output
+pad to many far pins, and confirm both the bitstream and the decode track the change.
+
+- **Complete inter-tile routes decoded to the correct OBUF.** Of the placements
+  whose route is expressible as plain assigns, **5/5 traced routes on GW1N-2 are
+  distinct and complete**, each ending at the right output buffer — reaching both the
+  north edge (R1) and south edge (R19), e.g. pin 40:
+  `R12C2_F0 → W80 → R12C7_E81 → R12C15_N22 → R10C15_N81 → R2C15_N10 → R1C15_B5`.
+- **Fuse↔readback fidelity.** Moving the output pad changes **34–64 routing-fuse
+  bits**; the **control (same placement synth'd twice) = 0 bits** (deterministic);
+  and the decoded route changes correspondingly. So pip read-back tracks the actual
+  bitstream.
+- **Reference parity.** The known-good **GW1NZ-1** shows the identical mechanism
+  (some routes assign-traceable, the rest via node aliases; control = 0). GW1N-2
+  routing decode behaves exactly like a supported device.
+
+The "NO PATH" placements are a limitation of the static tracer (the last hop is a
+node alias it doesn't resolve), not a GW1N-2 decode defect — they occur identically
+on GW1NZ-1.
+
+### M3 status & what's left
+- **Routing *read* path validated** for GW1N-2 (inter-tile pips + correct OBUF
+  delivery + deterministic fuse mapping, at reference parity).
+- Still open (and now mostly *generic* Apicula work, not GW1N-2-specific): the full
+  `nextpnr-himbaechel` round-trip (M0 blinky pack→route→bitstream→unpack), which is
+  the ultimate end-to-end proof; clock-spine/global routing deep-dive; and the
+  earlier deferred items (10 `UNKNOWN_CFG_*` IO codes, OSCO ports, partType-1
+  extended table / PLL → M4).
+
+## 2026-06-13 (cont.) — END-TO-END ROUND-TRIP WORKS ✅ (M0 round-trip + stretch goal)
+
+**We authored our own GW1N-2 bitstream and read it back faithfully.** Full chain:
+`yosys synth_gowin → nextpnr-himbaechel → apycula gowin_pack → .fs → gowin_unpack`,
+all on mars. This is the *write* path, not just unpacking the vendor stream — it
+closes the M0 round-trip goal and substantially reaches the project's stretch goal.
+
+### How the nextpnr side was stood up (all on mars, lives outside the apicula repo)
+nextpnr-himbaechel loads a per-device `chipdb-<dev>.bin`; oss-cad-suite ships none for
+GW1N-2. The himbaechel Gowin chipdb is **generated from our Apicula chipdb** by a
+script in the *nextpnr source tree* (not the binary distro). Steps:
+1. Cloned `YosysHQ/nextpnr` at the exact commit of the installed binary
+   (`32324500`, = `nextpnr-0.10-77-g32324500`) → `tools/nextpnr/`.
+2. Built `bbasm` standalone (`g++ -std=c++17 bba/main.cc -lboost_program_options`;
+   `apt install libboost-program-options-dev`). cmake isn't on mars — not needed.
+3. Patched `himbaechel/uarch/gowin/gowin_arch_gen.py` for GW1N-2
+   (`tools/patches/np_gowin_gw1n2.py`, idempotent): (a) skip the PLL bel when absent
+   (our chipdb has no `RPLLA` — PLL is in the unparsed partType-1 table, M4); (b) add
+   `GW1N-2` to the `simple_io` device set (mirrors GW1NZ-1 / the 1P5 die).
+4. `gowin_arch_gen.py -d GW1N-2 -o chipdb-GW1N-2.bba` → `bbasm --le` →
+   `chipdb-GW1N-2.bin` (6.65 MB), installed into
+   `oss-cad-suite/share/nextpnr/himbaechel/gowin/`.
+
+**Device→family gotcha:** the *compiled* binary's regex maps partnumber
+`GW1N-UV1P5…` → family `GW1N-1` (the "1" of "1P5") and would load the wrong chipdb.
+Override with **`--vopt family=GW1N-2`** to force our chipdb. The package
+(`GW1N-UV1P5QN48XF`) is parsed from the partnumber and matched inside the chipdb.
+
+### Result (`tools/roundtrip/`, design = registered AND `r <= a & b`)
+- nextpnr placed+routed cleanly on `chipdb-GW1N-2.bin` (1 benign warning: clock fell
+  back from dedicated to general routing).
+- `gowin_pack -d GW1N-2` emitted `top.fs` — a **well-formed GW1N-2 bitstream**: sync
+  word `0xA5C3`, device-ID command `0x06000000` + IDCODE **`0x0120681B`**.
+- `gowin_unpack -d GW1N-2` reads it back with faithful logic:
+  - `LUT4 INIT = 0x8888` == `AND(I0,I1)` (a&b),
+  - `DFFE.D = LUT.F0` (register captures the AND result), `.CLK = CLK0` (clk),
+  - `OBUF` driven (via routing) from the DFF Q → output `q`.
+  (The 2nd `DFFE` is the unused CLS half — the same structural-DFF artifact noted in
+  M2, not a real cell.)
+
+### Repro on mars
+```bash
+cd ~/gw1n2-apicula/tools/apicula && source .venv/bin/activate
+bash ~/gw1n2-apicula/tools/roundtrip/run.sh   # yosys→nextpnr→pack→unpack
+# regenerate the himbaechel chipdb if the apicula chipdb changes:
+python3 /tmp/np_gowin_gw1n2.py tools/nextpnr/himbaechel/uarch/gowin/gowin_arch_gen.py
+python3 tools/nextpnr/himbaechel/uarch/gowin/gowin_arch_gen.py -d GW1N-2 -o /tmp/chipdb-GW1N-2.bba
+tools/nextpnr/bba/bbasm --le /tmp/chipdb-GW1N-2.bba \
+  tools/oss-cad-suite/share/nextpnr/himbaechel/gowin/chipdb-GW1N-2.bin
+```
+
+### What this does and doesn't prove
+- ✅ Logic (LUT), registers (DFF), IO, and inter-tile routing all round-trip through
+  both the read and write paths — strong, independent confirmation of M1/M2/M3.
+- ⏳ Not yet verified on **physical hardware** (the scope FPGA — Needs David).
+- ⏳ PLL / BRAM / DSP not exercised (PLL bel skipped in the generator → M4); clock
+  used general routing, not the dedicated global tree (worth a later look).
+
+## 2026-06-13 (cont.) — M4 hard blocks: BRAM decodes ✅, PLL present (portmap partial)
+
+### BRAM (M4b) ✅
+BRAM was **already structurally present** in the chipdb — `fse_bram()` is created via
+`get_tile_types_by_func(...,'B')` with no device gate, so our GW1N-2 chipdb has the
+BSRAM bel (tile type 39) + 8 BSRAM_AUX (40,41,80–85). Validated the *decode*
+(`tools/m4_bram.py`): synth a 256×8 single-port RAM with the Gowin oracle →
+`gowin_unpack -d GW1N-2` recovers a **`BSRAM` primitive with DO0–DO7 wired to
+fabric**. That's the decode M5 (scope bitstream) needs. (Deeper init-content
+round-trip is a later follow-up; structural read works.)
+
+### PLL (M4a) — bel + config present, portmap partial
+`fse_pll()` had no GW1N-2 case → no RPLLA bel. Added one: **GW1N-2 PLL = tile type
+50** (the GW1N-1P5C die; cf. 88 for GW1N-1/GW1NZ-1). With that, the chipdb builds an
+`RPLLA` bel with its config fuses.
+
+**But the PLL portmap is a real vendor-data quirk:** for GW1N-1P5C the base-region
+`.dat` `PllIn`/`PllOut` are **all -1** (vs GW1NZ-1 where they're populated). The real
+PLL wire map lives in the **partType-1 extended table at `0x7b4a8`** — the same place
+the GW5A series keeps it (`read_5Astuff`). Confirmed: the extended region (~`RS+0x8a`)
+contains the rPLL-family wire-index pattern (`…29,2,6,10,14,18,22,26,30,3,7,11,…`),
+matching GW1NZ-1's `PllIn` fingerprint (`tools/m4_pll_scan.py`). Pinning the exact
+field offsets reliably needs the EDA oracle (a wrong portmap is worse than none), so:
+- Guarded the `-1` entries in `dat_portmap` so the build is robust and RPLLA exists
+  with config fuses (PLL is config-decodable; routing partial).
+- Full extended-table PLL portmap decode = **M4a follow-up** (located, not finished).
+
+CLKIN maps fine (`PllClkin[1] = (124,0)`), so the dedicated PLL clock input is known.
+
+### Changes (apicula)
+- `chipdb.py` `fse_pll()`: GW1N-2 case (ttyp 50 → RPLLA).
+- `chipdb.py` `dat_portmap()`: skip `-1` PLL port entries (GW1N-2 base PllIn/PllOut
+  are all -1; real map is in the extended table).
+
+### Status vs M4 goal
+- BRAM config/decode: ✅ (structural read validated).
+- PLL: bel + config ✅; portmap ⏳ (extended-table decode located, follow-up).
+- DSP: N/A — GW1N-2 has no DSP.
+- This is **enough to attempt M5** (unpack the real scope bitstream) — BRAM and the
+  fabric all decode; an incomplete PLL portmap affects PLL *routing* reporting, not
+  whether the stream unpacks.
+
+## 2026-06-13 (cont.) — 🎯 M5: THE REAL SCOPE BITSTREAM UNPACKS (project goal)
+
+Unpacked the **stock FNIRSI 2C53T bitstream** (`reference/scope_bitstream_2c53t_v120.bin`,
+115638 B, sha256 `5a0e7338…`) into a GW1N-2 fabric netlist. **Project headline goal hit.**
+
+### binary → .fs converter (`tools/bin2fs.py`)
+gowin_unpack reads ASCII `.fs`; the scope ships raw `.bin`. A `.fs` is just the
+bitstream bytes rendered MSB-first as `0/1` with a newline at every command/frame
+boundary (see `bslib.write_bitstream`); the `.bin` is the same bytes with no
+newlines. So the converter re-inserts boundaries using the chipdb's command lengths:
+- header = the 10 `db.cmd_hdr` commands (lengths 20,2,2,8,8,8,4,8,4,4 = **68 B**),
+- **722 frames × 160 B** each (152 data + 2 CRC + 6×0xff pad) = 115520 B,
+- footer = the 6 `db.cmd_ftr` commands (= **50 B**).
+68 + 115520 + 50 = **115638 = file size, exactly.** Frame count (722) is read from
+the `3b8002d2` command; the stream is uncompressed (0x10 bit 13 clear).
+
+### Validation — clean unpack + plausibility ✅
+`gowin_unpack -d GW1N-2 scope.fs` exits 0. **Every per-frame CRC-16 assert passes**,
+which independently proves the conversion is byte-correct. The recovered netlist
+(`tools/m5/scope_unpacked.v`, 2.18 MB) is unmistakably the real scope design:
+- **847 LUT4** (real INITs: 00ff, ff00, …), **879 real DFFs** (DFFE/DFFCE/DFFRE/DFFPE),
+- **192 ALU** (arithmetic — sample counters/accumulators),
+- **4 BSRAM** — *exactly* the GW1N-2's 4 block RAMs, all used (sample buffers; M4 decode),
+- **15 IDDRC + 1 ODDRC + DLCE/DLE** — DDR I/O + delay cells (the high-speed ADC front-end),
+- **2 RAM16SDP4** distributed RAM, **59 IO buffers**, **37,226 routing assigns**, 1047 defparams.
+(493 `DFFSE` are the known structural-DFF artifact, not real cells.)
+
+### The one caveat — PLL (expected)
+The scope **uses the PLL** (unpack prints `Unknown attr name for table: PLL
+code:107/108` — real PLL config fuses are set), but it isn't emitted as a full
+`RPLLA` instance because GW1N-2 PLL support is partial (portmap + attr codes
+107/108 live in the partType-1 extended table — the **M4a follow-up**). Everything
+else decodes cleanly; the PLL gap does not block the unpack.
+
+### Repro (on mars)
+```bash
+cd ~/gw1n2-apicula/tools/apicula && source .venv/bin/activate
+python3 ~/gw1n2-apicula/tools/bin2fs.py ~/m5/scope_bitstream_2c53t_v120.bin ~/m5/scope.fs -d GW1N-2
+python3 -m apycula.gowin_unpack -d GW1N-2 ~/m5/scope.fs -o ~/m5/scope_unpacked.v
+```
+
+## 2026-06-13 (cont.) — M4a PLL located + M6 contribution prepped
+
+### M4a PLL — both sub-problems located (need the EDA oracle to finalize)
+Tried to finish PLL support. Found the GW1N-2 PLL = **tile type 50** and added the
+`fse_pll` case + RPLLA bel. But two real gaps remain, both now precisely located:
+1. **Portmap**: GW1N-1P5C's base `.dat` PllIn/PllOut are all -1; the real map is in
+   the partType-1 extended table at `0x7b4a8`. Dumped it (`tools/m4_pll_dump.py`):
+   `PllIn[0:18]` at `RS+0x0` matches GW1NZ-1 **exactly**; `PllOut` values (34,39,36,
+   37,38) at `RS+0xc8`. It's the **GW5A-style expanded layout** (cf.
+   `dat_parser.read_5Astuff`) relocated to the table head — not the simple base block.
+   Pinning exact field boundaries needs the oracle (synth an rPLL, check wire usage).
+2. **Attr codes**: the M5 scope unpack warns `Unknown attr name for table: PLL
+   code:107/108` — `gowin_unpack.get_attr_name()` can't find those in the `attrids`
+   PLL table. Needs mapping.
+Kept the build robust (RPLLA bel + config; `-1` guard in `dat_portmap`). Neither gap
+blocks M5. Tracked as the M4a follow-up.
+
+### M6 — contribution prepared (submission is David's)
+Consolidated **all** M1–M5 apicula changes into one reviewable diff:
+`tools/patches/gw1n2-support.patch` (7 files: bslib, chipdb, chipdb_builder,
+dat_parser, gowin_unpack, codegen, Makefile; ~65 insertions) + the nextpnr-side
+`tools/patches/nextpnr-gw1n2-gen.patch`. Wrote a staged-PR plan
+(`docs/04-contributing.md` → "GW1N-2 staging plan"): PR1 partType-1 `.dat` (most
+valuable standalone — unblocks the whole 1P5/2/2B family), PR2 device recognition +
+chipdb build, PR3 pinout/IO/OSC, PR4 PLL (hold until M4a done), plus the nextpnr
+repo changes (CMakeLists device list + `gowin.cc` family regex). Refreshed
+`docs/05-needs-david.md`: build blockers resolved; only PR submission + optional
+hardware verification remain human-only.
+
+## 2026-06-13 (cont.) — M4a PLL: thoroughly investigated → blocked on environment
+
+Attempted full PLL decode. Hit a genuine hard wall and reverted to the clean M4
+checkpoint (net code change = 0). The findings, so the next person doesn't re-tread:
+
+1. **No write-path oracle.** Gowin EDA refuses to synthesize an rPLL for the only
+   license-free GW1N-2 proxy: `ERROR (EX0312): There is no rPLL resource in current
+   device` for `GW1N-1P5C`. So we cannot generate a known-good PLL bitstream to
+   validate any portmap/location/attr hypothesis.
+2. **The one real sample (scope) doesn't help enough.** GW1N-2's PLL bel resolves to
+   grid `(0,0)` (ttyp 50), but the scope's PLL clock rides `TRPLL0CLK*` spine wires
+   (named for top-right), and the `(0,0)` tile in the scope carries only PLL
+   calibration bits (attr codes **107/108** — internal regulator trims, sitting
+   between `PLLREG0`=106 and `A_IDIV_SEL`=109 in `attrids.pll_attrids`). No active
+   rPLL instance emits there.
+3. **Portmap located, not cracked.** Base `.dat` PllIn/PllOut are all -1; the real
+   map is in the partType-1 extended table at `0x7b4a8`, in the **GW5A-style expanded
+   layout** (PllIn[0:18] at `RS+0x0` byte-matches GW1NZ-1; PllOut values at `RS+0xc8`).
+   Tools: `m4_pll_dump.py`, `m4_pll_fp.py`, `m4_pll_oracle.py`.
+
+Tried reusing GW1NZ-1's portmap + a derived `_pll_loc` — but with no oracle and no
+instance emitting, that's shipping unvalidated guesses, so it was reverted.
+
+**Conclusion:** full PLL support needs **real GW1N-2 vendor data (Standard-edition
+license)** or multi-bitstream RE — it is *not* completable with the Education proxy.
+It does **not** block M5 (the scope unpacks cleanly; the PLL is the one unmodeled
+block). Code remains at the M4 checkpoint: RPLLA bel + config present, portmap
+deferred, build robust.
+
+## 2026-06-13 (cont.) — M6 turnkey: staged PRs + validated example
+
+Made the upstream contribution submission-ready (submission itself stays David's):
+- **Split** the consolidated diff into staged per-PR patches in
+  `tools/patches/staged/` — PR1 partType-1 `.dat`, PR2 recognize+build, PR3
+  pinout/IO/OSC. The blocked rPLL hunks and the local `codegen.py` aid are split out
+  (`HELD-*`, `LOCAL-*`) and excluded from submission.
+- **Validated the contribution set**: applying PR1+PR2+PR3 to a *clean* apicula tree
+  builds the GW1N-2 chipdb and unpacks the real scope bitstream cleanly (847 LUT4 /
+  879 FF / 192 ALU / 4 BSRAM), with no PLL — proving the split is self-consistent.
+- **PR text + tracking issue** drafted ready-to-paste in `docs/08-pr-drafts.md`.
+- **Validated blinky example** (`tools/roundtrip/gw1n2-example/`): a counter→LED that
+  round-trips yosys→nextpnr→gowin_pack→unpack on GW1N-2 (readback = 26 ALU + 34 DFFE
+  + LED OBUF). Seed for upstream `examples/gw1n2/`; add with/after the nextpnr PR
+  (CI builds examples through nextpnr).
+
+## 2026-08-13 — M7 capture-path sim: full ADC→BSRAM datapath alive (`m_capture.py`)
+
+Extended `m_simarm.py` into a capture-path harness (`tools/m_capture.py`:
+wave/build/run/check) — fake ADC playback on the edge pads, arm sequence,
+BSRAM dumps, geometry scoring. **Milestone: end-to-end capture of synthetic
+stimulus through the stock netlist in sim** — playback → IDDRC front end →
+fabric pipeline → BSRAM_0, 256 words = 512 samples, then engine halt (the
+one-buffer-then-halt pathology reproduced under controlled stimulus; 512
+matches stock's per-channel read size from the 2026-06-12 Saleae capture).
+
+Getting there surfaced **two systematic gowin_unpack/model bugs** that have
+silently degraded every sim to date:
+1. **VCC-tied LSR nets** (760 of them = the "LSR unused" idiom) drive CLEAR /
+   PRESET pins that cells_sim treats as active-high → every DFF/DL/IDDRC on an
+   unused-LSR tile was **permanently reset** in sim (incl. the entire ADC front
+   end: yosys IDDRC is additionally an EMPTY STUB with no behavior). Harness
+   fix: behavioral IDDRC/ODDRC + force all VCC-tied LSRs low except BSRAM/RAM16
+   ties (WREA=VCC is meaningful).
+2. **BSRAM macro-internal pips are never emitted**: pins whose wire lives in
+   the macro's 2nd/3rd tile get alias nets (`R10C2_BSRAMADA0C4`) with **no
+   driver** — 8 of 14 write-address bits dangled at z. The chipdb's Himbaechel
+   nodes hold the authoritative alias→(tile,wire) map (extracted to
+   `m5/bsram_alias_map.json`); harness restores 436 connections as TB forces.
+   Both are upstream-relevant (unpack-side; check before PR submission whether
+   mainline shares the emission gap).
+
+Geometry decoded from ramp + walking-one stimulus:
+- 18-bit BSRAM word = one DDR sample pair; 9-bit lanes (`[17:9]` = first
+  sample, `[8:0]` = second). Residual: best ramp continuity (55.8%) sits at
+  `[17:10]`/`[8:1]` — lane bit0 semantics unresolved (parity bit? marker? TB
+  timing artifact) — first item for next session.
+- **ADC bus bit order: left-edge tiles top→bottom = D7→D0** (R6C1_IA=D7 …
+  R17C1_IB=D0). Right edge (7 pads) assumed same convention, unverified.
+- Write address counter is linear (stride 16 in raw ADA assembly), no
+  bit-reversal — earlier "scrambled" appearance was pad-numbering convention.
+- SPI arm-address decode remains **not simulable** (faked clock tree); harness
+  bypasses via `+force_run` forcing the CH1 CEA gate pair
+  (`R13C4_Q2`=run & ~`R13C3_Q2`=done; gate `R13C2_LUT4_3` INIT 0x3300).
+
+Next: lane-bit0 resolution, CH2 (BSRAM_3) run-pair + right-edge bit order,
+0x04/0x05 SPI readout path, then wire the Python waveform generator into
+cocotb form (fpga_gateware_plan.md §5's three-leg stimulus set).
+
+## 2026-08-13 (later) — M8: is the capture RATE programmable? (`m_timebase.py`)
+
+Question posed by the osc bench plan (`docs/bench_plan_2026-08-14.md` "Step 0 —
+PROVE THE MECHANISM"): our firmware sends FPGA commands `0x0F/0x10/0x11` with
+**guessed** prescaler/period values, and nobody has ever confirmed that they
+change the effective sample rate. Step 0 was written as a bench experiment;
+it turns out the netlist answers it structurally, for zero bench time.
+
+`m_timebase.py` walks three candidate mechanisms per sample BSRAM:
+
+**(A) programmable ADC sample clock — REFUTED.** The design's single ODDR
+(`R5C1_ODDRC_B`, left edge = ADC clock forward) has `D0=VCC, D1=VSS`: constant
+data pins, i.e. **plain clock forwarding** of `R5C1_CLK1`←`GB50`. No fabric
+divider generates the ADC clock; it is whatever the PLL emits.
+
+**(B) programmable decimation — REFUTED, uniformly, on all four BSRAMs.**
+- `WREA` is tied **VCC** on all four.
+- Every address-counter clock-enable is tied **VCC** (CH1 8/8, CH2 8/8,
+  BSRAM_1 10/10, BSRAM_2 10/10).
+- `CEA` for the scope buffers is a bare arm gate: CH1 `R13C2_LUT4_3`
+  INIT `0x3300` = `~I1 & I3` = run & ~done; CH2 `R11C17_LUT4_1` INIT `0x0f00`
+  = `~I2 & I3`, same shape.
+⇒ A sample pair is written on **every** capture clock and the address advances
+on **every** clock. There is no counter, no comparator, no divisor register —
+so nothing to program, from SPI or from anywhere else. (Note the discriminator
+is the *constants*, not "does SPI reach the cone": SPI does reach it, via the
+arm/run control, which is expected and proves nothing about rate. An earlier
+version of this tool got that check backwards — same trap as the /2 reads.)
+
+**(C) no fabric rate control ⇒ the timebase is NOT in the capture path.**
+
+**(D) PLL blind spot, stated honestly.** 5 PLL routing assigns exist, *all
+outputs* (`TRPLL0CLK0/1/2` → spines ⇒ **three distinct PLL clocks in use**);
+**zero** fabric nets drive PLL inputs, so no dynamic-reconfiguration divider
+select is visible. But the rPLL is not decoded by the GW1N-2 chipdb, so this
+is weaker than (A)/(B) — absence of modelled input routing ≠ absence of
+routing. Closing it properly wants the PLL fuzzing oracle (Gowin EDA is
+installed now).
+
+**New structural fact — the four BSRAMs are two different subsystems:**
+
+| block | clock spine | CEA driver | addr counter |
+|---|---|---|---|
+| BSRAM_0 (CH1) | **GB20** | LUT `R13C2_LUT4_3` (run & ~done) | 8 bits, own |
+| BSRAM_3 (CH2) | **GB20** | LUT `R11C17_LUT4_1` (same shape) | 8 bits, own |
+| BSRAM_1 | **GB40** | flop `R12C7_DFFE_0` | **10 bits, SHARED** |
+| BSRAM_2 | **GB40** | flop `R12C7_DFFE_0` (same) | **10 bits, SHARED** |
+
+BSRAM_1+2 are a *pair*: same enable flop, same counter registers
+(`R8C9_*`/`R8C10_*`/`R9C9_DFFE_5`), on a **different clock domain** from the
+scope buffers. That is a second, deeper (10-bit address), differently-clocked
+memory — not previously characterised (older notes guessed "DMM?"). Worth
+identifying: a slower clock domain + deeper buffer is exactly the shape a
+roll/slow-timebase path would have. Its data source needs the `m_datapath.py`
+treatment (my quick cone here excludes nothing and blurs all four together —
+do not trust its pad lists).
+
+GB fanout census: GB70 157 sinks (control), GB00 57, GB20 47 (capture), GB10
+32, GB40 17 (BSRAM_1/2), GB30 14, **GB50 only 2** (`R5C1_CLK1` = ADC clock
+forward + `R1C20_CLK0`), GB60 1.
+
+Next here: identify the BSRAM_1/2 subsystem (datapath trace, proper
+high-fanout exclusion); PLL fuzzing oracle to close (D).
+
+## 2026-08-13 (later still) — M9: identifying the BSRAM_1/2 subsystem
+
+Follow-on to M8, which found the four BSRAMs are two subsystems. Question:
+what ARE BSRAM_1/2? (Old notes only ever guessed "DMM?".)
+
+**The discriminator that worked: IOL vs bare pad nets.** Each edge pad emits
+two routing sources — `R6C1_Q6_IOL` (IBUF output → feeds the IDDRC) and the
+bare `R6C1_Q6` (the pad's **direct / SDR** path into the fabric routing).
+The bare net has no driver in the unpacked netlist — the *same* unpacker gap
+class as the BSRAM macro pips, not a real disconnection. A depth-limited,
+control-port-skipping data cone from each block's DIA bits separates cleanly:
+
+| block | reaches | via | edge | clock | addr counter |
+|---|---|---|---|---|---|
+| BSRAM_0 | 8 pads | **`_IOL` only** (IDDR) | LEFT only | GB20 | 8 bits, own |
+| BSRAM_3 | 7 pads | **`_IOL` only** (IDDR) | RIGHT only | GB20 | 8 bits, own |
+| BSRAM_1 | 14 pads | **bare only** (SDR) | **BOTH** (L8/R6) | GB40 | 10 bits, SHARED |
+| BSRAM_2 | 15 pads | **bare only** (SDR) | **BOTH** (L7/R8) | GB40 | 10 bits, SHARED |
+
+So: the scope capture buffers are fed *exclusively* through the DDR path, one
+channel each (this re-confirms the CH1/CH2 assignment on a sharper criterion).
+**BSRAM_1/2 are fed from the same ADC pins through a completely separate,
+non-DDR path**, see *both* channels, and sit behind many levels of
+combinational logic (LUT trees across R4C6/R7C11/R7C13/R6C13/R9C6/R11C3/
+R12C3/R12C5) rather than a direct sample capture — i.e. they store something
+*computed* from both channels, not raw samples.
+
+They share one enable flop (`R12C7_DFFE_0`) and one 10-bit address counter
+(`R8C9_*`, `R8C10_*`, `R9C9_DFFE_5`) ⇒ the pair is **one 1024-word record**,
+two blocks wide, not two independent memories.
+
+**Genuine read-modify-write feedback (verified, not an artifact):**
+`R10C5_B6` = `DIA8` and `R10C5_B7` = `DIA9` are driven by a routing *assign*
+from `R10C5_F1`, which is BSRAM_1's own `DO1`. The memory's output routes back
+into its own data input — accumulate-in-place.
+
+**Readout:** forward-tracing any block's DO nets reaches the same two output
+buffers — `R19C5_IOBUF_B` (SPI **SO**) and `R13C20_OBUF_A` (**DRDY**). All four
+share one readout mux, so **the MCU can read BSRAM_1/2 too**, under some opcode
+other than the known `0x04`/`0x05`.
+
+**Leading hypothesis:** a both-channels, 1024-word, separately-clocked record
+with accumulate-in-place = the shape of a **decimated / min-max peak-detect
+roll buffer** for slow timebases. If so, the slow timebase IS in the fabric
+after all — in a buffer this project has never read — which would be the
+missing half of M8's "no rate control in the capture path".
+
+**Refuted en route (both were mine, stated so they don't get re-derived):**
+1. *"BSRAM_1 = CH1-slow, BSRAM_2 = CH2-slow."* The feeder flops' placement
+   suggested it (BSRAM_1's at cols 4-5, BSRAM_2's at cols 14-16) but the data
+   cone refutes it: both see both edges.
+2. *"Port B is a read port on a third clock domain (GB30)."* NOT SAFE. Apicula
+   emits all three port-naming families per block (`DI`/`DIA`/`DIB`, … — 210
+   ports for BSRAM_1), so B-side pins may be inert mode aliases rather than a
+   configured second port. `CLKB`→GB30 is suggestive (a distinct real spine,
+   not a tie-off) but proving it needs the BSRAM **mode** bits decoded, which
+   the chipdb does not currently give us. Unresolved.
+
+**Decisive next test is on hardware, not here:** SPI read-opcode sweep. With
+`guest-coldtrace` running, issue read opcodes beyond `0x03/0x04/0x05` and look
+for one returning a long (>=1024-word) reply whose content tracks a slow input.
+Not simulable — SPI address decode needs the real clock tree (the standing
+harness caveat). Minutes on the existing rig.
+
+## 2026-08-13 (later still) — M10: the clock tree, and a hole in M8 (`m_clocktree.py`)
+
+**Headline: three of this design's six global clocks are GENERATED IN THE
+FABRIC, and M8's "there is no capture-rate control" evidence was structurally
+blind to that.**
+
+M8 ruled out fabric rate control with three checks: `WREA` tied VCC on all four
+BSRAMs, every address-counter clock-enable tied VCC (CH1 8/8, CH2 8/8,
+BSRAM_1/2 10/10), and the design's single ODDR having constant data pins
+(`D0=VCC/D1=VSS` = a plain clock forward, not a divider). **All three are still
+true.** But all three sit on the *data / enable* side. A clock that is **gated
+or divided in the fabric** changes the effective sample rate with `WREA` and
+every `CE` still tied to VCC — so M8's evidence could not have detected it.
+This is the project's recurring failure mode (the `/2` SPI reads, the floating
+MISO, the SWD script's byte rotation): *a measurement used to rule out
+something it was structurally blind to.* Logged as such, not as a small edit.
+
+**The complete clock-source inventory (new — nobody had enumerated it).** Five
+of the eighteen dedicated clock inputs in the chipdb are driven; with the two
+PLL outputs that gives six sources, each driving one left-half and one
+right-half spine:
+
+| spine pair | dedicated input | source |
+|---|---|---|
+| SPINE16 / SPINE24 | BLBDCLK3 | **pad `R19C5_IA` = SPI SCLK** (external, from the MCU) |
+| SPINE17 / SPINE25 | TRBDCLK1 | **`LUT4 R4C13_LUT4_1`**, INIT `0xfccc` = `I1 \| (I2 & I3)` |
+| SPINE18 / SPINE26 | — | `TRPLL0CLK1` (PLL output 1) |
+| SPINE19 / SPINE27 | BRBDCLK1 | **`DFFRE R16C17_DFFE_0`** (a flop output used as a clock) |
+| SPINE20 / SPINE28 | TRBDCLK0 | **`LUT4 R4C13_LUT4_7`**, INIT `0xffc0` = `I3 \| (I1 & I2)` |
+| SPINE21 / SPINE29 | — | `TRPLL0CLK2` (PLL output 2) |
+
+`TLBDCLK2` (pad `R5C1_IA`, left edge, same tile as the ADC clock-out ODDR) is
+driven but drives **no spine** — most likely the PLL reference input. `TRPLL0CLK0`
+is unused.
+
+**The two LUT clocks are a clock-gate pair, and their select inputs are
+registered.** Both reduce to the same shape, `passthrough | (gate & enable)`,
+and they share two of their three live inputs (`R5C13_LUT4_6`, `R5C12_LUT4_3`).
+The cluster feeding them (`R4C13`, `R5C12`, `R5C13`) is fed by DFF outputs plus
+**`GB70`** — the design's largest clock net by fanout (242 nets / 157 sinks).
+So the structure is: *take GB70, qualify it with flip-flop state, re-inject the
+results as two more global clocks.* That is what a programmable divider looks
+like when it is built out of fabric rather than a hard primitive.
+
+**What this does NOT yet establish.** Whether either fabric clock reaches the
+*capture* BSRAMs. That needs the spine → `GB{n}0` index mapping, and it is
+**not** resolvable from what we have:
+- no `R*C*_GB{n}0` net has a driver in the netlist — the `GBOx -> GB{n}0` hop is
+  hard wiring, not a pip, so `gowin_unpack` never emits it;
+- the hop is described by `apycula._clock_data[device]['tap_start']`, which has
+  **no `GW1N-2` entry** (the gap this repo's `gw1n2-support.patch` exists to
+  fill);
+- the column taps are decoded (`GT00 <- SPINE19` at cols 4,5,6,7,9 and
+  `<- SPINE27` at cols 11,13,14,15,16,18) but the `GT10` taps resolve to
+  `P37D`/`P47D`, which are undriven — another undecoded mux.
+
+**Do not assume spine index mod 8 = GB index.** It is tempting (SPINE16..21 →
+GB0..5) and it would immediately say "GB20 = capture = PLL output 1", but the
+observed `GT00` taps all select a single spine, which that reading cannot
+explain. Guessing here would be the third time this project has built on a
+plausible unvalidated mapping. Two ways to settle it, both offline:
+1. **Extend `gw1n2-support.patch` with GW1N-2 `tap_start` data**, derived the
+   same way the other devices' entries were, then let apicula emit the nodes.
+2. **Gowin EDA oracle** (installed on mars, `tools/gowin-env.sh`): build minimal
+   designs that pin a known pad to a known global clock, pack, and diff the
+   bitstreams to locate the clock-mux fuses — the `m4_pll_oracle.py` method.
+
+**Bonus, and it may be worth more than the above:** SPI SCLK is on a global
+spine. That is *why* the sim harness cannot decode SPI addresses — `m_simarm`
+force-drives **every** GB tap from one common `clk`, which overwrites the SCLK
+domain. It also says exactly how to fix it: drive the SCLK spine from the SCLK
+pad in the testbench instead. If that works, the SPI address decode becomes
+simulable, which would move the **read-opcode sweep** (M9's decisive test, and
+osc bench plan Step 0b) and Stlkv's arm-address sweep off the bench entirely.
+That fix is gated on the same spine → GB mapping.
+
+Tool: `tools/m_clocktree.py` (chipdb load needs `msgspec` in a venv; the rest is
+stdlib). It prints all four sections above and refuses to guess section 4.
+
+## 2026-08-13 (night) — M11: spine → GB resolved; the gated clock is on BSRAM_1/2
+
+Two tasks from M10, both done, and they turned out to be the same task.
+
+### The mapping, pinned by anchors rather than assumed
+
+M10 deliberately refused to guess spine → `GB{n}0` (the hop is hard wiring, no
+`GW1N-2` entry in `apycula._clock_data`). It is now resolved without either the
+Gowin oracle or a patch, by asking what each subsystem is clocked from and
+checking that against what it must physically be:
+
+- **A.** The SPI receiver lives in **`R16C9`** — `LUT4_3.I0` *is* the SI pad
+  (`R19C18_Q6`, INIT `0xa0a0` = `SI & F6`), and `DFFE_0/1/2` are a 3-bit
+  bit-counter with `LUT4_6` INIT `0x0001` as its zero-decode. Every flop there
+  is clocked from **GB00**. A flop that samples SI can only be clocked by SCLK
+  ⇒ **GB00 = SPINE16/24 = BLBDCLK3 = the SCLK pad.**
+- **B.** All **15 IDDRC** (the ADC input registers) and `BSRAM_0`/`BSRAM_3`
+  `CLKA` are on **GB20** ⇒ **GB20 = SPINE18/26 = TRPLL0CLK1.** The capture
+  clock is a PLL output, as a sample clock must be.
+- **C.** The ADC clock-forward ODDR (`R5C1_ODDRC_B`) is on **GB50** ⇒
+  **GB50 = SPINE21/29 = TRPLL0CLK2.** Clock out to the ADC on one PLL output,
+  sample the return on another — textbook source-synchronous.
+
+A fourth check falls out, and it is the one that killed my earlier objection to
+this mapping: `BRBDCLK1` is generated by `DFFRE R16C17_DFFE_0`, which is itself
+clocked by **GB00 = SCLK**. So GB30 is an *SCLK-derived* clock and there is no
+combinational loop — the objection was an artifact of not yet knowing GB00.
+
+| GB | spine | source | clocks |
+|---|---|---|---|
+| GB00 | 16/24 | BLBDCLK3 = **SPI SCLK pad** | SPI receiver; generates GB30 |
+| GB10 | 17/25 | TRBDCLK1 = `LUT4 R4C13_LUT4_1` | fabric clock gate |
+| GB20 | 18/26 | **TRPLL0CLK1** | 15× IDDRC, BSRAM_0/3 `CLKA` |
+| GB30 | 19/27 | BRBDCLK1 = `DFFRE R16C17_DFFE_0` | BSRAM_1/2 `CLKB` (read) |
+| GB40 | 20/28 | TRBDCLK0 = `LUT4 R4C13_LUT4_7` | **BSRAM_1/2 `CLKA` (write)** |
+| GB50 | 21/29 | **TRPLL0CLK2** | ADC clock-forward ODDR |
+| GB60 | — | via `GT10 <- P47D` (undecoded) | 1 tap |
+| GB70 | — | via `GT10 <- P37D/P47D` (undecoded) | BSRAM_0/3 `CLKB`, 85 taps |
+
+Also recovered from the bitstream (present in the fuse decode, absent from the
+emitted verilog): `P37B <- TLBDCLK2` and `P47B <- TLBDCLK2` — the pad `R5C1_IA`
+that drives no spine — and `P46A <- TRPLL0CLK0`, so PLL output 0 *is* used.
+GB60/GB70 come through the `GT10`/`P*D` mux whose input pip is not decoded;
+that is the one piece still open.
+
+### The convergence
+
+**The scope capture BSRAMs are written on the raw PLL clock. BSRAM_1/2 are
+written on a GATED FABRIC CLOCK (GB40 ← `LUT4 R4C13_LUT4_7`, `I3 | (I1 & I2)`).**
+
+M8 concluded there was no rate control in the capture path and was right about
+the path it examined; the rate control is on the *other* buffer — the one M9
+independently identified as a both-channels, 1024-word, accumulate-in-place
+record and flagged as the slow-timebase candidate. Two threads that started
+from unrelated questions land on the same block.
+
+The clock-gate cone (1231 cells) **contains the SI pad and the whole SPI
+receiver** (`R16C8_*`, `R16C9_*` including the bit counter), so the gate is
+SPI-reachable. Stated precisely: that is a **necessary** condition passing, not
+a located register — a 1231-cell cone sweeps in generic control too. Which
+register bit sets the divisor is the next question, and it is the payoff one.
+
+### Task (2) — the sim fix — FAILED, and the reason matters more than the fix
+
+`m_spidomain.py` sweeps all 8 GB indices, driving that index's taps from the
+SCLK pad and the rest from `clk`, then performs the five real arm writes with
+no `+force_arm`. **Result: the SPI bit-counter (`R16C9_Q0/1/2`) never advances,
+in any candidate, including the correct one (GB00).** So M10's proposal —
+"drive the SCLK spine from the SCLK pad and SPI address decode becomes
+simulable" — **is refuted. It was my hypothesis and it was wrong.**
+
+The reason: the counter's `CLEAR` is `R16C9_LSR0 → R16C9_LB21`, which **has no
+driver**. A census says that is systemic — **2521 of 13871 cell input pins
+(18%) reach no driver at all**, excluding GB taps:
+
+| family | undriven pins | example |
+|---|---|---|
+| `F#` | 1272 | `R1C20_OBUF_A.I = R1C20_F4` |
+| `LB#` | 500 | `R4C5_LUT4_6.I1 = R4C4_LB11` |
+| `X#` | 151 | `R3C8_ALU_0.I2 = R3C8_X04` |
+| `CIN#` | 88 | `R3C8_ALU_0.CIN = R3C8_CIN0` |
+| `Q#` | 66 | `R4C6_LUT4_0.I3 = R6C1_Q6` |
+
+So the harness's limit was never the clock forcing — it is netlist completeness,
+the same gap class as the missing BSRAM pips that `bsram_alias_map.json` patches
+around. **The read-opcode sweep therefore stays a bench test** (osc bench plan
+Step 0b); do not re-derive the "just fix the clock" idea.
+
+That census is probably the most useful thing here for anyone building on the
+sim: every result from `m_simarm`/`m_capture` was obtained on a netlist where
+~18% of cell inputs float, and the harness's `force`-everything approach masks
+which of those mattered. Restoring the `LB`/`F`/`X`/`CIN` families the way the
+BSRAM pips were restored is the general fix.
+
+Tools: `m_clocktree.py` (sections 1-5), `m_spidomain.py` (build/sweep/run).
+
+## 2026-08-15 — M12: the BSRAM_1/2 write-clock gate is a PROGRAMMABLE-RATE counter, and it is SPI-reachable
+
+Driven by the osc-side "23x regime" question (osc
+`analysis_v120/trigger_regime_findings_2026-08-14.md` Addendum 2): stock's
+engine refreshes its read buffer at ~26-45/s with NO triggers while ours only
+refreshes on a trigger (~2.7 kS/s fill), on byte-identical SPI/USART input.
+Every MCU-side and wire-protocol hypothesis is now excluded on the bench
+(guest-coldtrace-faithful, cold, quiet input), so the switch is inside the
+fabric. M11 localized the only gated/slow storage to BSRAM_1/2 (write clock
+GB40 ← `R4C13_LUT4_7`) but could not say WHICH bit sets the rate. M12 traces
+that gate's driver cone with four new tools.
+
+### Tools
+- `m_regime.py` — recursive backward driver-tree of the GB40/GB10 gate LUTs,
+  DRDY pad, and SPI-SO readout mux, with INIT equations, clk/ce annotated but
+  not descended.
+- `m_readmux.py` — forward dataflow from every BSRAM's DO nets to SPI SO;
+  isolates the shared readout mux and classifies each merge-LUT input
+  FAST(BSRAM_0/3) / SLOW(BSRAM_1/2) / SELECT.
+- `m_countchk.py` — counter-vs-independent-state test on the GB40 gate's flop
+  group (self-feedback + among-group D edges).
+- `m_divider.py` / `m_gate40.py` — pure-Python and iverilog attempts to *run*
+  the divider; both inconclusive for the reason M11 already gave (see below).
+
+### Finding 1 — GB40 gate cone is a counter/accumulator, SPI-reachable
+`m_countchk.py` on the 12 flops in the GB40 gate cone
+(`R7C12/R13C8/R13C5/R12C12/R5C12_DFFE_*`):
+- **3/12 self-feed and there are 11 among-group D edges** — not independent
+  control latches. `R13C5_DFFE_0/4/5` form a self-feeding accumulator (each
+  D-cone contains R13C5_0/4/5) = the divider/counter element; a pad `R19C7_IB`
+  also feeds it.
+- **`R12C12_DFFE_*` are fed by `R8C9`/`R8C10` — the SHARED 10-bit BSRAM_1/2
+  address counter itself** (M9's `R8C9_*`/`R8C10_*`). So the write gate is a
+  function of the address-counter phase.
+- **`R13C8_DFFE_*` are fed by `R14C8`/`R16C9` — the SPI arm bank + SPI
+  receiver** (`R14C8_Q2` is one of `ARM_FLOP_QS`; `R16C9` is the M11 SPI
+  bit-counter). ⇒ **the BSRAM_1/2 write-clock gate is reachable from the
+  arm/config write path.**
+
+Stated carefully (avoiding M8's inverted-check trap): reachability alone is
+necessary-not-sufficient, BUT here the cone is a *counter* (self-feeding
+accumulator + address-counter phase) rather than a bare run/done gate like the
+scope buffers' CEA (M8: `R13C2_LUT4_3` INIT 0x3300 = run & ~done). A counter
+feeding a clock gate is the structural definition of a programmable divider.
+**This is the strongest evidence yet that the slow timebase / auto-refresh rate
+lives in the BSRAM_1/2 subsystem** — the buffer pair the osc firmware has never
+read — and that its divisor is (re)loadable over SPI. It advances M9's
+"decimated roll buffer" hypothesis from shape-argument to traced-mechanism.
+
+### Finding 2 — the readout mux SELECT lines are real but route through the unpacker's F-lane gap
+`m_readmux.py`: SO (`R19C5_IOBUF_B`) is reached from BOTH fast (1632 cells) and
+slow (318 cells) paths, 316 shared — M9 confirmed. The earliest merge LUTs
+(`R14C11/R14C13/R14C14/R15C13_LUT4_*`, INIT 0xff00 = pass-`I3`) take their data
+on I2/I3 (FAST+SLOW) and their `I0`/`I1` SELECT inputs **dangle at
+`R14C11_F5/F6/F7`** — adjacent LUT-slot outputs the unpacker never emitted. So
+the channel/buffer read-select exists in the fabric but its select nets are in
+the same dead-net class as the BSRAM pips.
+
+### Finding 3 — why the divider won't SIM, precisely located (extends M11)
+Both `m_divider.py` (Python) and `m_gate40.py` (iverilog, watching the gate
+LUT outputs under the M7 forced-clock harness) show the GB40/GB10 gates flat.
+Census of the SPI-receiver + arm cluster (`R16C8/R16C9/R15C9/R14C8/R14C9`, 98
+cells) pins the exact dead nets: the flop **CLEARs are `*_LB21`** and clocks
+`*_GB00`, i.e. the **long-wire (LW) branch network** — and that network is
+undriven *at its source*: `R10C10_LWT*` ← `R10C10_UNK16x` (dangle) and the
+`SS00` span wires are undriven. Root cause: **apicula's `_segment_data` has NO
+`GW1N-2` entry and `db.segments` is empty**, so `create_segments()` emits no LW
+spine/branch drivers. This is the SAME gap class as the BSRAM pips, but it
+CANNOT be patched from `db.nodes` the way `bsram_alias_map.json` was — the
+segment topology simply isn't in the chipdb.
+
+### The concrete next step (apicula-side, PR-shaped)
+Derive a `_segment_data['GW1N-2']` entry (chipdb.py ~L2985). GW1N-2 is a
+1-row-band device like GW1N-1/GW1NZ-1 (`'rows': [(0, N)]`); those two share
+`tap_start [1,0,3,2]`, `top/bottom_wires ('LT02','LT13')`,
+`gate_wires ('A6','A7')/('B6','B7')`. A GW1N-2 entry modeled on them (with the
+right `rows` extent = 0..18 and reserved_wires around the two center/BRAM
+columns) would let `create_segments` populate `db.segments`, the himbaechel
+arch-gen already consumes it (`gowin_arch_gen.py` L1667-1682), and gowin_unpack
+would then emit the LW drivers — unblocking BOTH the SPI address decode (M9/M10
+read-opcode sweep) AND the divider sim (M12). Validate by round-tripping an LW
+design through the Gowin oracle (installed on mars) and diffing, the same way
+the other devices' entries were derived. Until then the divisor's actual value
+stays a bench question (osc read-opcode sweep on BSRAM_1/2).
+
+Tools: `m_regime.py`, `m_readmux.py`, `m_countchk.py`, `m_divider.py`,
+`m_gate40.py` (all under `tools/`, stdlib except the venv-only chipdb load).
+
+## 2026-08-14 — M13: derived a GW1N-2 `_segment_data` entry — and it does NOT unblock the sim (M12's premise refuted)
+
+Task: derive `_segment_data['GW1N-2']` (chipdb.py) so `create_segments()`
+populates `db.segments`, per M12's "concrete next step", to unblock the SPI /
+divider sim whose flops float on undriven long-wire (LW) nets (`R16C9_LB21`,
+`R10C10_LWT*`, `*_SS00`).
+
+The entry was derived and it populates `db.segments`. But a rebuild-and-re-unpack
+test shows it does **NOT** drive a single one of the M12 LW nets, and the reason
+refutes the M12 diagnosis. Logged honestly rather than as a win.
+
+### What was derived (and how well-grounded each field is)
+
+GW1N-1, GW1NZ-1 and GW1N-2 are **geometrically identical in every column
+dimension**: `cols=20`, `center_col=9`, BRAM cols `[1-6, 13-18]` (verified by
+loading all three chipdbs). GW1N-2 differs **only** in row count (19 vs 11).
+Its vendor `.fse` even comes from `GW1N-1P5C` (same die, per
+`chipdb_builder.py`). So the entry is the column-twins' entry with `rows`
+restretched:
+
+```python
+'GW1N-2':  { 'tap_start':  [1, 0, 3, 2], 'rows': [(0, 18)],
+             'top_wires': [('LT02','LT13')], 'bottom_wires': [('LT02','LT13')],
+             'top_gate_wires':    [[('A6','A7')], [('B6','B7')]],
+             'bottom_gate_wires': [[('A6','A7')], [('B6','B7')]],
+             'reserved_wires': {(0,17,'A6'),(0,18,'A6'),(0,17,'A7'),(0,18,'A7'),
+                                (0,17,'B6'),(0,18,'B6'),(0,17,'B7'),(0,18,'B7')}},
+```
+
+- **`rows` (0,18): VALIDATED** against the loaded GW1N-2 geometry (19 rows,
+  `last_top_row=18`, single band). Rebuilt chipdb yields 40 segments,
+  `bottom_row=18` for all, cols 0-19, idx 0-7 — structurally identical to the
+  GW1N-1 reference except the taller band.
+- **`reserved_wires` {cols 17,18}: VALIDATED as right-EDGE handling.** Running
+  `create_segments` on GW1N-1 shows 17/18 are where the last full LW segment
+  (start col 16, controls 15-18) runs out of room on a 20-col die; the reserve
+  nulls the *top* gate wires there. It is NOT a center/BRAM reservation
+  (`center_col=9` needs none on these parts). Identical col count ⇒ identical
+  reserve.
+- **`tap_start` [1,0,3,2]: ASSUMED, UNVALIDATED.** Copied from the exact
+  column-twins on the argument that the LW main wire repeats every 4 cols and
+  the col%4 phase layout is identical. Plausible, but this is the one
+  fuse-derived field a relative does not *prove*. It was NOT validated against
+  the Gowin oracle this session.
+
+### Verified: `db.segments` populates (the narrow deliverable)
+
+Rebuilt the real deployed artifact from vendor data:
+`source tools/gowin-env.sh; python -m apycula.chipdb_builder GW1N-2`
+(Gowin EDA is installed here at `/home/david/gowin/V1.9.11.03_Education`, so the
+rebuild is real, not monkey-patched.) Result: `db.segments` 0 → **40**.
+Check script + output: `tools/m_segcheck.py`.
+
+### The skeptical finding: it changes NOTHING in the unpack/sim netlist
+
+Re-ran `gowin_unpack` on `m5/scope.fs` with the patched chipdb and diffed
+driver coverage against `m5/scope_unpacked.v`:
+
+- **Total driven nets: old 41574 → new 41574 (delta +0).**
+- `R16C9_LB21`: undriven before, **undriven after**. Every LW family (LB, LWT,
+  LWB, SS, LWSPINE, LT02, LT13) has an identical driver count. **0 LW nets newly
+  driven.**
+- `db.nodes` is **byte-identical** old vs new (318 nodes, none touching LW). The
+  segment entry adds to `db.segments` and to *nothing else*.
+
+Root cause of the no-op: **`gowin_unpack` never reads `db.segments`.** It builds
+inter-tile wire aliases from `db.nodes` only (`gowin_unpack.py:1341` "make wire
+aliases from Himbaechel nodes", iterating `db.nodes.values()`). `create_segments`
+writes only the `db.segments` dict; it adds no nodes/aliases/pips. Grep confirms
+zero "segment" references in `gowin_unpack.py`.
+
+Segments are consumed by the **forward / pack flow**: `gowin_pack.isolate_segments`
+(sets `alonenode_6` isolation fuses from nextpnr's `SEG_WIRES_TO_ISOLATE`, which
+nextpnr-himbaechel computes from `db.segments`), and the himbaechel arch-gen's
+routing graph. None of that path feeds `gowin_unpack`'s output, which is what the
+sim (`m_simarm`/`m_capture`) runs on.
+
+### And LB21 is undriven on the WORKING siblings too
+
+Decisive control: `R16C9_LB21` is **never a pip destination in any tile-type and
+never a member of any node** — on GW1N-2 **and on the fully-supported GW1NZ-1 and
+GW1N-1 alike** (it is only ever a pip *source*, feeding 350-480 pips per device).
+So an undriven `LB21` at the unpack level is **normal apicula behaviour for these
+long wires on every device**, not a GW1N-2 chipdb gap. M12's causal chain —
+"empty `_segment_data` ⇒ `create_segments` emits no LW drivers ⇒ `LB21` floats ⇒
+sim blocked" — is therefore **wrong on the unpack path**: `create_segments`
+emits no drivers into the unpack netlist on any device, and `LB21` floats there
+regardless. Same failure mode the project keeps logging: a fix proposed for a
+mechanism that turned out not to hold.
+
+### Bonus diagnostic (reverted): the thin-chipdb cause is `_clock_data`, not segments
+
+Separately noticed GW1N-2's chipdb has only **318 nodes vs ~960** for the
+siblings, because `fse_create_clocks` bails with "No clocks for GW1N-2 for now."
+(`chipdb.py:2546`) — `_clock_data` has no GW1N-2 entry. Added a **provisional**
+`_clock_data['GW1N-2'] = {'tap_start':[[1,0,3,2],[3,2,1,0]], 'quads':{(10,0,19,2,3)}}`
+(spine_row = center_row+1 = 10, calibrated from the twins), rebuilt: nodes
+318 → **1155**, clock creation runs. **Re-unpacked: still 0 new LW-branch drivers**
+(`LB21` still floats). It also *reduced* GB-net assigns 128 → 24, a hint the
+provisional `quads`/`tap_start` are not right. **Reverted** — out of scope and
+unvalidated. Takeaway: even a working clock tree does not put `LB21` on a driver
+at unpack; the LW-branch source is modeled through the segment MUX at PACK time,
+not exposed as an unpack assign.
+
+### Validated vs assumed — bottom line
+
+| Claim | Status |
+|---|---|
+| `rows` = (0,18) for GW1N-2 | **VALIDATED** (geometry) |
+| `reserved_wires` = {17,18} | **VALIDATED** (right-edge, 20-col twin) |
+| `tap_start` = [1,0,3,2] | **ASSUMED** (column-twin; oracle not run) |
+| entry populates `db.segments` | **VALIDATED** (0 → 40, rebuilt artifact) |
+| entry unblocks the SPI / divider sim | **FALSE** (proven: +0 drivers, `db.nodes` unchanged, `LB21` floats on working siblings too) |
+
+The entry is a **correct, necessary piece of GW1N-2 *authoring* support** (it
+lets `gowin_pack` isolate LW segments instead of crashing, and gives
+nextpnr-himbaechel the LW routing model). It is **not** the sim-unblock lever
+M12 hoped for.
+
+### What actually would unblock the sim (for a future session)
+
+1. **A segment-AWARE sim harness.** Use `db.segments` *in the harness* to resolve
+   each floating LW branch/tap wire (`LB*`, `LWT*`, `SS*`) back to its driving
+   spine and force-drive it — the analogue of `bsram_alias_map.json` for BSRAM
+   pips, but computed live from segment geometry. The chipdb entry is the input
+   this needs; consuming it is the missing code.
+2. **Restore LW connectivity into `db.nodes`** so `gowin_unpack` emits the
+   aliases directly (bigger change to apicula's LW modeling).
+
+### The oracle validation still owed (for `tap_start` / fuse positions)
+
+Not run this session. Precise recipe (Gowin EDA is present here):
+- Minimal design: one net driven onto a **long wire** (`GND`/`VCC`-fanout net,
+  or a `BUFG`-free high-fanout signal) routed to sinks spanning a **known column
+  range** on **row 0** (top gate row), forcing the tool to pick a specific
+  segment gate.
+- `gw_sh` synth+place+route → `.fs`; pack the same RTL with apicula.
+- **Diff:** which segment gate wire (`A6/A7/B6/B7`) at which `col` Gowin's
+  isolation/gate fuses select, vs `create_segments((0,col,idx))['top_gate_wire']`.
+  Agreement across cols 0-19 validates `tap_start` [1,0,3,2]; a rotation
+  (e.g. [2,1,0,3]) shows up as a constant col-phase offset.
+- Repeat forcing the tap at cols 16-19 to confirm the {17,18} right-edge reserve.
+
+Tools: `tools/m_segcheck.py` (both checks). Regenerate the re-unpacked netlist
+with `python -m apycula.gowin_unpack -d GW1N-2 -o <out>.v m5/scope.fs` after a
+chipdb rebuild.
+
+## 2026-12-09 — M14: consolidation into ~/fpga + the dead-net census, and the SPI-counter sim blocker precisely located
+
+Phase 0 of the re-homed program (see ../README.md): the whole project moved
+from `~/gw1n2-apicula` into `~/fpga` (toolchain deps moved, symlinks left
+behind; apicula vendored without `.git`, working-tree diff saved to
+`tools/patches/`). Environment re-verified from scratch: fresh venv + patched
+apicula re-unpacks the stock bitstream to a netlist identical to the previous
+one (modulo cosmetic ordering), and the GW1N-2 chipdb rebuilds from the
+GowinEDA oracle to the same netlist.
+
+Phase 1 started with tooling, because M11's census was pin-level and guessy.
+Three new tools (`tools/`):
+
+- **`m_census.py`** — whole-netlist dead-net census (net granularity, alias-
+  collapsed, module ports/constants excluded). **3157 dead nets / 12560 pin
+  references** in `work/stock/scope_unpacked.v`, classified:
+
+  | class | nets | pins | root cause |
+  |---|---|---|---|
+  | F (fast lane) | 1387 | 6367 | see below — two sub-classes |
+  | other (phantom `_Q#` aliases + misc) | 1133 | 5203 | apicula alias table maps routing/channel nets to tile-internal wires of tiles with **no decoded bels at all** (e.g. R1C1 has zero instances yet `R1C1_Q4` feeds routing aliases) — same thin-node-table family as M13 (318 nodes vs ~960 siblings) |
+  | GB (clock taps) | 183 | 327 | expected — TB force-drives them |
+  | LB/LWT/SS/UNK (LW network) | 171 | 273 | undriven at source; M13 showed segment entries don't reach the unpack path. Chipdb clue found: `longfuses`/`longval` dicts (per tile-type) exist in the GW1N-2 msgpack — not yet explored |
+  | CIN/X (ALU chains) | 139 | 242 | e.g. `R11C5_X04` feeds C0..C3 (ALU I2 lane); **no tile in the design drives any X04** — phantom-alias class, not a carry-chain-rule gap |
+  | BSRAMSEL | 20 | 20 | floating `BLKSEL*` inputs on BSRAM instances — real gap, relevant to the M12 divider/read-mux questions |
+  | CLKINFRA (SPINE/BDCLK/GT) | 119 | 119 | clock tree below the GB taps; PLL/spine undecoded (M11) |
+  | RT (routing channel) | 5 | 9 | misdecoded inter-tile taps |
+
+- **`m_cone.py`** — backward driver-cone analysis from named observables
+  (presets: `spi`, `armflops`, `gate40`, `gate10`, `so`, `rearm`). This is
+  the prioritisation tool: it says which dead nets actually matter for a
+  given question. The SPI-counter cone is tiny: **28 cells, 10 dead nets**.
+
+- **`m_simpolicy.py`** — dead-net *policy* + instrumented sim. Classifies the
+  cone's dead nets and emits `work/stock/policy_<preset>.json`:
+  clock infra → harness-forced; `LB*` feeding `*_LSR*` → **tie 0 (inactive,
+  documented compromise until LW decode)**; everything else → **tie x** so
+  gaps contaminate visibly instead of reading as accidental 0/z. Builds one
+  vvp per GB-spine candidate and sweeps.
+
+### The M11-refuted experiment, re-run with policy — half the mystery solved
+
+`m_simpolicy.py sweep` (GB index driven from the SCLK pad, rest from clk,
+5 real arm writes 0108/0203/0600/0700/08AD, R16C9 bit-counter watched):
+
+- **The clock half WORKS**: at candidate GB00 the SCLK pad demonstrably
+  reaches `dut.R16C9_CLK0` (edge-for-edge in the debug trace) — the M11
+  conclusion "forcing the spine doesn't reach the counter" was an artifact of
+  the floating CLEAR/D inputs, not of the clock forcing. GB00 = SCLK spine
+  (M11's anchor-based mapping) is now sim-confirmed on the clock side.
+- **The data half is blocked, precisely**: the counter's D-path input
+  `R16C9_A0` aliases `R17C9_N25`, whose cone (5 cells) dead-ends at
+  **`R17C14_F3`** (and `R17C14_F5` for the second path). Those are slot-3/5
+  LUT output lanes in tile R17C14 that the unpacker never drove: the tile
+  emits `LUT4_0/1/2` + six FFs + the unconditional MUX2 cascade tree
+  (`make_muxes`, all `SEL*=VCC`), but **no LUT bel for slots 3/5** — and no
+  `assign F3 = VSS` either (that tie exists only for `INIT==0xffff`, gowin_unpack
+  L952-955). So the slots were configured in some mode the LUT4-only decoder
+  doesn't recognise (LUT5/6 via the cascade tree is the obvious candidate;
+  `removeLUTs`/ALU-replacement ruled out — no ALU instances in the tile), and
+  the routing taps *from* those lanes (E80/W80/N80/S80/B0/X06/… fanout of F3)
+  are emitted anyway, which is why the lanes look "used" everywhere.
+- Verdict line: counter advanced only (2 vs baseline 1 transient toggles) at
+  GB00 — consistent with "clock arrives, data is x". The x-policy did its job:
+  it refused to let the sim pretend.
+
+### What this sets up (next session, in order)
+
+1. **Decoded-slot modes**: find what drives F-lanes of slots whose LUT bel
+   didn't decode. Route in: GW1N LOGIC_CELL vendor docs / the `.fse` family
+   files for GW1N-1P5C, and an oracle experiment (synth a LUT6-only design,
+   diff which bel/attr bits appear vs a LUT4 design). Fix = teach gowin_unpack
+   the slot modes (emit LUT5/LUT6 or the correct tie), which would likely
+   dissolve a large share of the 1387 F nets *and* unblock the SPI-counter sim.
+2. **LW decode** (LB21 class): explore chipdb `longfuses`/`longval`; the
+   tap/isolation fuse positions must be derivable from the segment geometry +
+   those tables. Until then the tie-0 policy stands and any conclusion that
+   depends on async set/reset pulses is invalid.
+3. **BSRAM BLKSEL pips** (20 nets): decide which BSRAM each BLKSEL* selects —
+   directly relevant to M12's read-mux/divider questions.
+
+Tools re-run cheaply: `python3 tools/m_census.py`, `python3 tools/m_cone.py
+--preset spi`, `python3 tools/m_simpolicy.py {policy,build,sweep}`.
+
+## 2026-12-09 (cont.) — M15: constant-1 LUT tie — 839 dead F-lanes resolved, and the SPI sim now runs (steered by nothing, as designed)
+
+### The patch (vendored apicula, saved as tools/patches/0005-const1-lut-tie.patch)
+
+The LUT fuse convention is "fuse set ⇒ INIT bit 0" (`val = 0xffff - sum`);
+all-16-set ⇒ `val==0` ⇒ tied VSS (existing code). **Zero** fuses set ⇒
+`INIT==0xffff` ⇒ constant 1 — but the `bels` key is only created when ≥1
+fuse fires, so constant-1 slots were silently dropped while their F lane
+stayed wired into routing. Fix in `tile2verilog()`: tie unclaimed
+constant-1 lanes to VCC (exclusions: ALU-SUM and RAM16-DO claimed lanes).
+
+Result on the stock bitstream: **dead nets 3157 → 2318, F-lanes 1387 → 548**
+(+853 VCC ties; sorted-diff vs baseline = ties + cosmetic ordering only —
+`work/stock/scope_unpacked_m15.v` is the new working netlist, baseline kept).
+
+### Bit-level proof the tie is right (not a guess)
+
+For R17C14 (the tile that blocked the SPI-counter sim in M14):
+- LUT3/4/5/6/7 INIT fuses: **zero set** in the bitstream (probe: bel flag
+  coords vs tile matrix).
+- ttyp-17 logic tiles have **no other fuse store** (no longval table;
+  shortval = {5, 25-28} only) — a wide-LUT config cannot be hiding.
+- The routing taps **from F3/F5 are fuse-verified pips**: E800/W800/N800/
+  S800 ← F3 (all bits set), X06/N100/S100/E100/W100 ← F3, N/S/E/W130 ← F3/F5.
+  A working design cannot route a floating wire ⇒ F3 is driven ⇒ with zero
+  INIT fuses, the only consistent value is constant 1.
+
+### Harness race fix (the real reason "the counter never advanced" before)
+
+M11-era sweeps force-drilled GB taps at t=0; the x→1 force transient itself
+posed the edge, latching x into feedback FFs **before** constants settled —
+Q stayed x forever regardless of the experiment. Fixed in `m_simpolicy.py`
+two-phase bring-up: SPI pads idle at declared levels, all GB taps forced to
+quiet 0 at t=0, #100 settle, then real sources applied.
+
+### New sim truth (m15 netlist + policy, GB00=SCLK)
+
+- The R17C14 state machine **runs**: Q0/Q1 cycle, data propagates
+  R17C13_W83 → R17C9_N25 → R16C9_A0. The clock mapping (GB00=SCLK) and the
+  constant-1 ties are both behaving.
+- The R16C9 "bit counter" still sits at 0 — and that is now *explainable*:
+  every state machine in the chain has its async CLEAR/LSR fed from **LB21**,
+  which the policy ties inactive. Unsteered, they free-run; the counter's D
+  logic never sees a frame-sync steer. The tie0 sanity check earned its keep:
+  `R16C8_LB21` also feeds routing channel E22, so the tie fabricates a
+  constant there too — documented, not silent.
+- **M11's bit-counter premise is now suspect** (it assumed the counter counts
+  16×/frame on SCLK; with steering tied off we can neither confirm nor
+  refute). The LW decode is promoted to the top blocker: until LB21-class
+  nets are driven from real segment fuses, the SPI receiver cannot be
+  simulated *faithfully* — only *mechanically*.
+
+### Remaining dead-net classes after M15 (from m_census on m15)
+
+phantom-Q aliases 1133 (thin-node-table family, unchanged), F-lanes 548
+(tie-excluded slots + sub-classes), LB/LWT/SS/UNK 171 (LW decode),
+CIN/X 139, GB+CLKINFRA 302 (expected), BSRAMSEL 20, RT 5.
+
+### Next (order changed)
+
+1. **LW segment decode** (LB21 → LSR/E22 class): chipdb `longfuses`/`longval`
+   are the entry point; the M13-derived `_segment_data['GW1N-2']` entry is a
+   prerequisite for nextpnr-side LW modeling but does NOT feed gowin_unpack —
+   the unpack-side fix must consume segment/fuse data directly.
+2. Re-run the SPI sweep with LB21 driven: the counter-advances test becomes
+   meaningful (and could confirm or bury M11's bit-counter reading).
+3. The 548 residual F-lanes: classify tie-excluded slots (ALU/RAM16 claim)
+   vs remaining sub-classes.
+
+## 2026-12-09 (cont.) — M16: the long-wire network, decoded from apicula's OWN docs + bitstream cross-check
+
+The M15 blocker (LB21-class nets undriven) turned out to have a documentation
+trail we hadn't read: the vendored apicula ships **doc/longwires.md + fig/lw.png**
+— the maintainers' reverse-engineered vendor architecture for the long-wire
+(LW) system. Cross-checked every claim against the stock bitstream; the model
+below is data-confirmed, and it resolves the M15 "contradiction".
+
+### The architecture (doc + this bitstream)
+
+1. **SS00/SS40 are quadrant BUSSES**, not single wires: SS00 aggregates
+   LWSPINE0-3 (left) / LWSPINETR0-3 (right), SS40 the 4-7 siblings. Each bus
+   is fed by a 4-way mux from the LW0..LW7 **source lines**, whose sources live
+   in the two CENTER cells of the chip (doc type 81/82; adjacent 83/84) —
+   on GW1N-2 that is ttyp 81 @(9,8), 82 @(9,9), 83 @(9,10), 84 @(9,11),
+   80/85/86 flanking. Entry points to the LW system are CLK-pip positions
+   (vendor `UfbIns` table: "[row, col, pip code]"; doc §E marks them with +).
+2. **Bus ↔ vertical wire is HARD-WIRED by column** (doc §B table: col%4 →
+   which spine of each bus feeds the column's vertical wire). GW1N-1's table
+   (0→1, 1→0, 2→3, 3→2) is exactly the ASSUMED `tap_start [1,0,3,2]` — so
+   M13's unvalidated assumption is now doc-consistent (per-device tables
+   still owe an oracle check, but the phase is no longer a wild guess).
+3. **Vertical wire ↔ horizontal branch**: single-bit fuse pips `LBO0←LT01`
+   (48 tiles set) and `LBO1←LT04` (28 set) connect the vertical drop to the
+   branch pair; the branch (LB{idx}1 across the tap coverage + LBO at the tap
+   column) is one electrical net — exactly nextpnr arch_gen's segment nodes.
+4. **Receivers** (doc §D matrix, matches the observed LB21 consumers in
+   R16C9 exactly): CLK0/1/2, LSR0/1/2, CE0/1/2 muxes + N/S/E/W routing taps
+   take LB wires as sources. LB wires are NEVER pip destinations — drivers
+   only ever arrive via the branch net.
+5. **End muxes** (`LT02←{A6,B6,F6,F7,SS00,SS40}`, one bit each, at the
+   gate-row tiles) select LOGIC sources at a vertical wire's end. In the
+   stock design they are set at top-row cols {0,4,5,8,9,12,13} (LT02←SS00)
+   and row-9 cols {1,3,4,5,7,8,9,11,12,15} (LT00←SS00), plus LT10←B6 and
+   LT30←B7 at (9,13..15). SS00-as-source pips are set but **SS00's own driver
+   pips are set nowhere** — consistent with (1): the bus is fed by the center
+   source muxes, not by per-tile pips.
+
+### The LB21 resolution (and why M15 saw a contradiction)
+
+`R16C9_LB21` (db 15,8) ∈ segment (0,7,2): tap column 7, coverage cols 6-9.
+Its vertical wire LT01@(7,·) is fed **hard-wired** from SS00 bus spine 2
+(7%4=3), and the router set `LBO0←LT01` at col 7 rows 10-15 — it used that
+wire. M15's probe found no end-mux config at col 7 and concluded "undriven";
+per the doc that probe was looking for the wrong thing: the bus side needs
+no pip, only the logic side does. **The remaining unknown is one level up:
+which LW source line the center muxes put on SS00 spine 2, and what feeds
+that line.** The center cells are heavily configured (ttyp 81: 45 exact-set
+pips incl. `S820←F4`; ttyp 86: `CLK0←GB50` etc.), so the data is there —
+the decode is the next task, bounded and specified:
+
+  a. map the bus-feed muxes (top/bottom gate rows) — which pip/bel selects
+     LWn onto SS00/SS40;
+  b. decode the center source cells' mux settings (ttyp 80-86) against the
+     doc §E table (lines 40-47, UfbIns CLK entries, the "+" sources);
+  c. then LB{idx} nets get drivers = center-source nets, and the SPI
+     receiver's LSR steering becomes simulable for real (M15's tie-0
+     compromise retires).
+
+### Corrections to earlier notes
+
+- M13's "tap_start ASSUMED" caveat: downgraded from unknown to
+  doc-consistent (still owes the oracle round-trip for fuse POSITION, but
+  the phase pattern matches the published table).
+- The 17 "SS" dead nets in the census are bus-wire stubs whose drivers live
+  in the center cells — not a separate gap class; they fold into (a)/(b).
+- No new tool this session; the probes are reproducible from the log above
+  (chipdb + bslib.read_bitstream + tile_bitmap; ~30-line scripts).
+
+Next: build `m_lwmap.py` — union-find over {segment nodes, col%4 spine
+links, LBO fuses, end muxes, bus-feed muxes, center source muxes} driven by
+the bitstream, emitting per-LW-net driver assignments; then re-run the SPI
+policy sweep with LB21 genuinely driven.
+
+## 2026-12-09 (cont.) — M17: m_lwmap.py lands — LW netlist completion framework, first full-chip component census
+
+`tools/m_lwmap.py`: union-find over global wire names implementing the M16
+model verbatim — arch_gen segment nodes (hard), the col%4 bus↔vertical
+hardwire (tagged `hw-bus`), and fuse-verified LW pips (soft, exact bitset
+match, mirroring gowin_unpack). Per component it decides RESOLVED (one
+distinct driven external source → emit `assign <undriven member> = <driver>;`
+into a completion netlist), AMBIGUOUS (>1), or UNRESOLVED (with the touching
+edges as the boundary). Clock-infrastructure sources (SPINE*/BDCLK/P*D/...)
+count as driven — every harness force-drives them.
+
+Run on the stock bitstream (m15 netlist):
+
+| result | count | meaning |
+|---|---|---|
+| components | 349 | electrical LW nets across the chip |
+| resolved | 22 | **all clock-side**: GT00←SPINE27 / GT?←P47D chains feeding GBO0/GBO1 — an independent re-confirmation of M11's anchor-based spine mapping (GB60/GB70 territory) |
+| ambiguous | 0 | no conflicting multi-driver nets anywhere |
+| unresolved | 327 | incl. the LB21 net (23 members: LB21 @ cols 6-9, LBO0/LT01 @ col 7 rows 10-15, end wires, SS00 stubs) |
+| emitted aliases | 0 | nothing on the *data* side is completable yet |
+
+Why zero data-side completions is the correct answer today: the driver of
+every unresolved data-side LW net sits one level up, in the **center source
+cells**. Probe of ttyp 81/82/83 @(9,8..10): their pip tables do offer
+`LWSPINEBL0-7`/`LWSPINEBR0-7` dests (82 only) — **none set** in the stock
+bitstream. So the LW0-7 source muxes of doc §E are not pip/bel-encoded;
+they live in the vendor `.dat` layer (`UfbIns` entry points + logicinfo),
+which apicula's partType-1 patch parses only partially. That is the precise,
+bounded remaining task:
+
+  a. parse/extend the `.dat` UfbIns + related tables for GW1N-1P5C;
+  b. map center-cell mux settings -> LW0-7 -> SS00/SS40 spine selection;
+  c. feed those edges into m_lwmap as an extra soft-edge class;
+  d. re-run: LB-class nets gain real drivers, the tie-0 compromise retires,
+     and the SPI receiver sim becomes faithful (M15's caveat lifts).
+
+Tool notes (for reproducibility): family regexes must use two digits for
+LB/GT (`LB\d\d`) — a one-character bug hid all LB members in the first run;
+and `CLOCKISH` must use `.search`, not `.match` (pattern starts with `_`).
+Outputs: `work/stock/scope_unpacked_m15_lw.v` (completion netlist; currently
+identical to m15 since 0 aliases) + `work/stock/lwmap_report.json`.
+
+## 2026-12-09 (cont.) — M18: the LW source layer IS the clock tree — convergence noted, decode scoped
+
+Chasing M17's last mile (what drives SS00/SS40 for the data-side LW nets)
+closed three dead ends and converged on one open problem:
+
+1. **`UfbIns` dead end**: GW1N-1P5C's `.dat` UfbIns/UfbOuts are the
+   *UserFlash* pin tables (cells (1,3)/(10,19)), NOT doc §E's long-wire
+   entry points — the doc's table numbering belongs to another device's
+   naming. Route abandoned.
+2. **Center-cell pips dead end**: ttyp 81/82 offer `LWSPINEBL/BR0-7` pip
+   dests; none set. The LW0-7 source muxes are not pip/bel-encoded here.
+3. **Convergence**: the netlist shows the whole upstream chain dangling in
+   one shape — no rPLL/PLLVR primitive emitted (M4's portmap gap), TRPLL*/
+   BLBD* spine wires present but undriven, `LWT0-2 ← UNK16x` (unnamed
+   clknames 153-169) dangling, and m_lwmap's only RESOLVED components being
+   GT←SPINE/P*D chains whose "drivers" are TB-forced clock infra. I.e.
+   **the LW network's sources are clock-tree outputs** (BUFS-style fanout,
+   exactly what apicula's own doc says: "long wires are used for fast fanout
+   signals"), and decoding them == decoding the clock tree.
+
+This merges two previously-separate backlog items into one: M11's open
+"GB60/GB70 via GT10 <- P47D undecoded" and Phase 1's "PLL portmap from the
+partType-1 extended table @ 0x7b4a8". One decode job, listed in dependency
+order:
+
+  a. emit the rPLL primitive (or its CLKOUT nets) — needs the partType-1
+     extended-table PLL portmap (M4 located the wire-index fingerprint);
+  b. decode P*D / primary-clock selection feeding GT00/GT10 (and hence
+     GBO0/GBO1 -> GB60/GB70 taps);
+  c. decode BUFS-belt LWSPINE<-LWT edges the unpacker drops when the LWT
+     source is an UNK clknet wire;
+  d. feed a..c into m_lwmap as a soft-edge class "clock-source"; re-run ->
+     LB-class nets get real drivers; retire the tie-0 compromise; the SPI
+     receiver sim becomes faithful and the M11 bit-counter question is
+     finally answerable.
+
+No code changes this milestone beyond tooling already committed in M17;
+this entry is the scope document for the next work session.
+
+## 2026-12-09 (cont.) — M19: the stock bitstream now carries a real rPLL primitive; gw_sh runs on this box again
+
+Three unlocks in one session, plus one honest boundary.
+
+### 1. gw_sh environment fixed for THIS host (not old mars)
+The mars-era recipe (LD_PRELOAD of system libfreetype) half-worked here: the
+system also ships Qt 5.15.18 while gw_sh bundles 5.15.14, and any dlopen that
+lands on /usr Qt trips "Cannot mix incompatible Qt library". Fix, verified by
+a successful plain synth: preload freetype AND put `${GOWINHOME}/IDE/lib`
+first on LD_LIBRARY_PATH. Codified in tools/gowin-env.sh. (Note: gw_sh STILL
+cannot synthesize rPLL for GW1N-UV1P5*/GW1N-1P5C — the Education synthesis
+library reports "There is no rPLL resource in current device" — so the
+M4a oracle route is dead on this install; validation had to find another way.)
+
+### 2. fix_plls relaxed (vendored patch, save as 0006)
+GW1N-2's PLL attrs never decode an INSEL param, and fix_plls deleted every
+rPLL lacking it — which is why no PLL ever appeared in the stock netlist.
+Now: keep the primitive when the portmap carries wires (GW1N-2), still run
+the param-driven fixes when present.
+
+### 3. PLL portmap hypothesis (vendored chipdb patch, save as 0007)
+- m4_pll_fp.py re-run: the partType-1 extended table at 0x7b4a8 begins with
+  GW1NZ-1's PllIn[0:18] VERBATIM (18/36, rest -1) — same wire-index space,
+  truncated/relocated. No PllOut fingerprint anywhere in the extended region.
+- Since gw_sh can't synth rPLL here, the hypothesis was validated against an
+  independent evidence chain instead: GW1NZ-1's built RPLLA portmap IS
+  wirenames[PllIn/PllOut] (CLKOUT='F4'=idx36 etc.), so copying the sibling's
+  arrays gives candidate names; M11's anchor-based spine mapping provides the
+  falsification test.
+- Result after rebuild + re-unpack of the STOCK bitstream (scope_unpacked_m19.v):
+      rPLL PLL_0 (.CLKFB(R1C1_CLK2), .RESET(...), .RESET_P(...),
+                  .CLKOUT(R1C1_F4), .LOCK(R1C1_F2), .CLKOUTP(R1C1_F7),
+                  .CLKOUTD(R1C1_F6), .CLKOUTD3(R1C1_F5), .CLKIN(R1C1_CLK0));
+  i.e. the single ttyp-50 tile @(0,0) now decodes as a fully-potted rPLL.
+- Cross-check vs M11 (independent anchors): SPINE18/26 = TRPLL0CLK1 and
+  SPINE21/29 = TRPLL0CLK2 appear exactly as M11 mapped GB20/GB50; the capture
+  clock (IDDRC + BSRAM_0/3 CLKA) and the ADC-forward ODDR sit on those spines.
+  Consistent. NOT yet proven: which F-wire is physically CLKOUT1 vs CLKOUT2
+  (the _pll_loc ordering is copied from the sibling).
+
+### Honest boundary
+The PLL output local wires (R1C1_F4/F5/F6/F7) have no decoded connection to
+the TRPLL0CLK* fanout wires — that last hop lives in the same undecoded-fuse
+class as M18's clock-source items (and as the LW source layer). So: the
+primitive, its config, and its input clock are now REAL in the netlist; the
+output-to-spine fanout remains open. m_lwmap's clock-infrastructure treatment
+can be upgraded to true PLL-driven sources once that hop decodes.
+
+Cosmetic leftover: PLL attr codes 107/108 unnamed in pll_attrids (warnings
+during unpack); two unknown-pin IO cfg codes remain WIP (pre-existing).
+
+Next candidates (unchanged priority): the M18(a-d) clock-source decode —
+which now additionally includes "PLL-out -> TRPLL fanout pip layer" — then
+BSRAM BLKSEL pips, then the SPI-faithful sim.
+
+## 2026-12-09 (cont.) — M20: PLL-out → TRPLL fanout decoded — it was an apicula device-gate gap, not a fuse class
+
+The M19 "honest boundary" (PLL output wires with no hop to the TRPLL0CLK
+fanout) turned out to be **architecture-level, not fuse-level**: apicula's
+`fse_create_pll_clock_aliases()` extends each `TRPLL0CLKx` Himbaechel node
+with the BUFS-row tiles that list it as a clock_pip source — but its device
+gate listed nine sibling devices and NOT `'GW1N-2'`. GW1N-2's BUFS row
+(ttyp 80-86 @ db row 9, cols 7-12) exposes `TRPLL0CLKx` sources exactly like
+the siblings, so the nodes existed (M19 built them) but stayed local to the
+PLL tile and never aliased.
+
+### Fix (vendored patch 0008)
+Added `'GW1N-2'` to both device gates in `fse_create_pll_clock_aliases`
+(clock_pips branch + hclk_pips branch). Rebuilt chipdb; `TRPLL0CLK0..3`
+nodes now span {(0,0) F4/F5/F6/F7 + pin nets} ∪ {(9,7)..(9,12) BUFS tiles}.
+
+### Result (work/stock/scope_unpacked_m20.v; baseline/m15/m19 untouched)
+The unpacker now emits, e.g.:
+
+    `define R10C10_TRPLL0CLK1 R1C1_F5
+    assign R10C10_SPINE18 = `R10C10_TRPLL0CLK1;
+
+i.e. rPLL CLKOUTD3 pin (F5) → TRPLL0CLK1 → SPINE18/26; CLKOUTD (F6) →
+TRPLL0CLK2 → SPINE21/29; CLKOUT (F4) → TRPLL0CLK0 → P46A. Full chain
+primitive-to-consumer in one netlist.
+
+### Verification (bit-level, independent of the alias code)
+- Uniqueness: for SPINE18/21 @(9,9) and SPINE26/29 @(9,10), exactly ONE
+  source bitset equals the union-region used bits — TRPLL0CLK1/2
+  respectively, never a tie. Matches M11's behavioral anchors (GB20 capture
+  clock, GB50 ADC-forward ODDR) with zero circularity.
+- Methodology note (trap for future probes): per-source "all bits set"
+  scoring is MISLEADING here — unused sources share bits with the winner.
+  The authoritative rule is gowin_unpack's: used_bits = set bits inside the
+  UNION of all source bitsets for a dest; match iff one src's bitset ==
+  used_bits exactly. (My first scoring pass wrongly suggested "no match".)
+- Row-0 census: GW1N-2 row 0 is all IO tiles (IOBA/IOBB/IOLOGIC/GSR + the
+  ttyp-145 LW spine cell @(0,9)); unlike GW1NZ-1 there is NO CLKDIV-style
+  special cell (NZ ttyp 71 @(0,5)) that could drive TRPLL0CLKx. So the rPLL
+  remains the only plausible driver of those globals — the M19 assumption
+  survives, now with the alias layer actually present.
+
+### New, precisely-scoped open question: the PLL INPUT side
+- The CLKIN/CLKFB/... input muxes (pips dest CLK0/CLK1/2 @(0,0), 28 sources
+  each: GB00-70, LB01/11/21/41, E241/242, ...) have ZERO programmed bits
+  (0 of 11 union-region bits set). No fabric clock input is selected.
+- rPLL instance carries no decoded defparams beyond DEVICE; tile (0,0) has
+  98 set bits, 79 explained by exact pip matches, 19 leftover concentrated
+  in rows 2-3 cols 0-30 — the PLL attribute fuse region the incomplete
+  ttyp-50 attr tables cannot name (same root cause as missing INSEL and
+  codes 107/108).
+- Hypotheses for the input, in order: (1) CLKIN pin is hardwired on silicon
+  (dedicated path, no fuse) — e.g. from the crystal/OSC pin adjacent in row 0;
+  (2) the sibling-copied PllClkin table points CLKIN at the wrong local wire
+  on this die (the extended table's PllIn[0:18] match suggests index-space
+  reuse, but CLKIN's entry may differ); (3) stock design genuinely leaves the
+  rPLL input unconnected and TRPLL0CLKx float (contradicted by the scope
+  working on hardware + M11's live capture clock).
+- Also spotted: pip LT02←SS00 IS set inside the PLL tile — an LW-family pip
+  in an unexpected place; file under decode item (d) when sweeping LW pips.
+- Cosmetic: N820←F7 passes per-source all-set but fails union-equality
+  (other bits in N820's region set) — unpacker correctly does not emit it.
+
+### Repro
+  source tools/gowin-env.sh
+  cd tools/apicula && .venv/bin/python -m apycula.chipdb_builder GW1N-2
+  .venv/bin/python -m apycula.gowin_unpack -d GW1N-2 \
+      ../../work/stock/scope.fs -o ../../work/stock/scope_unpacked_m20.v
+
+Next: the PLL-input question above (oracle-free: residual-bit census vs
+attr-table completion, plus a PllClkin alternative-wire sweep), then decode
+items (b) P*D→GT00/GT10 and (d) bus-feed/center-source muxes, then BSRAM
+BLKSEL pips. m_lwmap unaffected today (defines not consumed by its graph;
+LW data-side components unchanged).
+
+## 2026-12-09 (cont.) — M21: the GB/GT clock-tap layer lights up; the GT<-SPINE phase rule falls out (106/106)
+
+Two vendored changes and one derivation; decode item (b) is empirically solved.
+
+### 1. `_clock_data['GW1N-2']` added (patch 0009, marked HYPOTHESIS)
+`fse_create_clocks` early-returns for devices absent from `_clock_data`, which
+is why no GB/GT tap aliases ever appeared. Entry copied from the siblings with
+measured adaptations: tap_start [[1,0,3,2],[3,2,1,0]] (geometry identical per
+M4; independently corroborated by M4's segment-table [1,0,3,2]), quads
+{(10, 0, 19, 2, 3)} — GT-mux row measured at db row 10 (ttyp 18/19/126), band
+= full height, qno 2/3 fixed by the observed GT00 mux source lists (left tiles
+list SPINE16-19, right SPINE24-27). center_col=9 from the die's own grid.
+The die's own `cmux_ins` table is fully populated for GW1N-1P5C (all eight
+PCLK pin positions; the sibling has four as -1) — vendor data agrees clocks
+exist at those pads.
+
+Result (scope_unpacked_m21.v): +370 defines, 0 lost, assign set semantically
+identical to m20 (verified by backtick-normalized sorted diff; raw diff is
+dominated by emission-order churn across rebuilds — compare normalized, not
+byte-wise). New layers:
+- GB taps: e.g. `define R3C20_GB20 R3C16_GBO0` (83 GB20 refs);
+- BDCLK globals bridged to boundary-tile CLK wires: TRBDCLK0/1 == db(0,10)
+  CLK0/1 — the same tile the die's cmux_ins puts PCLKT0/T1 on; TLBDCLK2 ==
+  db(9,0) CLK0; BLBDCLK3 == db(18,9) CLK1 (the tile M11 traced to the SCLK
+  pad); BRBDCLK1 == db(11,19) CLK2. Those CLK wires are fed by ordinary
+  decoded fabric routing (mux selects X04/W242/S242/E242 segments), so M10's
+  fabric attributions (LUT4 cluster, DFFE, SCLK pad) survive contact with the
+  new aliases — the BUFS-row mux selects now terminate in real drivers.
+- The 106 `GBO0<-GT00`/`GBO1<-GT10` fuse pips were already emitted (they are
+  ordinary single-source pips) — the middle hop of the clock tree was always
+  there; only its two ends were missing.
+
+### 2. Degenerate GT mux tables are ARCHITECTURAL, not a bug
+GW1NZ-1's GT00/GT10 clock_pips have exactly one distinct bitset per mux (all
+sources share it), same as GW1N-2. The fuse region carries tap ENABLE only;
+source identity is positional. Consequence: the `assign R11Cx_GT00 =
+R11Cx_SPINE19/27` lines in m15..m20 are last-wins artifacts of gowin_unpack
+on these tables — M11/M17's per-column GT readings must be reinterpreted
+through the phase rule below. (Their behavioral conclusions rest on other
+anchors and stand.)
+
+### 3. The phase rule — derived, then validated 106/106
+For every fuse-set GBO<-GT edge (r, c): the arch node says which GB channel
+that GBO0/GBO1 instance ties (GB{p}0 / GB{p+4}0); the rule predicts p from
+the column phase:
+
+    left  (c <= 9):        p = [1,0,3,2][c % 4]
+    right (c >= 10):       p = [3,2,1,0][(c - 10) % 4]   (== left table, phase shifted +2)
+
+    GT00@(r,c) ~ SPINE{quad*8 + p},  GT10@(r,c) ~ SPINE{quad*8 + p + 4}
+    (quad = 2 left, 3 right)
+
+Fit: **106 agree, 0 disagree, 0 skipped** — every enabled tap in the chip sits
+exactly on a predicted tap column with the predicted channel phase. Cross-
+checks that make this more than self-consistency: the model simultaneously
+reproduces every fuse-selected BUFS mux (SPINE18<-TRPLL0CLK1, SPINE16<-
+BLBDCLK3, SPINE29<-TRPLL0CLK2, ...) AND M11's month-old behavioral anchors
+(GB00=SCLK into the SPI receiver flops, GB20=capture into IDDRC/BSRAM_0/3
+CLKA, GB50=ADC-forward ODDR). Three independent lines agreeing.
+
+Byproduct: GB70-left/right should be SPINE23/SPINE31 under the rule (M11 had
+left GB60/GB70 "undecoded via P37D/P47D" — that reading was the last-wins
+artifact). Verify when implementing.
+
+### Still open (next focused pass)
+1. IMPLEMENT the rule in the vendored chipdb (GW1N-2-gated, hypothesis-tagged
+   nodes tying GT00/GT10@(r,c) to the phase-selected SPINE) so the unpacker
+   emits the join; target: trace R1C1_F5 -> ... -> GB20 -> IDDRC/BSRAM CLKA
+   with zero TB forces. Expect M22.
+2. Question the GT10-vs-P*D alternative: GT10 muxes also list P36/P37 dcs
+   inputs; stock enables GT10 taps in 11 columns — confirm none of the design's
+   GT10 usage actually rides a P*D wire (P37B<-TLBDCLK2 is fused at the BUFS
+   row; whether any GT10 tap selects it positionally is undecided by enables
+   alone).
+3. PLL input side remains as scoped in M20 (CLKIN mux blank; trim registers
+   PLLREG0/107/108=3 are the only programmed attrs).
+
+Repro: builder + unpack commands as M19/M20; fit script logic is in this
+entry (nodes X*tY*/GBO* members + td.pips GBO<-GT exact-bitset test + phase
+rule). Hash-order caveat: normalize diffs across rebuilds.
+
+## 2026-12-09 (cont.) — M22: the phase rule is LIVE — full clock chains verified from rPLL pins and the SCLK pad to their GB nets, zero testbench knowledge
+
+Implements M21's derivation as fuse-conditional aliases in the vendored
+unpacker (patches 0010 gowin_unpack / 0011 codegen). Target met: trace
+`R1C1_F5 -> ... -> GB20` completes **inside the netlist**, no TB forces.
+
+### What emits what
+- `emit_gt_tap_aliases()` (GW1N-2-gated post-pass): for every ENABLED GT00/GT10
+  tap region (exact union-bitset test), alias the column's declared GT wire to
+  the phase-selected SPINE root. 16 joins emitted; 6 dropped with warnings —
+  they target SPINE22/23/30/31, which have **no BUFS-row mux and no declared
+  wire anywhere** on this die (six spines — 6,7,22,23,30,31 — are unmuxed;
+  likely absent silicon or permanently unwired). Honest no-join state, logged.
+- Anchoring subtlety (cost one debug cycle): the node pass may root a vertical
+  GT group at an UNDECLARED instance (row 0 tile without a local pip reference);
+  defines for undeclared names are never emitted, so joining there silently
+  drops the link. Fix: anchor on the first DECLARED wire of the column
+  (scanning all rows) and repoint sibling members at it.
+- `parse_tile_` ambiguity suppression: when several sources share the exact
+  used bitset, NONE is emitted anymore (the old loop kept the LAST match —
+  arbitrary). Suppressed count on the stock bitstream: **22, every one a
+  row-10 GT mux**; nothing else in 115 KB of fuses was ambiguous. This removes
+  the `assign R11Cx_GT00 = R11Cx_SPINE19/27` last-wins artifacts present since
+  m15 (M11/M17's per-column GT readings: superseded by the phase rule; their
+  behavioral conclusions rested on other anchors and stand).
+
+### Determinism (needed for honest diffs)
+Four hash-order churn sources fixed (node-root tie-break `(len, el)`, sorted
+port/wire/iob iterations in codegen+unpack): two consecutive unpacks are now
+BYTE-IDENTICAL (`cmp`). All previous artifacts (m15..m21) predate this and are
+order-nondeterministic; compare them normalized, not byte-wise.
+
+### Codegen alias hygiene
+Aliased wires lose their `wire` declaration and live only as `define` macros;
+references must carry the backtick or the simulator silently creates implicit
+nets. Primitive ports were emitted bare (potential silent disconnects for any
+aliased sink — e.g. the 1584 BSRAM pin-net class once backticked blindly).
+Fix: `defined_aliases` = aliased AND declared; only those get backticks in
+assigns and primitive ports. Post-fix compile of m22 with the bundled
+oss-cad-suite iverilog: **0 undefined-macro warnings** (m20 baseline had a
+different benign set; the BSRAM pin nets stay bare = pre-M22 behavior).
+
+### Verification (netlist-graph traces, union-find over defines+assigns)
+| source | component | reaches |
+|---|---|---|
+| R1C1_F5 (rPLL CLKOUTD3 = TRPLL0CLK1) | 128 wires / GB20 only | SPINE18+26, all GB20 taps |
+| R1C1_F6 (CLKOUTD = TRPLL0CLK2) | 14 wires / GB50 | SPINE21+29 |
+| R19C5_F6 (SCLK pad IBUF out) | 123 wires / GB00 | incl. **R16C9_GB00 — the SPI-receiver flop clock wire** (M11 anchor A), roots at R19C5_CLK1 |
+
+GB20/GB00/GB50 membership means every arch-tap + fuse-pip hop between the
+spine and those channel wires is now one electrical net in the artifact.
+Consumers reach GB wires via in-tile CLK assigns (not direct primitive ports).
+
+### Still open (unchanged priority)
+1. Sim harness upgrade: rPLL needs a behavioral model (or keep forcing the
+   TRPLL-side wires — now provably equivalent for GB20/GB50); CLKIN input-side
+   attribution still open (M20 scope).
+2. GT10-vs-P*D alternative: enables alone cannot exclude a P*D source riding
+   some GT10 taps (P37B<-TLBDCLK2 is fused at the BUFS row). Positional rule
+   assumes spine taps; flag for the BSRAM CLKB (GB70?) investigation.
+3. m_lwmap does not yet follow `define aliases — upgrading its graph would let
+   the LB-class completion ride these chains; queued.
+4. BSRAM BLKSEL pips (the original Phase 1 tail).
+
+Repro:
+  cd tools/apicula && .venv/bin/python -m apycula.gowin_unpack -d GW1N-2 \
+      ../../work/stock/scope.fs -o ../../work/stock/scope_unpacked_m22.v
+  (expects: "GT<-SPINE tap aliases emitted: 16", "suppressed 22 ambiguous")
+
+## 2026-12-09 (cont.) — M23: chain-driven simulation — SCLK reaches the SPI-receiver flops with ZERO GB forcing
+
+The M10/M11 harness force-drove every GB tap per experiment (the sweep that
+*found* GB00=SCLK). Since M20-M22 the clock topology is decoded inside the
+netlist, so the forcing can finally come off. New tooling:
+
+### tools/m_expand.py — macro netlists -> flat netlists
+The M20-M22 artifacts express merges as `define macros; iverilog understands
+them, but the Python cone/policy tooling (m_cone regexes) cannot. The
+expander resolves every macro reference to its root, drops the define lines,
+and self-checks (all 38,057 macro merge edges survive verbatim as flat
+assigns, 0 residual tokens). It also **declares 621 dangling references**:
+a latent gap since M21 — Himbaechel node roots may be UNDECLARED instances
+(e.g. row-0 GT10 whose tile never references it locally), leaving assigns
+like `GB70 <- R1C15_GT10` with dangling identifiers that only implicit-net
+leniency kept alive (iverilog rejects them at elaboration: 'Unable to
+elaborate r-value'). Explicit `wire` declarations preserve intended semantics;
+macro artifacts are untouched (historical), the fix lives at the flat layer.
+Post-fix elaboration with the harness models: **0 errors**.
+
+### tools/m_simchain.py — the no-forcing harness
+TB: SPI pads idle at protocol levels AT DECLARATION (M15 race fix kept);
+clk is gated quiet for 100ns then free-runs (M15 two-phase discipline for
+the one free-running source); policy tie0/tiex applied (regenerated on the
+flat netlist: cone=29 cells, **3 dead nets — all LB tie-0, clock_infra=0**,
+the chains drive them; unclassified=1 is the known LB21->LSR0/1/2 pattern).
+The ONLY forces left on the clock side: `R1C1_F4/F5/F6 <- clk` — the sim
+rPLL model is a parameter blackbox and the PLL's CLKIN attribution is still
+open (M20), so the three output pins get the TB clock (topologically
+equivalent to a perfectly-locked PLL).
+Probes: IBUF output (R19C5_F6), BUFS-row SPINE16, and the receiver flops'
+own CLK nets (R16C9_CLK0/1/2).
+
+### Result (work/stock/simpolicy_m22_flat/, reproducible)
+    [W2-postspi] ibuf_out=160 spine16=160 r16c9_clk0=160 r16c9_clk1=160 r16c9_clk2=160
+    VERDICT: CHAIN INTEGRITY OK
+160 = 5 frames x 8 bits x 2 bytes x 2 SCLK edges — **exact stimulus
+arithmetic at every probe**, idle windows show only the single 100ns-settle
+transient (count=1, uniform). SCLK now propagates
+pad -> IBUF -> routed fabric -> BLBDCLK3 boundary bridge -> SPINE16/24 ->
+GT00 taps -> GBO0 -> GB00 -> R16C9 CLK pins as one electrical net, with no
+testbench knowledge of where the clocks go. Second run reproduces identical
+counts.
+
+### Honest limitations (what this does NOT yet prove)
+1. The bit-counter is still silent (spiCnt=0) — EXPECTED: its steering nets
+   are the LB21 tie-0 compromise (M15). Counter advance stays gated on the
+   LW data-side decode (M18 a-d); acceptance for M23 was re-scoped to chain
+   integrity accordingly.
+2. GB20/GB50 domains ride a FORCED PLL (blackbox + unresolved CLKIN), not a
+   decoded input side.
+3. GB60/GB70 remain dead in the artifact (ghost spines 22/23/30/31 + the
+   GT10-vs-P*D ambiguity suppression) — so the fabric clock-gate cluster
+   (TRBDCLK0/1, which M10 traced to GB70-dependent logic) and the BSRAM_1/2
+   write-clock domain are NOT live in this sim. They are the next decode
+   targets, not sim bugs.
+
+Repro:
+  cd tools && apicula/.venv/bin/python3 m_expand.py ../work/stock/scope_unpacked_m22.v
+  apicula/.venv/bin/python3 m_simchain.py build && apicula/.venv/bin/python3 m_simchain.py run
+
+## 2026-12-09 (cont.) — M24: ghost spines are architectural; the oracle campaign is PROVEN viable; phase rule gains vendor confirmation
+
+The GT10-vs-P*D question (M23 limitation #3) attacked from four angles in one
+session. Findings, then the go-decision for the decode campaign.
+
+### 1. Ghost spines exist on BOTH dies — architecture, not die defect
+Mux-dest census over every clock_pips table: GW1NZ-1 and GW1N-2 are missing
+the SAME spine indices {6,7,14,15,22,23,30,31}. This chip generation simply
+has no such wires. Consequence: GT10 taps whose phase maps to p2/p3
+(SPINE22/23 left, SPINE30/31 right) CANNOT be positional spine taps — the
+GT10 mux's P36/P37/P46/P47 (dcs) sources are the designed alternatives,
+which is why they sit in the source list at all.
+
+### 2. The dead set is exactly the ghost-phase columns
+Post-M23 flat-netlist census: 2008 dead nets (from 2318 at M15), of which
+CLKINFRA = **6** — and those 6 are precisely R1C{3,7,11,12,15,19}_GT10 =
+db cols {2,6} (left, ->SPINE23) and {10,11,14,18} (right, ->SPINE30/31).
+Five feed GB70 chains; col 11 feeds GB60 through exactly ONE assign — an
+independent match with M11's "GB60: 1 tap" observation. GB60/70 consumers
+(47 wire instances; BSRAM_0/3 CLKB + fabric gate cluster per M11) are the
+domains this leaves dark in sim.
+
+### 3. Carrier candidates, with fuse evidence
+BUFS-row dcs selections present in the artifact: P37B<-TLBDCLK2, 
+P47B<-TLBDCLK2, P46A<-TRPLL0CLK0 (=rPLL F4/CLKOUT). Cone-purity probe: pad
+R5C1_IA's IBUF output forward-cone is NINE wires and contains nothing but
+P37B/P47B — a dedicated clock-input pad whose only role is feeding the dcs
+carriers. board_revisions.md says "FPGA clock: 25.000 MHz oscillator", so
+the leading hypothesis is TLBDCLK2=25MHz osc -> GB60/GB70 system domains,
+with rPLL-F4 via P46A as the right-half alternative. Per-column assignment
+is NOT statically decidable (degenerate enables) — needs the oracle route.
+
+### 4. Oracle feasibility: PROVEN (tools/m24_clockroute_probe.py)
+gw_sh DOES route clocked designs for this part (the M19-era rPLL refusal was
+library-specific, not general):
+- Variant A (pin clk -> counter): full reference chain written by the vendor
+  router: `SPINE16 <- PCLKL0` (mux fuse!) -> GT00 join -> GBO0<-GT00 pip ->
+  GB00 arch taps -> `assign R9C7_CLK0 = R9C7_GB00` -> flops. Every structure
+  class matches stock. PHASE RULE CHECK: the vendor's chosen spine (S16 at
+  col 5) equals the rule's prediction (5%4=1 -> p0 -> S16). 
+- Variant B (fabric-gated clock, q&en LUT — stock's TRBDCLK mechanism class):
+  router injected the gate output via boundary-tile local CLK2 net:
+  `BLBDCLK1 == db(11,0) CLK2`, `SPINE18 <- BLBDCLK1`, GB20 taps. This is
+  EXACTLY the M21 bridge mechanism stock uses (TRBDCLK* == boundary CLKx) —
+  fabric-to-clock-tree injection now has vendor ground truth. Phase-rule
+  check: vendor joins col1->SPINE16 and col7->SPINE18; rule predicts p0/S16
+  and p2/S18. **Vendor-confirmed spine joins: 3/3.** (Two apparent MISSes
+  were same-column vertical-grouping aliases, not spine joins.)
+- Artifacts: work/oracle/probe_{A,B}.fs + _unpacked.v (distinct bitstreams).
+- Side finding: every GW1N-2 unpack since M19 emits a PHANTOM unconnected
+  rPLL (the bel always instantiates; ports default-tie). Harmless — sim
+  forces override — but explains `rPLL PLL_0` in probe netlists that never
+  asked for one. Consider gating emission on decoded attr presence later.
+
+### Decision
+The diff-fuzz campaign for the ghost-column carriers is viable and cheap-ish
+(one gw_sh run per variant, ~2 min each): vary clock pin among the eight
+cmux_ins positions and/or LOC-constrain sinks toward ghost columns, read
+back which dcs/spine fuses the router programs, and cross-check against
+stock's enabled-tap column set {2,6,10,11,14,18}. Until it lands, sim scope
+stays as documented in M23 (SPI receiver unaffected; GB60/70 domains dark).
+LB data-side decode (M18 a-d) remains the critical path for counter advance
+and is NOT blocked by any of this.
+
+Repro: cd tools && source gowin-env.sh && apicula/.venv/bin/python3
+m24_clockroute_probe.py A|B
+
+## 2026-12-09 (cont.) — M25: ghost-column GT10 taps joined via dcs fallback (HYPOTHESIS H1) — GB70 domain alive in sim at exactly 25 MHz
+
+Closes the M24 open question as far as static analysis can, with the residual
+ambiguity explicitly flagged.
+
+### The reasoning chain (all pieces independently sourced)
+1. doc/architecture.md (vendored): "4 primary and 4 secondary spines in each
+   direction... every tile along the spine has two fuses enabling a
+   primary/secondary tap running the full height... each tile hardwired to
+   one primary and/or one secondary tap... one fuse connects the vertical tap
+   to a horizontal branch; GB0-3 = primary branches, GB4-7 = secondary."
+   -> GT00/GT10 ARE the primary/secondary taps; positional hardwire = our
+   phase rule; the per-tile fuse = the GBO<-GT pips. All confirmed.
+2. wirenames.py comments: P{quadrant}{6,7}{A-D} naming, quadrant map
+   2/1 top, 3/4 bottom; GT00 mux source lists contain SPINES ONLY while
+   GT10 lists add the P?6/P?7 dcs families -> dcs are the secondary-tap
+   alternatives, exactly where M24 showed secondary spines are ghosts.
+3. Ghost phases: left cols {2,6} = p3, right {10,14,18} = p3, {11} = p2.
+   Stock's ONLY fused dcs sources: P37B<-TLBDCLK2 (left family!), P47B<-
+   TLBDCLK2 (right p3 family), P46A<-TRPLL0CLK0=rPLL F4 (right p2 family).
+   Every needed family has exactly one driven member; every other P*D wire
+   is blank. The fit is perfect -- but the p2/p3 <-> ?6/?7 assignment is an
+   order-preserving INFERENCE: H2 (swapped) fits the same fuses. Unresolvable
+   statically; documented, tagged, flippable (_M25_DCS_FALLBACK).
+4. Pad semantics corroborate: R5C1_IA IBUF-out cone = 9 wires = P37B/P47B
+   only (dedicated clock-in pad; board_revisions.md: 25 MHz FPGA oscillator).
+
+### Implementation (vendored gowin_unpack, patch 0012)
+emit_dcs_fallback_aliases(): for every ENABLED GT10 whose phase-spine index
+has n%8 in {6,7} (the architectural ghost set, both dies), group the column's
+declared GT10 wires, anchor on the first, alias to the RESOLVED ROOT of the
+driven member of the preferred dcs family (letter detected from THIS
+netlist's assigns -- never hardcoded, so probe netlists without dcs drivers
+get no joins). Prints one HYPOTHESIS line per join.
+
+### Verification
+- Macro netlist: 6 joins emitted; BYTE-IDENTICAL across runs; M22's 16 real
+  spine joins untouched (regression check).
+- Graph traces: R5C1_F6 (osc IBUF out) component = 366 wires incl. GB70;
+  R1C1_F4 (rPLL CLKOUT) component now includes GB60 (col-11 join); F5->GB20
+  unchanged.
+- Flat re-expand: 0 compile errors (dangling refs 621->615).
+- SIM (m_simchain extended: TB toggles R5C1_IA at 25 MHz -- forever #20):
+  probes ibuf25/gb70 count IDENTICALLY in every window and match the exact
+  period arithmetic (W0:100, W1:1500, W2:3500, W3:2500 = window/20ns);
+  SCLK-integrity probes unchanged at 160x5. CHAIN INTEGRITY OK.
+- Census on the new flat: **CLKINFRA dead class extinct** (was 6 nets/47
+  pins); total dead 2008->2002. Remaining classes are data-side (LB 140,
+  LWT 11, SS 17, UNK 3), ALU internals (CIN 88, X 51), BSRAMSEL 20, plus
+  mostly-unused *Q flop outputs.
+
+### What this means physically (pending H1/H2 resolution)
+Under H1: GB70 = the 25 MHz oscillator domain -> BSRAM_0/3 CLKB (read path)
+and the fabric gate-cluster inputs run at SYSTEM rate while capture writes
+run at PLL rate (GB20) -- a very sane scope architecture. GB60 = rPLL CLKOUT
+(single consumer). Under H2 those swap. Either way both domains are now LIVE
+in sim; the gate-cluster LUTs (TRBDCLK0/1 sources) finally have their GB70
+feed. Next verification opportunity when wanted: probe a TRBDCLK0/1 consumer
+and confirm gating behavior at 25 MHz.
+
+### Resolution paths for H1 vs H2 (queued, cheap-ish)
+- Oracle: gw_sh + INS_LOC-constrained sinks near a right-half p2-phase ghost
+  column (e.g. col 11) with a fabric-generated clock; read back which dcs
+  family the router programs (probe methodology proven in M24).
+- Bench: the MCU controls acquisition; a gated-clock scope trigger experiment
+  could fingerprint the 25M-vs-PLL rate on a readable path.
+
+Repro:
+  cd tools && apicula/.venv/bin/python -m apycula.gowin_unpack ... (as M22)
+  apicula/.venv/bin/python3 m_expand.py ../work/stock/scope_unpacked_m22.v
+  apicula/.venv/bin/python3 m_simchain.py build && ... run
+
+## 2026-12-09 (cont.) — M26: H1/H2 oracle campaign — inconclusive by reproduction, but H1 strongly supported; INS_LOC cracking unlocks forced-placement probes
+
+Goal: discriminate M25's residual ambiguity (p2/p3 <-> P?6/P?7 bank assignment)
+with vendor ground truth. Outcome: the discriminator CANNOT be reproduced on
+this Education install, but the campaign produced four durable findings and a
+new evidence strand favoring H1.
+
+### 1. INS_LOC cracked (tools/m26_loc_syntax.py)
+- Working syntax: `INS_LOC "inst" R{row}C{col};` (tile-name form). Comma form
+  `INS_LOC "x" 11,10;` PARSES without error but does NOT place (silent drop —
+  method trap: rc=0 proves nothing); `(r,c)` form is a parse error; `top/inst`
+  form ignored. Tile-name form verified by connectivity back-trace (user flop
+  found exactly at the named tile).
+- Structural primitives pass synthesis untouched (DFF, LUT4 with defparam
+  INIT=16'h8888 for I0&I1 — Gowin INIT convention: I0 = LSB).
+
+### 2. rPLL is blocked even structurally (variant H)
+EX0312 "no rPLL resource" fires at ELABORATION of the primitive instance —
+the Education library simply lacks the resource for this device. The most
+faithful stock-topology reproduction (rPLL output -> dcs, as stock's
+P46A<-TRPLL0CLK0) is therefore impossible here.
+
+### 3. Package-table subset: stock's oscillator site is unreachable (variants C/E/J/K)
+- Pin<->tile mapping confirmed against chipdb (tbrl2rc/rc2tbrl_0): L/R{n} <->
+  row n (named R{n}C1/C20); T/B{n} <-> col n. Cross-checks: pin 9 (IOL12A) ->
+  named R12C1; pin 14 (IOB2A) -> named R19C2; IOR13 pins -> R13C20.
+- Stock uses pads at named R5C1 AND R15C1 (oscillator IBUF + ADC-clock ODDR on
+  R5C1!) — but IO L5/L15 are NOT in the Education QFN48XF table ("Can't find
+  pad location 'IOL5A' in current package", CT1113). The OEM tool had a fuller
+  package DB (or a different part variant). => the site-hardwired dcs-only
+  oscillator pad cannot be reproduced.
+- Forcing experiments with what IS bonded: variant E (two pin clocks, sinks
+  INS_LOC'd into db col 11) — router honored 3/4 placements, fed everything
+  from NEIGHBORING columns' primary taps via spanning GB branches; clkB's cone
+  went dangling (anomalous, superseded by J/K). Variants J/K (fabric-gated
+  clock, all four sinks hard-placed INSIDE ghost columns db col 2 / col 11):
+  router injected the gate via the boundary BDCLK mechanism (BLBDCLK1 <-
+  R12C1_CLK2, same as M24 variant B), tapped REAL primary spines (col 2 case:
+  SPINE16/18 at db cols 1/3; col 11 case: SPINE26 at db col 11 — the phase
+  rule's exact prediction, another vendor confirmation), and NEVER enabled a
+  ghost GT10 or touched a dcs wire (0 dcs assigns in all variants).
+  CONCLUSION: the vendor router always routes around ghost secondaries while
+  real spines exist; the dcs path opens ONLY for site-hardwired sources.
+
+### 4. Stock SCLK cone: every stock clock but the oscillator rode BDCLK/spine
+Flat-netlist forward cone of the SCLK IBUF out (R19C5_F6, 77 wires) reaches
+the tree via R12C10_CLK2 (BDCLK injection at db(11,9)) -> SPINE16/SPINE24.
+So the stock router had spine/BDCLK available to pad clocks generally, yet
+connected the R5C1 pad ONLY to P37B/P47B — best explanation: that site's IBUF
+output is hardwired to the dcs muxes (dedicated clock-in site), consistent
+with M24's 9-wire cone. M25's "dedicated clock input pad" characterization is
+now better supported.
+
+### H1/H2 status after M26
+- Oracle reproduction: BLOCKED (no L5 site; no rPLL). Logged as a dead end for
+  this install; a full-licensed toolchain or bench experiment remain open paths.
+- NEW evidence strand (router economics): stock drove TLBDCLK2 into BOTH P37B
+  and P47B. Under H1 both feed enabled p3-ghost taps (5 columns, both halves).
+  Under H2 the P37B drive feeds NOTHING (left p3 taps would read the undriven
+  P36 bank) and the enabled left taps {2,6} become dead-ends — a vendor router
+  does not typically create dead-end drives/enables. H1 strongly supported,
+  NOT proven; M25 joins stay HYPOTHESIS-tagged (support upgraded in code
+  comment). Bench discriminator still open: PLL-rate vs osc-rate fingerprint
+  on a readable path (GB60 vs GB70 consumer behavior).
+
+### Artifacts
+work/oracle/probe_{C,E,J,K}.fs + _unpacked.v; tools/m26_loc_syntax.py,
+m26_force_variant.py, m26_rpll_probe.py, m26_gate_probe.py.
+
+Repro: cd tools && source gowin-env.sh &&
+apicula/.venv/bin/python3 m26_loc_syntax.py 'INS_LOC "myff" R12C11;'
+apicula/.venv/bin/python3 m26_gate_probe.py J   (or K)
+
+## 2026-12-09 (cont.) — M27: the LW source layer is DECODED (entries = CLK2 pips); the "frozen bit-counter" narrative is FALSIFIED (receiver FSM cycles under tie-0)
+
+Two independent breakthroughs in one session: the long-wire entry mechanism
+(closes M18a/b) and the receiver-side truth (retires the M15 tie-0 dread).
+
+### 1. CLOCK_LOC cracked (floorplanner-binary string mining)
+- Syntax: `CLOCK_LOC "<net>" BUFS[n];` / `... BUFS[n] = CLK|LOGIC;`
+  (bracket form required; `BUFS0` bare = syntax error; grammar strings came
+  from `strings IDE/bin/floorplanner`: `CLOCK_LOC "%1" %2;` / `"%1" %2 = %3;`).
+- Input PORTS rejected (CT1020 "port does not support CLOCK_LOC") — the
+  constrained net must be INTERNAL.
+- Trap: constraints resolve against the SYNTHESIZED netlist — unloaded nets
+  are optimized away first (CT1135 "can't find object"); every constrained
+  net needs a real load. (Also: dedicated SSPI pins refuse outputs, PR2017.)
+
+### 2. The entry mechanism (M18 a/b closed)
+- doc/longwires.md §E matrix VERIFIED against GW1N-2 chipdb: rows = the
+  UNK153-169 wires (clknames 153-169), columns = the 16 central source muxes
+  (LW0-7 = LWT0-7 @ ttyp 82/81; "lines 40-47" = LWB0-7 @ ttyp 83/84 — the
+  doc's cell-type description matches tile-for-tile). Row 154 has X at LW0/LW1
+  but not LW3; chipdb LWT0/LWT1 list UNK154, LWT3 does not. Exact match.
+- UNK153-169 have NO pip drivers chip-wide (pips, clock_pips, alonenode,
+  alonenode_6, bel portmaps all scanned; FSE fully parsed — no dropped
+  tables). => they are HARDWIRED entry nets.
+- Entries are CLK-pip outputs (doc: "CLK2 are the entry points"):
+  * UNK164 ≡ db(7,0) (R8C1) CLK2 — STRONG: stock programs the one-way chain
+    rPLL CLKOUTP (R1C1_F7) -> N82 -> W24 -> R8C1_CLK2 -> DEAD END (zero
+    consumers; R8C1 has zero flops, ttyp 53); the BUFS[0] oracle run programs
+    the same pip (R8C1_CLK2 <- X02). => stock's LWT0 carries rPLL CLKOUTP!
+  * UNK168 ≡ db(9,8) (R10C9) CLK2 — MEDIUM: oracle probe_map (source flop
+    INS_LOC @ db(9,18), CLOCK_LOC nn1 BUFS[1]=LOGIC) + no-constraint baseline
+    diff: exactly two constraint-driven CLKx appear, R10C9_CLK2<-X01 and
+    R19C8_CLK2<-R18C8_S24; selections LWT1<-UNK168, LWT2<-UNK157.
+  * UNK157 ≡ db(18,7) (R19C8) CLK2 — MEDIUM (same run, source @ db(15,8)).
+- UNK selection is REACHABILITY-driven: BUFS[n] -> LWTn identity holds 8/8
+  (campaign), but the UNK picked varies with source placement (164/165 in the
+  first campaign; 168/157 in probe_map).
+- Stock fanout state (BIT-VERIFIED, db(0,9) ttyp145 + db(9,9) ttyp82):
+  LWT0->BR0; LWT2->TL2/TR2; LWT3-7->TL3-7/TR3-7/BL3-7/BR3-7; LWT1->NONE.
+  Stock LWT sources: LWT0<-UNK164, LWT1<-UNK163, LWT2<-UNK167.
+- NEW structure found: SS00/SS40 fabric-feed pips exist at 120 top-row tiles
+  (SS00 <- {C7,F6,F7}, SS40 <- {C6,F6,F7}) — NEVER set in stock. And
+  LWSPINETL<->TR cross-pips at db(0,9).
+- Zero-flop stock CLKx-programmed cells (entry candidates for UNK163/167):
+  R1C11 CLK0<-X04 + CLK1<-R1C13_W24, R19C20 CLK2<-X03, R8C20 CLK2<-X04,
+  R12C20 CLK2<-R12C18_E24, R19C10 CLK1<-R19C8_E24, R10C1 CLK0<-R8C1_S24,
+  R4C2 CLK0<-GB00 (clock-tree feed, ambiguous).
+
+### 3. The receiver truth (M15 tie-0 dread retired)
+- R16C8/R16C9: 12x DFFCE, CLK0/1/2 <- GB00 (SCLK domain, M23-proven),
+  CE0/1/2 <- VCC (always enabled), CLEAR = LSR0/1/2 <- LB21 (UNIQUE exact
+  match, bit-verified). R16C10: LSR0/1<-LB21, CE0/1<-W212.
+- DFFCE model (cells_sim_pruned.v): `always @(posedge CLK or posedge CLEAR)
+  if (CLEAR) Q<=0` — CLEAR is ACTIVE-HIGH => tie-0 = clear never asserted
+  = BENIGN. The M15-M26 "counter frozen under tie-0" story was wrong.
+- D-cone leaf analysis (all 48 receiver LUT input pins): 15 FLOP leaves +
+  29 LUT leaves + 3 const-VCC pins (unused F6/F7) + 1 flop-fed pin
+  (R16C9_A3 <- ... <- R19C18_Q6). ZERO floating.
+- SIM with extended probes (m_simchain now watches all 12 receiver flops):
+  under the same 5 SPI frames, W2-postspi edge counts: R16C8_Q0..Q5 =
+  21/20/20/19/18/17, R16C9_Q3=22, Q4=16 — THE RECEIVER FSM CYCLES.
+  R16C9_Q0/Q1/Q2 stay at 0 => M11's "bit counter" identification was wrong;
+  those three flops are not the counter. SI pad (R19C18_IB) cone reaches
+  receiver pins (10 wires) ✓.
+- Consequence: the LB-class decode is no longer "critical path to a frozen
+  counter" — it is "make the LSR/CLEAR steering faithful". LB21's real-hardware
+  source is one of the stock LW chains; candidate: LB21@cols6-9 <- LBO0@col7
+  <- LT01@col7 <- hardwire col%4 <- SS00 spine2 <- (TL-quadrant attribution
+  per doc §B tap-membership rule) <- TL2 <- LWT2 <- UNK167 <- entry TBD.
+
+### 4. Remaining scoped work (M28+)
+- Map UNK163/UNK167 -> entry cells: oracle campaign over the zero-flop
+  candidate cells (INS_LOC source flops there; baseline-diff the CLKx);
+  or reason from the §E matrix + UfbIns structure.
+- Verify the TL-quadrant attribution for the col-7 tap (LB21 feed).
+- Characterize the receiver FSM (12 flops, LUT INITs decoded: R16C8_LUT4_0 =
+  I1&I0-style ANDs; full FSM extraction = next dig).
+- What do R16C9_Q0/1/2 actually compute (INITs 55a8/6ccc/7788)?
+- LWT1 anomaly: mux selects UNK163 but NO fanout connects LWT1 anywhere —
+  where does its signal go? (Possibly irrelevant: unused selection.)
+
+### Falsified/dead-end log (this session)
+- rPLL structural instantiation: EX0312 at elaboration (Education library
+  lacks the resource) — oracle reproduction of stock's PLL->dcs topology
+  impossible on this install.
+- Stock oscillator site (named R5C1 = IO L5) not bonded per the Education
+  QFN48XF package table (CT1135/CT1113) — OEM tool had a fuller DB.
+- "UNK entries = LUT pins of db(9,18) (UfbIns cell)": stock shows no
+  non-mirror pin drivers there — rejected as stated; UfbIns for GW1N-1P5C
+  is the UserFlash table (records 58-89 = DIN wires at cell (9,18)).
+- "Stock LW sources = OEM LUTs in the center band": center-band tiles have
+  ZERO LUT/flop instances in stock — rejected.
+- probe_M (first CLOCK_LOC design) degenerated: unloaded constrained nets
+  got optimized away (q0/q1 became combinational copies of d). Lesson:
+  constrain nets with loads.
+- M11 "bit counter = R16C9_Q0/Q1/Q2": falsified by simulation (they never
+  toggle; other receiver flops cycle).
+
+### Artifacts
+work/oracle/probe_{M,M_base,BUFS0..BUFS7}.fs(+_unpacked.v); tools/m27_lw_diff.py,
+m27_bufs_map.py; m_simchain.py receiver probes + corrected verdict notes;
+m_lwmap.py print-bug fix. Repro: cd tools && source gowin-env.sh &&
+apicula/.venv/bin/python3 m27_bufs_map.py 0   (etc.)
+
+## 2026-12-09 (cont.) — M28: the receiver FSM is DECODED — a gated SI deserializer (2-bit phase counter + 6-stage shift register), verified edge-by-edge
+
+M27 proved the receiver flops cycle; M28 extracts WHAT the FSM computes.
+New tool `tools/m28_fsm.py` (extract / trace / verify).
+
+### 1. Cone extraction (extract mode) — 31 cells, fully cross-tile
+Backward cone from the 14 state flops = **14 DFFCE + 15 LUT4 + 2 IBUF**,
+spanning THREE tiles: R16C8, R16C9, R17C14. Control nets all uniform:
+CLK←GB00 (SCLK, M23-proven), CE←VCC, CLEAR←LSR←LB21 (tie-0). External input
+to the whole cone = **SI only** (R19C18_IB); CSN does NOT reach it.
+- **MUX2/SEL cascade is a dead artifact**: every SEL ties VCC (MUX2 always
+  passes I1) and NO flop D is driven by an `OF` net — the LUT5-style cascade
+  outputs are dead ends. The FSM is pure LUT4+flop.
+- Cross-tile combinational hubs: R16C9_LUT4_6 and R17C14_LUT4_2 feed the
+  next-state logic of the OTHER tiles (LUT-out -> routing -> neighbor LUT-in).
+
+### 2. The X-loop and the power-on-reset workaround (trace mode)
+First clean run stuck at `x`: the 5 core flops (R16C9_Q0/1/2, R17C14_Q0/1)
+form a CLOSED X-loop. Probe evidence (t=1 and mid-frame): the ONLY X inputs
+are the state-Q bits themselves — every non-state LUT input (VCC, LB21=0)
+is valid. So the NETLIST is clean; the X is a **sim clock-tree startup
+transient** (GB00 x->1 before routing settles) capturing X into the regs.
+DFFCE CLEAR is active-high and INIT=0, so the intended power-up state is
+all-zero. Workaround in the TB: force the 14 state Q nets AND their D nets
+(R16C8_F0-5, R16C9_F0-4, R17C14_F0/1; R16C9_F5 skipped = VCC-driven) to 0
+for the whole pre-frame window (0-31us), then release. Regs capture a valid
+0 through the transient; the FSM then runs from its intended INIT=0 state.
+This is a FAITHFUL sim technique (matches bitstream INIT=0), not a design
+change. (Side note: $time reports in ps here — trace t column is t//1000 ns.)
+
+### 3. Verified FSM model (verify mode) — 80/80 edges, 0 violations
+Replaying the extracted relations against the captured trace:
+- **R17C14 = 2-bit up-counter**: Q1'=!Q1 (toggle, LUT4_1=3c3c -> !I1),
+  Q0'=Q0^Q1 (LUT4_0=5fa0 -> I0^I3 with I1=I2=VCC). Sequence {Q0,Q1}:
+  00->01->10->11->00 (period 4). Q1 = LSB.
+- **R17C14_LUT4_2 = Q0&Q1** = "count==3" pulse Y, every 4th edge; Y is the
+  cross-tile input to R16C9's next-state LUTs.
+- **R16C8 = 6-stage shift register**: Q0'=R16C9_Q3&Z, Qk'=Q(k-1)&Z (k=1..5).
+  Trace shows a single `1` walking Q0->Q5.
+- **R16C9_Q3 = SI delayed 1 edge** while Z=1 (LUT4_3=a0a0 -> I0&I2 = SI&Z).
+- **R16C9_Q4 = R16C8_Q5 delayed 1 edge** while Z=1 (LUT4_4 = R16C8_Q5&Z).
+- **Z = R16C9_LUT4_6 = NOR(R16C9_Q0,Q1,Q2, LB21)** (INIT=0001) — the gate.
+So the receiver is a **gated SI deserializer / delay line**: SI -> (1-edge
+delay R16C9_Q3) -> 6-stage R16C8 shift register -> tap R16C9_Q4, with a
+free-running 2-bit SCLK phase counter (R17C14) whose count==3 pulse Y feeds
+the R16C9 control LUTs.
+
+### 4. KEY faithfulness finding — tie-0 is NOT benign on the data side
+M27 retired the tie-0 dread on the grounds that DFFCE CLEAR is active-high.
+That is true for the CLEAR lines but INCOMPLETE: **LB21 also feeds the Z
+detector (R16C9_LUT4_6.I3)**. Z gates the shift register and the SI capture.
+With LB21=0, Z=NOR(Q0,Q1,Q2)=1 (shift always enabled). In real hardware
+LB21 carries the stock LW-chain signal (M27: ...<-LWT2<-UNK167<-entry), so
+Z=NOR(Q0,Q1,Q2,LW) — the LW line can DISABLE the receiver. The tie-0
+therefore changes receiver BEHAVIOR, not just the (inactive) CLEAR lines.
+"Retire tie-0" is upgraded from faithfulness-nice-to-have to REQUIRED for a
+faithful receiver sim.
+- R16C9_Q0/Q1/Q2 stay 0 under tie-0 + this stimulus: their next-state LUTs
+  (55a8/6ccc/7788) have the all-zero state as a near-fixed-point (they need
+  Q2/Q1 or the LUT4_4=shift-tap term to move). M11's "bit counter" guess is
+  confirmed DEAD here; full activation likely needs the real LW signal.
+
+### Falsified / dead-end log (this milestone)
+- "MUX2 cascade is part of the FSM": falsified — SEL=VCC, no flop consumes
+  an OF net; pure artifact.
+- "the receiver X's mean a floating netlist input": falsified — mid-frame
+  probe shows only state-Qs are X; netlist is clean.
+- "force/release on the Q nets fixes the X": insufficient — the flop REG
+  still captures X during the transient; forcing the D nets is what works.
+
+### Artifacts
+tools/m28_fsm.py (extract/trace/verify); work/stock/m28_trace.log; TB in
+work/stock/simpolicy__m22_flat/tb_m28trace.v. Repro: cd tools &&
+apicula/.venv/bin/python3 m28_fsm.py {extract,trace,verify}.
+
+## 2026-12-09 (cont.) — M29: tie-0 triage — UfbIns mapping dead; CSN is the leading LB21 source; tie-0 likely already faithful
+
+Attacked M28's "retire tie-0" (UNK167→entry mapping).
+
+- **UfbIns/doc mapping FALSIFIED**: longwires.md says UfbIns record=UNK−104 =
+  LW entry. Parsed vendor GW1N-1P5C.dat ($GOWINHOME/IDE/share/device/, partType
+  1 = FNIRSI die) via dat_parser.Datfile: records 53–64 are UserFlash (UNK157→
+  (-1,-1,-1) null; UNK163/164/167/168→(10,19,·)=db(9,18)/R10C19 DIN). Confirms
+  M27: UfbIns = UserFlash, NOT LW entries.
+- **CLK2 LW-entry shortlist** (doc: "CLK2 are the entry points"; LWT1←UNK163 has
+  no fanout=dead, so only UNK167←LWT2→LB21 matters). Stock CLK2-programmed cells:
+  R19C20←**CSN** (pad), R8C20←R6C16_Q3 (state flop, not self-ref), R12C20←
+  R16C17_Q0 (DFFRE, D=VCC but sync-RESET=LSR0/CE-gated = control signal).
+- **Leading hypothesis: UNK167 = R19C20 = CSN** (textbook SPI gate). R12C20
+  (a reset/control signal) and R8C20 (state flop) less likely.
+- **Functional-equivalence**: sim SCLK only toggles during frames (CSN low). For
+  CSN-gated SCLK, LB21=CSN and LB21=0 give IDENTICAL receiver behavior (during
+  transfers CSN=0→Z=NOR(Q0,Q1,Q2); between frames no SCLK edges). None of the 3
+  candidates is a free-running toggler. → M28's "tie-0 REQUIRED" alarm DOWNGRADED:
+  tie-0 is likely already faithful; residual risk = a free-running LB21 (ruled out
+  for these 3 candidates).
+- **Not done**: BUFS2 oracle (M27) picked UNK164 for LWT2 (reachability), so
+  existing data doesn't resolve UNK167. Definitive map needs an oracle placement
+  search (source near candidates + CLOCK_LOC BUFS[2]) or bitstream LW-pip analysis.
+
+Falsified: "UfbIns=UNK−104 gives LW entries" (UserFlash); "R16C17_Q0 free-running"
+(DFFRE sync-reset control). No new artifacts; repro = Datfile on GW1N-1P5C.dat.
+
+## 2026-12-09 (cont.) — M30 (scoped): PLL attr codes 107/108 are an unmapped gap in pll_attrids
+
+Chasing the "Unknown attr name for table: PLL code:107/108" the unpacker prints
+on every stock run.
+
+- Source: gowin_unpack.py parse_attrvals() -> get_attr_name(attrname_table,
+  code, "PLL"). attrname_table = attrids.pll_attrids.
+- pll_attrids has 'PLLREG0':106 then jumps to 'A_IDIV_SEL':109 — codes 107/108
+  are simply ABSENT from the table. The stock rPLL sets those fuses, so the
+  lookup misses and prints "Unknown".
+- Secondary defect spotted: parse_attrvals does res[get_attr_name(...)] = val;
+  for an unknown code get_attr_name returns '', so ALL unknown attrs collapse
+  under the single key '' (last value wins). Any 107/108 value is effectively
+  dropped from the decoded attr dict.
+- Status: names for 107/108 NOT resolved this session (candidate identities
+  unconfirmed; the chipdb logicinfo gives (code,val) but no names, and the
+  vendor attr list isn't extractable from this Education install). Logged as a
+  known cosmetic gap — it does not affect the decoded design logic (the rPLL
+  is a forced blackbox in sim), but it should be named before any PLL-reconfig
+  work. Resolution path: upstream apicula attrids, or bench/oracle PLL sweep.
+
+No code change; no new artifacts. Next: either resolve 107/108 upstream or
+pivot to BSRAM BLKSEL pips / PLL-input attribution.
+
+## 2026-12-09 (cont.) — M31: LW trunk is SOURCE-LOCATION-DEPENDENT; UNK167 = CSN trunk
+
+Closed the M29 "UNK167 <- entry TBD" as far as the oracle can take it.
+
+- **Pinout decodes the SPI pads** (chipdb pinout GW1N-2/QFN48XF): pin23=IOB18A
+  =**SSPI_CS_N**, pin24=IOB18B=SI, pin16=IOB5A=SCLK, pin17=IOB5B=SO. CSN is a
+  BOTTOM-edge (IOB18) pad.
+- **CSN/SI/SCLK/SO are DEDICATED SSPI pins** — oracle PR2017 "cannot be placed
+  ... dedicated pin (SSPI)". So CSN reaches fabric via fixed SSPI routing and
+  cannot be used as a general-IO probe source. (This is itself evidence CSN has
+  a special path, consistent with the LW-entry role.)
+- **NEW: trunk selection tracks source location.** Same BUFS[2], probe flop's
+  clock/data pins moved:
+    left  (clk=9  IOL12, d=14)   -> LWT2 <- UNK164   (M27 campaign)
+    right (clk=27 IOR17, d=29)   -> LWT2 <- UNK157
+    bottom(clk=20 IOB9,  d=21)   -> LWT2 <- UNK157
+    stock                        -> LWT2 <- UNK167  (distinct 3rd trunk)
+  So the UNK trunk the router picks ENCODES the source's physical region.
+- **UNK167 is unreachable from any general left/right/bottom-middle pin.** The
+  only untested region is the bottom-right corner (IOB18) = the dedicated-SSPI
+  area where CSN lives. Stock R19C20_CLK2=CSN (bottom-right corner entry, M29).
+- **Conclusion (strong, not bit-proven): UNK167 <- CSN.** LB21's source is CSN.
+  Direct entry-cell proof is blocked by the dedicated SSPI pins; recorded as a
+  hypothesis-grade result with the location-dependence evidence chain.
+- Tie-0 status unchanged from M29: for CSN-gated SCLK, LB21=CSN and LB21=0 are
+  behaviorally identical during frames (CSN low) and idle (no SCLK edges), so
+  the sim's tie-0 remains faithful. Retiring tie-0 to drive CSN is cosmetic.
+
+Tool: tools/m31_csn_lw.py (location probe; args <BUFS_n> <clk_pin> <d_pin>).
+Artifacts: work/oracle/probe_{RIGHT,BOT}_BUFS2*.fs(+_unpacked.v).
+Repro: source tools/gowin-env.sh; python3 tools/m31_csn_lw.py 2 27 29.
+
+## 2026-12-09 (cont.) — M31 addendum: empirical tie-0 probe (opt-in), force-based check inconclusive
+
+Added opt-in hooks to m28_fsm.py: M28_CSN_GATE drives the 3 tie-0 LB21 nets
+(R16C8/R16C9/R17C14_LB21) to CSN (R19C18_IA) instead of 0; M28_TRACE redirects
+the trace log so the tie-0 baseline is never clobbered.
+
+Result: the CSN-gated trace is near-identical to tie-0 (first 10 sampled rows
+match bar one post-reset startup sample) but trips 3 FSM relations and diverges
+sporadically later — the signature of `force`-driving artifacts on the netlist
+wires, not a genuine behavior change. Baseline re-verified 80/80 after the
+edits (default behavior unchanged; hooks are env-gated).
+
+Authoritative result remains M29's analytical equivalence: during a frame CSN=0,
+so LB21=CSN and LB21=0 give identical Z and identical shift. Tie-0 is faithful
+for CSN-gated SCLK. Retiring tie-0 is a custom-bitstream task (drive the
+receiver gate from CSN), not a stock-sim change.
+
+## 2026-12-09 (cont.) — M32: PLL-input attribution — the stock rPLL carries ZERO design config; it ran on defaults + (hypothesized) dedicated input
+
+Closed the M20 "PLL INPUT side" open question as far as static bitstream
+forensics can, with one hypothesis-grade residue explicitly tagged.
+
+### Findings (all reproduced by tools/m32_pll_attrs.py)
+1. **Fabric clock input: zero (re-verified, current chipdb).** All three input
+   muxes @(0,0) — CLK0 (CLKIN), CLK1, CLK2 (CLKFB) — have 28 sources each
+   (GB00-70, LB01/11/21/41/51/61/71, E/W/N/S241/242, X01-04, VCC) and **0 used
+   bits of the 11-bit union region**. Only the VCC default matches. The stock
+   routes no fabric clock into the PLL. (Confirms M20.)
+2. **Design-specific PLL config: zero.** The attr region decodes to exactly
+   PLLREG0=3, CODE107=3, CODE108=3 — all in the 104-108 regulator-trim band.
+   Differential vs three independent probes (probe_M, probe_M_base, probe_BUFS0):
+   **identical attrs in every bitstream** — always-on boilerplate, not design
+   fuses. No IDIV/FBDIV/ODIV/BYPASS/INSEL/SELIN/CLKMUX fuses are set anywhere.
+   M30's 107/108 gap is now characterized: boilerplate regulator trims (values
+   3/3), not design parameters; the attrids naming gap stays cosmetic.
+3. **The emitted rPLL instance is a phantom.** parse_tile_ emits the RPLLA bel
+   unconditionally, so EVERY GW1N-2 bitstream — including trivial probes — emits
+   the same `rPLL PLL_0` with the same pin attaches. M19's "stock carries a real
+   rPLL primitive" is qualified: the instance carries zero design information.
+4. **Tile (0,0) full census: 98 set bits, all explained.** 79 pip-region +
+   13 CFG/GSR flags + 3 PLL trims + 3 col-4/5 always-on bits (2 double-counted
+   in the pip region). M20's "19 leftover = PLL attr region" refines to: the
+   rows-2-3 cluster is CFG/GSR config flags (nameable — including
+   **SSPI_AS_GPIO=1**, corroborating M28-M31's SSPI-pins-released-to-fabric
+   receiver), and the only PLL-attr content is the 3 boilerplate trims. No
+   hidden config: extra_slots empty, header/footer standard, zero unexplained
+   bits. (PLL RESET/RESET_P nets are FLOATING — R1C2_F5 undriven.)
+5. **No dedicated PLL clock-input pin exists in the package.** QFN48XF's only
+   PLL pins are LPLL_T_FB (pin 2, IOL4A) / LPLL_C_FB (pin 3, IOL4B) — feedback.
+   Exactly one rPLL chip-wide, @(0,0). Geography: PLL db(0,0), FB pins db(2-3,0),
+   25 MHz osc site db(4,0) — one column-0 clock strip.
+6. **But the design DOES route PLL outputs — design-specific.** Stock vs probe
+   clock_pip differential: probes select NO PLL-family spine source; stock
+   selects 5: SPINE18/26<-TRPLL0CLK1 (rPLL F5/CLKOUTD3), SPINE21/29<-TRPLL0CLK2
+   (F6/CLKOUTD), P46A<-TRPLL0CLK0 (F4/CLKOUT, dcs @(9,10)). Consumers:
+   GB20 (F5) = 77 clock-pin consumers incl. IDDRC x15 (ADC data capture) +
+   BSRAM x4; GB50 (F6) = exactly ONE: **ODDRC:R5C1_ODDRC_B — the ADC-forward
+   clock ODDR at the oscillator site itself**; GB60 (F4 via P46A) = R4C11
+   column tap. The acquisition-critical domains are PLL-derived.
+
+### The tension and its resolution
+GB20/GB50 are load-bearing (capture + ADC-forward), yet the PLL has no fabric
+input and no config fuses. The only consistent explanation: **dedicated
+hardwired input (no fuses — consistent with zero mux bits) + power-on default
+dividers.** HYPOTHESIS H-PLL-OSC (hypothesis-grade): stock rPLL CLKIN <- the
+adjacent 25 MHz oscillator site via the same site-hardwired dedicated path
+pattern M25/M26 proved for the dcs muxes (IOL5A IBUF-out -> P37B/P47B only);
+dividers at defaults. Ruled out: OEM config hidden elsewhere (all 98 bits
+accounted; attr fuses are the only config locus). NOT provable from bits —
+dedicated paths have no fuses by definition.
+
+### Implications for the custom bitstream
+- Do NOT replicate the stock's zero-config PLL: it is an OEM quirk and not
+  bit-provable; a design relying on power-on defaults is fragile.
+- If the custom design needs PLL clocks: the attr fuse locus is known exactly
+  (tile (0,0) attr region via logicinfo('PLL')/shortval[50]['PLL']); the
+  Education tool cannot instantiate an rPLL (EX0312), so bits would be
+  hand-written — unvalidated. Prefer avoiding the rPLL: every domain can be
+  derived from pads/osc via already-decoded fabric mechanisms (BDCLK injection
+  M24/M26, CLK2-pip LW entries M27, dcs only where site-hardwired M25/M26),
+  and the stock's spine/dcs selection bits are known and re-programmable.
+- Stock clock-tree topology for replication: GB70<-osc(dcs hardwire), GB20<-
+  CLKOUTD3(spine), GB50<-CLKOUTD(spine->osc-site ODDR), GB60<-CLKOUT(dcs).
+
+### Resolution paths for H-PLL-OSC
+- Vendor docs: GW1N-2 rPLL power-on default dividers + dedicated input topology.
+- Bench: rate-fingerprint GB20/GB50 vs the 25 MHz osc (M25 gated-clock idea).
+- Full-license toolchain: synth a real rPLL design, diff its attr bits vs
+  stock's boilerplate — proves what "configured" looks like.
+
+Repro: cd tools && apicula/.venv/bin/python3 m32_pll_attrs.py
+
+## 2026-12-09 (cont.) — M33: BSRAM control-surface map — "BSRAMSEL 20 dead nets" CLOSED (static block-select); rate-crossing memory architecture pinned
+
+The M14 census item "BSRAMSEL 20 — floating BLKSEL* inputs, real gap" is
+resolved: not a functional gap. And the dig produced the full control-plane
+map of the memory subsystem. Tool: tools/m33_bsram_ctrl.py (map|pips).
+
+### 1. Root cause of the 20 nets
+They are macro-internal alias nets (M7 emission-gap class): BLKSEL2/A2/B0/B1/B2
+x 4 BSRAMs, whose physical wires are the CE/LSR muxes of the macro's aux tiles
+(db row 9 cols +1/+2 per macro; alias map work/stock/bsram_alias_map.json).
+- Stock DOES program those muxes — design-specifically: census vs probe_M
+  differs in 39/48 (probe leaves the BSRAM tiles entirely empty). Selections:
+  W212 x4 (main CE2/LSR2), E211 x6 (aux1 CE0/CE2/LSR2), E212 x4+ (aux2 CE0/CE1),
+  N212/E271/X05/X06 singles (non-BLKSEL CE1s).
+- But W212/E211/E212 are LW trunks with NO pip drivers anywhere chip-wide
+  (hardwired class, like UNK153-169/M27), and their wire2global ROOT wires
+  (R10C4_W21, R10C2_E21, ...) are undriven -> VSS rails.
+- Net result: ALL 36 BLKSEL pins (9 x 4 BSRAMs) resolve to VSS/0. Static block
+  select — exactly the vendor pattern documented in apicula/doc/bsram-fix.md
+  ("connect BLKSEL[2:0] to constants ... decoder manipulates the Clock Enable
+  port"). The dynamic behaviour lives in CE/CLK pins instead (next section).
+- Census impact: BSRAMSEL class retires from the dead-net list (explained,
+  benign). m_capture's amap forcing already made sim faithful (BLKSEL=0).
+
+### 2. Naming trap (method note — cost one confusion cycle)
+pip-table source names are LW segment names (W212); netlist RHS shows the
+LOCALIZED ROOT name (R10C4_W21) via chipdb.wire2global: inter-tile regex
+([NESW])([128]\d)(\d) -> direction+num kept, segment digit dropped, position
+wrapped to the root tile. Same match, two namings. An apparent "pip says E212
+but netlist says E21/VSS" contradiction is NOT one — compare through
+wire2global before declaring discrepancies.
+
+### 3. Full BSRAM control-surface map (the payoff)
+Common: BLKSEL* = VSS; RESET/RESETA/RESETB = VSS; WRE/WREA = VCC (all four).
+- BSRAM_0/3 (capture buffers): CLKA=CLK traces to the rPLL F5 net (FLOAT =
+  blackboxed rPLL pin; PLL-rate domain, M22/M25 chain) — WRITE at PLL rate.
+  CLKB traces to IBUF:R5C1_IBUF_A.O — the 25 MHz osc pad net — READ at system
+  rate. This CONFIRMS M25-H1 at pin level (was: component-graph inference).
+  CE/CEA = LUT4 gates (R13C2_LUT4_3 / R11C17_LUT4_1); CEB = LUT4 gates
+  (R11C2_LUT4_7 / R9C17_LUT4_7); OCE/OCEA = VCC; OCEB = VSS (asymmetry noted,
+  unexplained — how read data exits needs a DOB-consumer census).
+  => classic rate-crossing buffer: fast write, slow read.
+- BSRAM_1/2: CLKA=CLK = LUT4:R4C13_LUT4_7.F (ONE fabric LUT clocks BOTH —
+  shared fabric-generated clock); CLKB = DFFRE:R16C17_DFFE_0.Q (flopped);
+  CE/CEA = DFFSE:R12C7_DFFE_0.Q (flopped enable); CEB = VCC (BSRAM_1) /
+  FLOAT(R12C13_LB71) (BSRAM_2, known LB LW-class dead net); OCE/OCEB = VCC.
+  => second buffer pair with fully fabric-generated clock/control — plausibly
+  the MCU-interface side (HYPOTHESIS, untested).
+
+### 4. Custom-bitstream implications
+- BLKSEL: tie low (stock-faithful) or drive a decoder of your own if dynamic
+  block-select is ever wanted; no special routing involved.
+- Capture-path replication: CLKA <- PLL-rate clock (or any sample-rate clock),
+  CLKB <- system clock, CEA/CEB <- arm/window gating. The stock gate LUTs are
+  identified (R13C2_LUT4_3, R11C2_LUT4_7, R11C17_LUT4_1, R9C17_LUT4_7); their
+  INIT/input cones = exact window semantics if wanted (queued).
+- The BSRAM_1/2 clock generation (R4C13_LUT4_7, R16C17_DFFE_0, R12C7_DFFE_0)
+  is queued: what rate/phase do the fabric-generated clocks produce?
+
+Repro: cd tools && apicula/.venv/bin/python3 m33_bsram_ctrl.py map
+                apicula/.venv/bin/python3 m33_bsram_ctrl.py pips
+
+## 2026-12-09 (cont.) — M33 addendum: capture-window gating decoded to flops; BSRAM_1/2 live in the SCLK domain
+
+Follow-up queued at M33: decode the CE-gate LUTs. Done (INIT convention
+I0=LSB re-confirmed against M26's 8888=I0&I1 anchor):
+
+### Gate functions (exact)
+- BSRAM_0 CEA (R13C2_LUT4_3) = I2 & (I3 | I0)   [INIT 0x3300; I1 don't-care]
+- BSRAM_0 CEB (R11C2_LUT4_7) = I2 & (I3 | I0)   [INIT 0x3300; same shape]
+- BSRAM_3 CEA (R11C17_LUT4_1) = I3              [INIT 0x0f00; buffer]
+- BSRAM_3 CEB (R9C17_LUT4_7)  = I1              [INIT 0x0c0c; buffer]
+- BSRAM_1/2 write-clock LUT (R4C13_LUT4_7) = I1 | I3 [INIT 0xffc0]
+
+### The shared window flops (the real state)
+- **DFFPE:R13C4_DFFE_2** — CLK = rPLL F5 net (**PLL-rate domain**); feeds
+  BSRAM_0-CEA (as I3) and BSRAM_3-CEA (directly). D/CE further LUT-gated
+  (R13C4_LUT4_2 / R13C5_LUT4_1); PRESET floats on LB11 (known LW class).
+- **DFFCE:R8C3_DFFE_4** — CLK = **osc IBUF pad directly (25 MHz system
+  domain)**; feeds BSRAM_0-CEB (as I3) and BSRAM_3-CEB (directly). D/CE
+  LUT-gated (R8C3_LUT4_4 / R8C3_LUT4_5); CLEAR floats on LB11.
+  => capture-window state is REGISTERED IN BOTH DOMAINS (PLL + osc): a
+  textbook clock-domain-crossing handshake between the fast write side and
+  the slow read/system side. Consistent with M7's arm-write protocol
+  (0108/0203/0600/0700/08AD) and the one-buffer-then-halt pathology
+  (window state machine, not BLKSEL — which is static, M33).
+
+### BSRAM_1/2 = the SCLK-domain pair (MCU-interface hypothesis strengthened)
+- CLKB = DFFRE:R16C17_DFFE_0.Q with **CLK = SCLK-pad IBUF (R19C5)** and
+  **D = VCC** -> Q sets on first SCLK edge, held/cleared via LUT-gated RESET
+  (R16C17_LUT4_1): an SCLK-derived gated clock, not a free-running one.
+- CE/CEA = DFFSE:R12C7_DFFE_0.Q (CLK floats on LB01, D/CE/SET all LUT-fed).
+- Write clock = R4C13_LUT4_7 (I1|I3; inputs from R4C13_LUT4_3, R5C12_LUT4_3,
+  R5C13_LUT4_6 — cone not chased).
+  Everything here sits in/around the SPI clock domain: consistent with these
+  two buffers being the MCU-command/readback side rather than acquisition.
+
+### Queued next (memory thread tail)
+- D-cones of the two window flops back to the SPI receiver/arm registers
+  (exact window open/close semantics; would explain halt-pathology timing).
+- R4C13 clock-LUT input cones (BSRAM_1/2 write-clock shape).
+- DOB consumer census on BSRAM_0/3 (OCEB=VSS asymmetry: how read data exits).
+
+Repro: cd tools && apicula/.venv/bin/python3 m33_bsram_ctrl.py map
+
+## 2026-12-09 (cont.) — M34: window-gating cones traced to the SPI command stream; readout path found (Q-lanes -> MUX2 cascade -> SO); CEB root sits on the LW layer
+
+The three queued memory-thread items, done. Tool: tools/m34_window_cones.py
+(cone|dob|all; reach() BFS with ARM/RX/PAD anchors — note: MUX2 cells are
+treated as terminals by reach(), use chain-style tracing through them).
+
+### 1. CEA window flop (DFFPE:R13C4, PLL domain) — cone = the command cluster
+BFS (600-cell budget, stopped) reaches:
+- 3 of 5 ARM flops: R13C8_Q4, R14C8_Q2, R15C9_Q0 (R15C9_Q2/R14C9_Q3 not
+  reached within budget — absence is NOT evidence),
+- 12 of 14 SPI-receiver flops: R16C8 x6, R16C9 x4, R17C14 x2 (M28 FSM),
+- pads: SI (R19C18_IBUF_B) + the two gate pins R19C7_IBUF_B (IOB7B) and
+  R1C20_IBUF_B (IOR1B) — the M14 gate40/gate10 inputs.
+=> capture-window state is driven by the SPI command stream + gate pins,
+   exactly as the arm-write protocol (0108/0203/0600/0700/08AD) implies.
+
+### 2. CEB window flop (DFFCE:R8C3, osc domain) — small CLOSED cone, roots on LW
+Only 30 cells / 12 registers (column-3 cluster R7C3/R8C3/R9C3), terminals =
+VCC + exactly three LB11 nets (R7C3_LB11, R8C3_LB11, R9C3_LB11) — the known
+"undriven-at-source" LW class (M25 census; LB emission gap). HYPOTHESIS
+(hypothesis-grade): the osc-domain window state is fed from the SPI/command
+domain through the LW network (a CDC path riding LB11 taps); the bitstream
+cannot prove it because LW tap fuses are not emitted by the unpacker.
+Resolution path: LW tap-fuse decode (M27 layer) or oracle probe.
+
+### 3. BSRAM_1/2 write-clock LUT (R4C13_LUT4_7, F=I1|I3) cones
+Both input cones reach ARM flops + RX flops + 4 pads incl. the 25 MHz osc
+(R5C1_IBUF_A) and SI — same command-cluster connectivity. The BSRAM_1/2
+fabric-generated clock is SPI-state-derived too (MCU-interface hypothesis
+from M33 addendum strengthened).
+
+### 4. DO/readout census — how data leaves the BSRAMs
+- Per BSRAM: 66 of 72 DO* pins are dead-end nets (F-lane + macro alias nets,
+  zero consumers even counting assign fanout). The M14 "dead DO" classes are
+  real dead ends, not tooling gaps.
+- LIVE: six Q-lane nets per BSRAM (Q0-Q5), tapped by BOTH DO18-23 and
+  DOB0-5 pins, fanning out via routing-channel assigns (E80/W80/N20/N80...).
+- SO readout path, netlist-resolved end-to-end:
+  R19C5_B5 <- R17C5_S27 <- R17C13_W82 <- R17C12_EW20 <- R17C12_OF5
+  <- MUX2:R17C12_MUX2_LUT61 (one stage of the 1296-MUX2 cascade).
+  SO OEN <- DFFCE:R16C5_DFFE_0 (receiver-adjacent flop: receiver state
+  gates the SPI output tri-state).
+- R17C12 MUX2 SEL census: 8 distinct SELs = 5x VCC (static) + 3 dynamic
+  (SEL4 <- R17C11_E26 channel, SEL5 <- R17C12_X01) -> partially dynamic
+  read-mux. Full tree decode = the M12 read-mux/divider question, queued.
+- OCEB=VSS asymmetry: the live Q-lanes are tapped from both DO-bank and DOB
+  pin names; which output-register bank OCEB gates is bel-internal — not
+  resolvable from the netlist. Noted, not chased.
+
+### Queued next (memory thread tail, shrinking)
+- MUX2 read-mux tree decode (which Q-lane carries which sample bit/word when)
+  = M12's original question, now with the tree root and OEN located.
+- LB11 LW-tap decode for the CEB window root (rides the M27 LW layer).
+
+Repro: cd tools && apicula/.venv/bin/python3 m34_window_cones.py cone
+                          apicula/.venv/bin/python3 m34_window_cones.py dob
+
+## 2026-12-09 (cont.) — M35: custom-bitstream plan document + pre-plan addenda (ODDR = clock forwarder; FF headroom correction)
+
+Wrote docs/09-custom-bitstream-plan.md — the consolidated blueprint (stock
+architecture, mechanism toolbox, decisions D1-D5, staged plan S0-S6, open-items
+register, tool map, risks). Pre-plan addenda established while sourcing it:
+
+### 1. The R5C1 ODDR is an ADC SAMPLE-CLOCK FORWARDER (doc-07 falsified)
+Full ODDRC census: exactly ONE in the design — R5C1_ODDRC_B — with **D0=VCC,
+D1=VSS** (constant pattern) and CLK = GB50 root = rPLL CLKOUTD (F6). An ODDR
+latching 1/0 on rising/falling edges outputs the CLOCK ITSELF. Doc-07's June
+guess ("signal generator / DAC") is falsified; M25's "ADC-forward ODDR" naming
+stands. The forwarded clock exits at the IOL5B site (oscillator IO pair, B
+side). Q0/Q1 nets (R5C1_D1_IOL/R5C1_D5_IOL) have no netlist consumers — the
+pad attach is structural IO-tile wiring (like the BSRAM macro class).
+
+### 2. Cell census + live-output complement (flat netlist, authoritative)
+MUX2 1296 · LUT4 847 · DFFE 574 · DFFSE 493 · ALU 192 · DFFCE 148 · DFFRE 147 ·
+IBUF 55 · DLCE 26 · DLE 18 · IDDRC 15 · DFFPE 10 · BSRAM 4 · OBUF 3 ·
+RAM16SDP4 2 · ODDRC 1 · IOBUF 1.
+Live outputs = 3: SO (IOBUF R19C5), ADC clock (ODDRC R5C1), one OBUF
+(R13C20 ← DFFRE:R12C7_DFFE_4 — role TBD, bench probe). R1C20_OBUF_A and
+R5C1_OBUF_B have FLOATING inputs — dead bels, do not replicate.
+IDDRC census = 15 instances (8 left C1, 7 right C20) — doc-07's "16+14=30"
+superseded (counting-method difference; census authoritative).
+
+### 3. FF-headroom correction (matters for S5 scoping)
+Doc-07's "~879 FF / ~49% free" was computed on the M5-era netlist. Current
+census: 1372 FF-class instances (574+493+148+147+10) + 44 latches. The delta
+vs doc-07 is EXACTLY the 493 DFFSE instances — the M5-era unpack missed that
+class. If the 1728 capacity figure is right, FF headroom is ~21%, not ~49%.
+LUT headroom stands (847 LUT4 + 192 ALU match doc-07 exactly). Flagged in the
+plan (D4/S5/R6) with "confirm FF capacity vs datasheet" as a register item.
+
+### 4. nextpnr PLL support (D1b input)
+Vendored nextpnr-himbaechel gowin arch KNOWS rPLL/RPLLA (constids.inc X(rPLL)/
+X(RPLLA); gowin.cc id_rPLL/id_PLLVR bel-type handling). Full place/route/config
+on GW1N-2 untested — logged as S1b investigation item.
+
+The plan document is the living deliverable; S0 (hardware verification bundle)
+is the first execution stage and needs David's bench/MCU-project access.
+
+## 2026-12-09 (cont.) — M36: plan review Q&A — capacity resolved via chipdb census; mode-bitstream library adopted as D6
+
+David reviewed docs/09 and asked three questions + one architecture idea. All
+captured in the plan (headroom section, D6, §9 improvement menu, register, R6).
+
+### 1. "Are we still bodging the arm/connect?" — split assessment
+- FPGA-side protocol: NO — decoded and edge-verified (M28 receiver FSM 80/80,
+  arm bank + writes, window CDC M33/M34, readback path, CSN-gating M29-M31).
+  A working firmware is now explainable step-by-step; m_capture replays it.
+- Boot-load side: decoded on paper (header/CRC/frames, doc-07 diagnosis), but
+  a custom image has NEVER been loaded on silicon (05-needs-david item 2 open).
+  That's S1, with the flash DMM image + JTAG pins as recovery nets.
+- Concrete de-bodge test proposed: Saleae-capture a working arm sequence,
+  byte-compare against the M28 spec replay in sim.
+
+### 2. Hardware needs
+- The 2C53T itself: required (S0 verification + all bench gates S2-S5).
+- Separate Gowin dev board: NOT a gate — toolchain is software-validated,
+  Education can't validate PLL anyway (EX0312), recovery story makes
+  scope-first testing acceptable. Dev board = optional insurance for S1b
+  iteration and QFN48 pad probing.
+
+### 3. Capacity reconciliation — RESOLVED (chipdb bel census)
+288 logic tiles × (8 LUT + 6 DFF + 6 ALU) = **2304 LUT / 1728 FF / 1728 ALU**.
+- Doc-07 capacities RIGHT, utilization WRONG (missed 493 DFFSE — M35 addendum).
+- Doc-00/DS100E "2,304 FF" quote superseded for placeable resources.
+- Corrected budgets: LUT 1039/2304 (~55% free); register-class 1416/1728
+  (~18% free; 1372 FF + 44 latches share the DFF slot pool — Gowin DFF bels
+  configure as FF or latch); ALU 192/1728 (~89% free). M35's "~21% FF" scare
+  stands (its 1728 basis was correct after all).
+
+### 4. New decision D6 — multi-bitstream mode library (David's idea)
+Library of mode-specialized images (M0 DMM/fallback, M1 stock-compatible
+scope, M2 scope+triggers, M3 high-rate specialty, M4 debug) selected by the
+MCU and streamed on mode confirm. RECOMMENDED as end-state: the stock firmware
+already proves the pattern (flash DMM image + SPI3-streamed scope image at
+every boot). Build = one parameterized RTL core + per-mode configs (each image
+= one config + one regression, not a new RE effort). Rules: runtime-tunable
+params stay in one image (config registers); only structurally conflicting
+feature sets (BSRAM/PLL allocation, clock plans) become separate images;
+library in MCU flash (~115KB-class; FPGA user flash 96Kbit too small); CRC +
+DONE-wait on stream; flash DMM image = universal fallback (degrade, never
+brick). Open sub-questions fed to S0/S1: mid-session reconfig feasibility
+(RECONFIG_N/mode pins), reconfig latency, MCU flash budget for the library.
+
+### 5. Improvement menu (§9 of the plan)
+Trigger bank / pre-post positioning / protocol-decode triggers / glitch capture
+/ sample-rate uplift (biggest win, S0-gated) / channel math (MCU-side for
+protocol compat) / trigger-out on spare output cells. Hard limits: BSRAM maxed
+(D4 folding is the only lever), no DSP blocks, ~18% register headroom.
+
+## 2026-12-09 (cont.) — M37: DMM-fix thread opened + OpenScope repo-integration question (decisions recorded; no files moved)
+
+David recalled the stock DMM image is itself a bodge (returns 7-seg-style
+digits + range for the MCU to decode; "weird range/format" corner cases) and
+asked (a) whether fixing it is viable, (b) whether this RE work belongs in the
+OpenScope-2C53T repo (analysis yes, FNIRSI-licensed bitstream no). Recon done;
+decisions recorded in docs/09 (D5, D6-M0). NOTHING MOVED yet — fpga/ repo
+stays the working repo per David.
+
+### What already exists where
+- OpenScope repo = /home/david/osc = github.com/DavidClawson/OpenScope-2C53T
+  (public, 935 commits, main in sync with origin; clean-tree at recon time).
+- reverse_engineering/FPGA_PROTOCOL_COMPLETE.md (1233 lines) ALREADY documents
+  the MCU<->FPGA split from the MCU side: USART2 @9600 (commands + METER DATA)
+  and SPI3 @60MHz (bulk ADC). DMM frame format is specified there: 0x5A 0xA5,
+  12 bytes — BCD digits [2-6] (cross-byte nibble pairs), status flags [7]
+  (AC/auto-range/overload/polarity), range info [10-11] BE16. Meter RX ->
+  FreeRTOS queue 0x20002D7C.
+- OpenScope DMM decoder work is active: PR #101 (megaohm tenth-value fix),
+  188-frame stock-grounded decoder tests, scripts/validate_dmm_goal.py
+  (webcam-evidence goal gates, DMM_MODE_COUNT=11), bench meter coldtraces in
+  ~/bench-2026-11-28/.
+- The DMM FPGA image itself: NOT found anywhere (no extracted bin/fs). It
+  lives in the FPGA's 96Kbit user flash; scope image header has bit_security
+  SET — flash readability unknown.
+- NOTE: our M28-M34 receiver/arm/readout decode is the SPI3 side (scope
+  capture); the DMM data path is USART2 — a channel we have NOT analyzed on
+  the FPGA side at all.
+
+### DMM fix — three layers (all viable, complementary)
+1. Decoder-side (pure OpenScope, no FPGA): extend the frame corpus at range
+   boundaries/OL/AC-DC transitions; Ghidra stock-MCU decoder = ground-truth
+   spec. Cheapest; addresses the observed weirdness directly.
+2. Extraction (S0 experiment added to D5): attempt JTAG/SPI flash read of the
+   DMM image. If readable, it is a TINY design — our GW1N-2 chipdb/unpack
+   stack decodes it cheaply and yields the exact format + compute chain.
+3. Clean M0 rebuild (D6): replace the stock DMM image with a well-defined
+   format BY FIAT (both sides editable: FPGA RTL + OpenScope MCU firmware).
+   Kills the bodge permanently; ADC front-end already decoded (M33/M34);
+   LUT math suffices at 9600-baud update rates (no DSP needed).
+
+### Repo integration — recommendation (pending David's go)
+- YES for analysis: OpenScope-2C53T is the device's public home and already
+  hosts MCU-side RE; our FPGA-internal half (clock tree, receiver FSM, BSRAM
+  architecture, window CDC, readout, PLL findings) is the missing complement —
+  and directly useful to its meter/scope contributors.
+- MOVE LIST (when ready): docs 00-09 scrubbed of stock-bitstream data
+  fragments; tools/m*.py analysis scripts; docs/09 plan.
+- DO NOT MOVE: work/stock/* (FNIRSI-derived .fs/.bin); large oracle .fs
+  artifacts (ours, but regenerable — move only if wanted).
+- apicula GW1N-2 patches keep their OWN upstream path (tools/patches/staged,
+  docs/04, docs/08 — PRs to yrabbit/apicula), separate from OpenScope.
+- LICENSING FLAG (surfaced, David's call): the public repo ALREADY tracks
+  converted stock-bitstream derivatives — fpga_bitstream/scope_bitstream_
+  2c53t_v120.fs + scope_R1_validator.fs are COMMITTED (the raw .bin is
+  gitignored via *.bin, but the .fs carries the same content in ASCII form).
+  Options if removal is wanted: new-commit deletion (history retains), BFG/
+  filter-repo scrub, or accept/assess. Flagged, not acted on.
+
+### Cross-repo tension noted for S0
+OpenScope claims SPI3 moves "250 MS/s waveform data"; 60MHz SPI3 physics caps
+~60MB/s, and our forensics found a 25MHz osc + UNCONFIGURED PLL + PLL-clocked
+ADC-clock forwarder. Actual ADC/forwarded-clock rate = S0 measurement (also
+gates D1). Recorded in D5.

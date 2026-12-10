@@ -1,0 +1,23 @@
+diff --git a/tools/apicula/apycula/chipdb.py b/tools/apicula/apycula/chipdb.py
+index 2e234ad..92d9096 100644
+--- a/tools/apicula/apycula/chipdb.py
++++ b/tools/apicula/apycula/chipdb.py
+@@ -2506,6 +2506,18 @@ def fse_iologic(device, fse, ttyp):
+ _clock_data = {
+         'GW1N-1':  { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 11, 2, 3)}},
+         'GW1NZ-1': { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 11, 2, 3)}},
++        # M21 HYPOTHESIS (docs/06-progress-log.md): GW1N-2 is geometrically
++        # identical to the siblings in every column dimension (cols=20,
++        # center_col=9 per the die's own grid), so tap_start copies GW1N-1/
++        # GW1NZ-1 verbatim -- independently corroborated by M4's segment-table
++        # derivation of [1,0,3,2] for this die. Quads adapted to MEASURED
++        # geometry: GT-mux row = 10 (ttyp 18/19/126 tiles; siblings carry
++        # theirs at 6 = their GT row), band = full height (rows=19, single
++        # band per M4). qno 2/3 fixed by the observed GT00 mux source lists
++        # (left tiles list SPINE16-19 => quad 2, right list SPINE24-27 =>
++        # quad 3). NOT yet oracle-fuse-validated; validation anchors: M11's
++        # GB20/GB50 spine assignments and the GT-enable bit columns.
++        'GW1N-2':  { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {(10, 0, 19, 2, 3)}},
+         'GW1NS-2': { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 15, 2, 3)}},
+         'GW1N-4':  { 'tap_start': [[2, 1, 0, 3], [3, 2, 1, 0]], 'quads': {(10, 0, 20, 2, 3)}},
+         'GW1NS-4': { 'tap_start': [[2, 1, 0, 3], [3, 2, 1, 0]], 'quads': {(10, 0, 20, 2, 3)}},

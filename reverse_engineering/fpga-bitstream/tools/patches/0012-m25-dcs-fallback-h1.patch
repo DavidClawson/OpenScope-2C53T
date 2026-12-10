@@ -1,0 +1,104 @@
+diff --git a/tools/apicula/apycula/gowin_unpack.py b/tools/apicula/apycula/gowin_unpack.py
+index d03cc8d..4bacae7 100644
+--- a/tools/apicula/apycula/gowin_unpack.py
++++ b/tools/apicula/apycula/gowin_unpack.py
+@@ -1425,6 +1425,90 @@ def emit_gt_tap_aliases(db, bm, mod):
+             emitted += 1
+     print(f'M22: GT<-SPINE tap aliases emitted: {emitted} (skipped {skipped_aliased})')
+ 
++# M25 HYPOTHESIS H1 (docs/06-progress-log.md): GW1N-2's enabled GT10 (secondary)
++# taps at ARCHITECTURAL-GHOST phases ride the half-local dcs (primary-clock
++# distribution) wires instead of nonexistent spines. Evidence: spines with
++# index%8 in {6,7} are absent on BOTH dies of this family (M24 census); GT10
++# muxes uniquely list P?6?/P?7? dcs sources alongside spines; stock fuses
++# exactly P37B (left), P47B (right), P46A (right) and nothing else in those
++# families; pad R5C1_IA's cone feeds ONLY P37B/P47B (dedicated clock input,
++# board note: 25 MHz FPGA oscillator). Phase->family mapping p2->?6, p3->?7
++# (? = 3 left half, 4 right half) is order-preserving from the mux source
++# lists; the letter (A-D) is NOT guessed -- it follows whichever family member
++# this netlist actually shows driven. Residual ambiguity: the p2/p3 <-> ?6/?7
++# assignment could be swapped (H2); static analysis cannot discriminate, so
++# every join below is printed as HYPOTHESIS-grade. Flip _M25_DCS_FALLBACK off
++# to restore pure-M22 output.
++_M25_DCS_FALLBACK = True
++_M25_GHOST_MOD8 = (6, 7)
++
++def _m25_resolve(mod, name, depth=0):
++    seen = 0
++    while name in mod.wire_aliases and seen < depth + 64:
++        name = mod.wire_aliases[name]
++        seen += 1
++    return name
++
++def _m25_driven_carriers(mod):
++    """family-prefix -> resolved root, for dcs wires with a non-rail driver."""
++    import re as _re
++    out = {}
++    pat = _re.compile(r'^(R\d+C\d+)_(P[34][67][A-D])$')
++    for dest, src in mod.assigns:
++        m = pat.match(_m25_resolve(mod, dest))
++        if not m:
++            continue
++        s = _m25_resolve(mod, src)
++        if s in ('VCC', 'VSS') or s.replace('.', '', 1).isdigit():
++            continue
++        fam = m.group(2)[:-1]          # e.g. P37
++        out.setdefault(fam, _m25_resolve(mod, f'{m.group(1)}_{m.group(2)}'))
++    return out
++
++def emit_dcs_fallback_aliases(db, bm, mod):
++    """Join enabled ghost-phase GT10 taps to their half-local dcs carrier."""
++    import re as _re
++    carriers = _m25_driven_carriers(mod)
++    emitted = 0
++    for (row, col), tile in bm.items():
++        td = db[row, col]
++        srcs = td.clock_pips.get('GT10')
++        if not srcs:
++            continue
++        bits = set().union(*srcs.values())
++        if not bits or not all(tile[r][c] == 1 for r, c in bits):
++            continue                    # tap not enabled
++        if col <= _GT_CENTER_COL:
++            p = _GT_PHASE_L[col % 4]
++            q = 3
++        else:
++            p = _GT_PHASE_R[(col - _GT_CENTER_COL - 1) % 4]
++            q = 4
++        n = (16 if q == 3 else 24) + p + 4
++        if n % 8 not in _M25_GHOST_MOD8:
++            continue                    # real-spine column: M22 owns it
++        fam = f'P{q}{6 if p == 2 else 7}'
++        carrier = carriers.get(fam)
++        if carrier is None:
++            print(f'WARNING: M25 no driven {fam}* carrier for ghost GT10 '
++                  f'@(row {row}, col {col}); join dropped')
++            continue
++        # group this column's declared GT10 wires (M22 skipped ghost columns
++        # before its anchoring step, so they are still on node-pass aliases)
++        cands = sorted(f'R{r2 + 1}C{col + 1}_GT10' for r2 in range(db.rows)
++                       if f'R{r2 + 1}C{col + 1}_GT10' in mod.wires)
++        if not cands:
++            print(f'WARNING: M25 no declared GT10 wire in col {col}; dropped')
++            continue
++        anchor = cands[0]
++        for mname in cands[1:]:
++            mod.wire_aliases[mname] = anchor
++        mod.wire_aliases[anchor] = carrier
++        emitted += 1
++        print(f'M25 HYPOTHESIS: GT10 col {col} (phase p{p}, ghost spine '
++              f'{n}) <- {fam} carrier {carrier}')
++    print(f'M25: dcs fallback joins emitted: {emitted}')
++
+ def main():
+     pil_available = True
+     try:
+@@ -1545,6 +1629,8 @@ def main():
+ 
+     if _device == 'GW1N-2':
+         emit_gt_tap_aliases(db, bm, mod)
++        if _M25_DCS_FALLBACK:
++            emit_dcs_fallback_aliases(db, bm, mod)
+ 
+     if _ambiguous_muxes:
+         print(f'M22: suppressed {len(_ambiguous_muxes)} ambiguous mux matches '

@@ -1,0 +1,45 @@
+diff --git a/tools/apicula/apycula/chipdb.py b/tools/apicula/apycula/chipdb.py
+index 356089d..d404a6b 100644
+--- a/tools/apicula/apycula/chipdb.py
++++ b/tools/apicula/apycula/chipdb.py
+@@ -2275,6 +2275,11 @@ _pll_loc = {
+  'GW1NZ-1':
+    {'TRPLL0CLK0': (0, 17, 'F4'), 'TRPLL0CLK1': (0, 17, 'F5'),
+     'TRPLL0CLK2': (0, 17, 'F6'), 'TRPLL0CLK3': (0, 17, 'F7'), },
++ # M19 HYPOTHESIS: single rPLL at the only ttyp-50 tile (0,0); F-wire order
++ # mirrors the sibling's PllOut layout. Validate against M11 spine anchors.
++ 'GW1N-2':
++   {'TRPLL0CLK0': (0, 0, 'F4'), 'TRPLL0CLK1': (0, 0, 'F5'),
++    'TRPLL0CLK2': (0, 0, 'F6'), 'TRPLL0CLK3': (0, 0, 'F7'), },
+  'GW1NS-2':
+    {'TRPLL0CLK0': (5, 19, 'F4'), 'TRPLL0CLK1': (5, 19, 'F7'),
+     'TRPLL0CLK2': (5, 19, 'F5'), 'TRPLL0CLK3': (5, 19, 'F6'), },
+@@ -5674,6 +5679,28 @@ def dat_portmap(dat, dev, device):
+                         # two mirrored PLLs
+                         if col > dat.grid.center_x - 1:
+                             offx = -1
++                    if device == 'GW1N-2':
++                        # M19 HYPOTHESIS (docs/06-progress-log.md): the partType-1
++                        # base .dat carries PllIn/PllOut all -1; the appended
++                        # extended table at 0x7b4a8 reproduces GW1NZ-1's first 18
++                        # PllIn entries VERBATIM (verified by m4_pll_fp.py), i.e.
++                        # same wire-index space. Reuse the sibling's full arrays so
++                        # the bel gets a real portmap instead of none. Validation is
++                        # external: the emitted CLKOUT nets must land on the spines
++                        # M11 anchored independently (GB20=TRPLL0CLK1, GB50=...).
++                        _m19_in = [8, 12, 16, 20, -1, 126, 5, 9, 13, 17, 21, 25,
++                                   12, 16, 20, 24, 28, 1, 15, 19, 23, 27, 31, 0,
++                                   14, 18, 22, 26, 30, 3, 7, 11, 29, 2, 6, 10]
++                        _m19_out = [36, 34, 39, 38, 37]
++                        _m19_indlt = [1, 1, 1, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++                                      0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
++                                      0, 0, 0, 0, 0, 0, 0]
++                        _m19_outdlt = [0, 0, 0, 0, 0]
++                        for _k, _v in (('PllIn', _m19_in), ('PllOut', _m19_out),
++                                       ('PllInDlt', _m19_indlt),
++                                       ('PllOutDlt', _m19_outdlt)):
++                            if any(x < 0 for x in dat.portmap[_k]):
++                                dat.portmap[_k] = _v
+                     for idx, nam in _pll_inputs:
+                         # GW1N-2 (GW1N-1P5C, partType 1): the base-region PllIn/PllOut
+                         # are all -1 -- the real PLL portmap lives in the appended
