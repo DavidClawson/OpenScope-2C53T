@@ -50,6 +50,7 @@ void scope_measure_record(const uint8_t *samples, uint16_t n,
     out->min   = smin;
     out->max   = smax;
     out->pp    = (uint8_t)(smax - smin);
+    out->clipped = (smin == 0u || smax == 255u);
     out->mean  = (float)sum / (float)n;
 
     /* Trimmed extremes, filled by the robust-pp walk below and reused by the

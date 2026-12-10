@@ -3180,8 +3180,9 @@ static void cmd_fpga_scope_freq(const char *args)
  *
  * Integer-only output (shell printf carries no %f): voltages in MICROVOLTS,
  * duty in permille, period in samples x100, frequency in mHz. A field the
- * instrument refuses (k = 0, no rate, estimator declined) prints "-" so a
- * refusal can never be confused with a measured zero. */
+ * instrument refuses (k = 0, no rate, estimator declined, or a record on an
+ * ADC rail) prints "-" so a refusal can never be confused with a measured
+ * zero; clip1/clip2 say when the rail was the reason. */
 static void cmd_fpga_scope_measure(const char *args)
 {
     uint32_t reps = 5;
@@ -3229,7 +3230,7 @@ static void cmd_fpga_scope_measure(const char *args)
 
         char vpp1[12] = "-", vrms1[12] = "-", per[12] = "-", f[16] = "-";
         char vpp2[12] = "-";
-        if (k1 > 0.0f) {
+        if (k1 > 0.0f && !m1.clipped) {
             snprintf(vpp1, sizeof vpp1, "%lu",
                      (unsigned long)((float)m1.pp_robust * k1 * 1e6f + 0.5f));
             snprintf(vrms1, sizeof vrms1, "%lu",
@@ -3245,7 +3246,7 @@ static void cmd_fpga_scope_measure(const char *args)
                 snprintf(f, sizeof f, "%lu",
                          (unsigned long)(fr.hz * 1000.0f + 0.5f));
         }
-        if (m2.valid && k2 > 0.0f)
+        if (m2.valid && k2 > 0.0f && !m2.clipped)
             snprintf(vpp2, sizeof vpp2, "%lu",
                      (unsigned long)((float)m2.pp_robust * k2 * 1e6f + 0.5f));
 
@@ -3262,12 +3263,13 @@ static void cmd_fpga_scope_measure(const char *args)
 
         usb_debug_printf("M %2lu pp1=%u ppr1=%u Vpp1_uV=%s Vrms1_uV=%s duty1_pm=%lu "
                          "per1_smp100=%s f1_mHz=%s rise1_smp100=%s fall1_smp100=%s "
-                         "pp2=%u Vpp2_uV=%s\r\n",
+                         "pp2=%u Vpp2_uV=%s clip1=%u clip2=%u\r\n",
                          (unsigned long)i, (unsigned)m1.pp,
                          (unsigned)m1.pp_robust, vpp1, vrms1,
                          (unsigned long)(m1.level_valid
                                          ? m1.duty_pct * 10.0f + 0.5f : 0.0f),
-                         per, f, rise, fall, (unsigned)m2.pp, vpp2);
+                         per, f, rise, fall, (unsigned)m2.pp, vpp2,
+                         (unsigned)m1.clipped, (unsigned)m2.clipped);
         usb_delay_ms(60);
     }
 }
