@@ -3098,3 +3098,222 @@ absence alone.
 
 Artifacts: tools/m45_pad_census.py, work/m45_census.txt (full 75-row table).
 Repro: tools/oss-cad-suite/py3bin/python3.11 tools/m45_pad_census.py
+
+### M45 addendum (2026-12-10 night): community sync pushed (OpenScope main af55aed)
+README §3c ask #3 upgraded (pin 32 / DFF4@R12C7 specifics) + new ask #5
+(board-side mapping of pins 2/3, 19, 37/38, 40-43 — routed to whoever has
+PCB photos/inventories); tools m44/m45 + docs 06/09 synced to the published
+tree; fpga-bitstream README status carries the phantom-bus finding. Date-label
+correction across internal log + published devlog: M43/M44/M45 all happened
+2026-12-10 (machine clock); part-three devlog renamed accordingly. Link check
+clean on all touched files.
+
+## 2026-12-10 (night) — M46: S2 first light — stock receiver FSM reborn as clean RTL, 79/79 transitions exact
+
+Stage S2 (docs/09) kicked off: the M28-decoded physical-layer receiver ported
+to parameterized Verilog with a trace-replay acceptance test stricter than the
+original verification.
+
+Artifacts (new top-level dirs rtl/ + tb/ + scripts/):
+- rtl/spi_receiver.v — faithful port: phase counter (Q1'=!Q1, Q0'=Q0^Q1),
+  count==3 pulse Y, gate Z=NOR(q0,q1,q2,lw), SI capture (si&z), 6-stage shift
+  (&z per stage), tap (sh5&z); q0/q1/q2 next-state from extracted LUT INITs
+  55a8/6ccc/7788 under calibrated convention index=I0+2·I1+4·I2+8·I3
+  (anchors: a0a0→A&C, cc00→B&D, 8888→A&B, 0001→NOR4); all-zero fixed-point
+  preserved exactly (0 ∉ minterm sets — matches M28 §4). R16C9_Q5 modeled as
+  constant 1 (VCC-tied D by design; trace row 0 confirms bit position 6).
+  lw input exposed for the stock LB21 carrier (tie-0 = trace conditions;
+  CSN-equivalence argument M29 applies). Every signal carries its stock-cell
+  provenance in comments. SIM_PRELOAD generate-guard keeps synthesis paths
+  GSR-reliant like the stock image.
+- tb/tb_m28_replay.v + tools/m46_gen_vectors.py + scripts/run_s2_sim.sh —
+  canonical trace projected losslessly to hex vectors (sentinel-terminated);
+  TB deposits row-0 state hierarchically, replays one posedge per row using
+  the verify() input convention (row i-1 inputs → row i state), demands EXACT
+  14-bit state equality.
+- **Acceptance: PASS 79/79 transitions exact (80 captured rows)** — stricter
+  comparison than M28's conditional relation checks, same data. First-run pass
+  after vector generation; no equation corrections needed.
+- rtl/README.md — layout, acceptance, five recorded design decisions, next
+  increments checklist.
+
+Scope note: physical layer only. Command decoder / CSN framing / byte assembly
+(next increment) will need the policy_spi roots (R16C9_Q0/Q1/Q2) activated —
+their full behavior likely requires the real LW signal (M28 §4 open thread).
+
+Repro: scripts/run_s2_sim.sh
+
+## 2026-12-10 (night, cont.) — M47: S2 synthesis smoke GREEN (RTL→bitstream, both modules) + protocol layer born (T1-T6 PASS)
+
+Two closings in one milestone: the clean RTL now flows all the way to a packed
+bitstream on the open toolchain, and the first protocol-layer module exists
+with its acceptance test green.
+
+### 1. Synthesis smoke (`scripts/run_s2_syn.sh [receiver|protocol|all]`)
+
+New harness generator `tools/m47_synth_harness.py`: scalar-port Verilog wrapper
++ IO constraint from ONLY legally-bonded QFN48XF positions (ascending pin
+order; skips non-IO sites and anything failing the packer's own loc2bank).
+Flow per module: yosys synth_gowin → rebuilt nextpnr → gowin_pack:
+
+- **spi_receiver**: 81-cell netlist → routed → **597,906-byte .fs**. Placement
+  spread across 30 tiles (no guiding constraints — locality vs stock cone is
+  informational only). Cell census honest note: synth_gowin inserts
+  passthrough-LUT artifacts on FF-to-FF nets (45 LUT-family cells vs the
+  stock cone's 15 LUT4); optimization is later work.
+- **spi_protocol**: 68-cell netlist → routed → **597,906-byte .fs** (distinct
+  md5; identical size = frame-padding coincidence, verified not a stale file).
+  **The load-bearing verification**: the async CSN-clear formulation lands on
+  real silicon primitives — post-synthesis netlist shows all 12 counter/shifter
+  FFs as `DFFC` with dedicated CLEAR pins, and net ≡ `u_dut.csn` drives them.
+  No sync-mux fallback. Gowin packs the register initializers as FF INIT, so
+  sim and silicon agree on power-on state.
+- Architecture discovery: **synth_gowin maps counters onto GW1N-2 ALU carry
+  chains** (SUM/CIN/COUT cells appear in the protocol netlist). Stock uses
+  zero ALUs anywhere (M28 cones were pure LUT4+FF) — headroom we inherit but
+  stock never took.
+- Toolchain facts pinned down en route: nextpnr placement lives in
+  `attributes.NEXTPNR_BEL` ("X{col}Y{row}/bel"); axis convention verified
+  against chipdb dims (rows=19, cols=20 ⇒ X=col 0..19, Y=row 0..18); pnr json
+  module key renames to 'top'.
+
+### 2. Packer/chipdb defects found & fixed (ours + upstream-shaped)
+
+- **gowin_pack dangling arg**: line ~3672 referenced `args.allow_pinless_io`
+  with NO argparse definition anywhere → AttributeError masked the intended
+  named exception on any IO tile absent from the package bank map. Fixed in
+  our fork: explicit `--allow_pinless_io` opt-in flag, loud by default.
+  Upstream-contribution candidate.
+- **IOR1A/IOR1B table-vs-pin_bank mismatch**: the QFN48XF table lists them at
+  pins 35/36, but loc2bank rejects both (no pin_bank entries). Curiosity with
+  teeth: stock's M34 cone instantiates an IBUF at **IOR1B** (one of the two
+  M14 gate pins). Either the table over-lists or stock's gate input floats on
+  this package. Registered as an open board question (pins 35/36 join the
+  ask#5 family in doc 09). Harness auto-skips both sites with a printed note.
+
+### 3. Protocol layer: `rtl/spi_protocol.v` + `tb/tb_spi_protocol.v` — PASS T1-T6
+
+CSN framing, MSB-first byte assembly, first-byte command latch, level-based
+envelope (framed/bitcnt/frame_cmd) for sclk-domain consumers. Wire spec cited
+in-module: [W1] stock harness conventions (m_capture spi_frame), [W2] MCU doc
+§3-4 (mode 3, software NSS, CS-high flush bytes), [W3] five observed arm-writes
+(01 08 / 02 03 / 06 00 / 07 00 / 08 AD; addr→val working interpretation).
+Tests: arm-write replay byte-exact; CS-high dummy clocks produce total
+silence; mid-byte abort drops the partial with full recovery; 3-byte exchange;
+empty exchange silent; back-to-back exchanges clean.
+
+Falsification log (this module, honestly recorded):
+- **v1 synchronizer-chain design: FALSIFIED in sim.** A slave clocked only by
+  SCLK cannot observe a CS gap while the bus idles (zero edges ⇒ zero
+  observations); frame boundaries smeared across exchanges and swallowed whole
+  frames. Redesigned around CSN-as-async-clear (structural discard) + sticky
+  (valid,payload) publish pair; then all six tests pass.
+- **t=0 initializer race: FALSIFIED-then-fixed.** Declaration initializers and
+  the stimulus `initial` block race at time zero; driving csn before init lands
+  corrupted exactly the first exchange (rest exact — the signature that found
+  it). Fix: #1 settle before stimulus. TB documents both traps inline.
+
+Scope limits held visible: RX-only (TX/response mux deferred), no semantic
+decode yet (five-address table is documentation, not hardware), functional
+not structural parity (stock alignment rides the unresolved LW layer — M28 §4).
+
+Repro: scripts/run_s2_proto_sim.sh; scripts/run_s2_syn.sh all.
+
+## 2026-12-10 (night, cont. 2) — M48: arm-writes now DO something in sim — exchange router + window model, pipeline T-P1..T-P8 PASS; one more idle-physics law discovered
+
+Doc 09's S2 clause ("arm sequence reproduces M34 window behavior in sim")
+advanced at the MECHANISM level, with every epistemic slot explicitly labeled.
+
+### 0. Semantic recon first (what we refused to guess)
+
+Before building: swept both repos for any decode of the five arm-write pairs
+(01 08 / 02 03 / 06 00 / 07 00 / 08 AD). Result: **never semantically decoded
+on either side.** Trap defused en route: FPGA_PROTOCOL_COMPLETE.md §5's big
+command tables are the USART2/meter (SD750x) command space — M43 territory —
+NOT the FPGA SPI3 space; conflating them would have fabricated semantics.
+ACQUISITION_TASK_DEEP_DIVE.md gives runtime mode traffic (pre-acq
+command_code = 0x80|(range&0x7F), per-mode readouts) but not the arm pairs.
+Prior-gen tools m_arming.py/m_rearm.py exist (their docstrings pose exactly
+the re-arm question) but their m5-era netlist input is gone; the re-arm
+condition stays OPEN (bench note: toggling the candidate run pin alone did
+NOT re-arm). Conclusion: build mechanism on verified facts; carry address
+meaning as swappable parameters.
+
+### 1. New modules (all three acceptance-tested)
+
+- **rtl/spi_cmd_router.v** — exchange packetizer between spi_protocol and
+  semantic consumers. Straddle-safe by construction: accumulates on rx_valid
+  ALONE (the final byte of every exchange arrives via the straddle path since
+  the bus parks after the last bit); wide (11-bit) length counter so 1KB
+  dummy-clock readout exchanges cannot alias onto len==2; emits BOTH the raw
+  exchange view (ground truth) and the len==2 write-pair HEURISTIC with its
+  caveat documented in-module: phase-7 handshake shows (05,00) inside one CS
+  block intended as two single-byte commands — length alone cannot determine
+  semantics. [W1/W2/W3 citations in header]
+- **rtl/window_model.v** — behavioral capture-window controller. Epistemic
+  inventory in the header: [F] gate = run & ~done (stock R13C2_LUT4_3 INIT
+  0x3300, M7/M8); [F] capacity 256 words/run + halt-at-capacity (one-buffer-
+  then-halt pathology, M7/M34); [H] ARM_ADDR/ARM_VAL parameter slots (default
+  01/08 — the working interpretation, nothing silent); [A1] re-arm = fresh
+  matching pair (pending m_rearm evidence); [A2] single abstracted tick domain
+  (stock has PLL+osc dual-domain CDC — integration must add a real stage);
+  [A4] one-shot edge-detect of arm episodes (see §3).
+- **tb/tb_pipeline.v** — end-to-end pads→protocol→router→window, T-P1..T-P8:
+  inert writes leave the window untouched; arm-write opens it; 256 ticks →
+  done, gate drops, count FREEZES at capacity across further ticks (pathology
+  reproduced); re-arm restarts; handshake shapes take the cmd_single path
+  without window effect; pair-shaped (05,00) fires the heuristic but addr
+  mismatch keeps the window inert; 3-byte exchange commits raw-view-only;
+  empty exchange fully silent. Runner: scripts/run_s2_pipeline_sim.sh.
+  Regressions: receiver 79/79 and protocol T1-T6 still green.
+
+### 2. Falsification/correction log (this milestone)
+
+- **"One-cycle strobe" is a LIE on a parked bus**: pulses persist as levels
+  when no SCLK edges follow (mode-3 idles HIGH between exchanges). First sim
+  run: window fill counter pinned at 0 — the held-high arm strobe re-fired
+  the arm branch EVERY wtick. Fix: edge-detect assertion episodes in the
+  consumer ([A4]); observers switched from sclk-edge sampling to net-event
+  sensing (the edge-sampling counters missed the final exchange's strobe
+  until the NEXT exchange supplied an edge — same root cause, observer side).
+  This is the M47 idle-physics family again, third appearance: design rule
+  now firm — anything crossing an idle gap must tolerate level semantics or
+  use async primitives.
+- Verilog gotcha re-encountered: `"a" + "b"` is ASCII arithmetic, not
+  concatenation (produced a 150-digit number as the "PASS" message).
+
+### 3. What this does NOT claim
+
+- No semantic decode: which register each address configures remains open
+  (both RE sides agree it's unknown). The [H] slots make the unknown
+  explicit and swappable — when the LW/CEB thread or a bench session decodes
+  an address, it's a parameter edit + TB expectation, not a redesign.
+- No CDC faithfulness ([A2]): stock's window state lives in two clock domains
+  with a handshake; this model is one abstracted tick.
+- Re-arm semantics modeled, not measured ([A1]).
+
+Repro: scripts/run_s2_pipeline_sim.sh (+ run_s2_sim.sh, run_s2_proto_sim.sh).
+
+## 2026-12-10 (night, cont. 3) — M49: S2 core integrates — s2_core_top synthesizes+packs end-to-end, ~5% die utilization
+
+rtl/s2_core_top.v composes the functional stack (spi_protocol → spi_cmd_router
+→ window_model) as ONE design; dual clock pins (sclk / wclk) exposed honestly
+for the eventual real sources; cross-domain strobe path documented as
+handshake-pending ([A2]/[A4] interplay). spi_receiver deliberately NOT inside:
+no consumer until the LW merge question resolves — wiring it in would have
+yosys strip it as dead logic, fake consumers would enshrine an unproven merge.
+
+Flow: `scripts/run_s2_syn.sh s2core` → yosys 209 cells → nextpnr routed (46
+tiles, no stock-cone overlap as expected without guiding constraints) →
+gowin_pack .fs. Census: DFFC=11 (protocol async-clear state, M47 pattern
+holds in composite), DFFRE=40 (window sync-reset mapping), ALU=48 (wide
+counters again), ~99 LUT-family + 79 FF total vs 2304-LUT/1728-FF class die
+≈ 5% — S3 (IDDRC front-end + BSRAM crossing) and S4 (readback mux) have
+enormous fabric headroom.
+
+Housekeeping: harness pin selection now sorts package positions NUMERICALLY
+(string-sort gave lexicographic pin order — cosmetic but trust-worthy output
+matters); three smoke .fs files verified distinct-by-md5 though identical in
+size (597,906 B — frame-structure artifact at this scale, logged unproven).
+
+Repro: scripts/run_s2_syn.sh s2core (or `all` for the full trio).

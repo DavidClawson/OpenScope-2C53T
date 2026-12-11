@@ -19,7 +19,7 @@ one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
   apicula 0.32), and the differential-fuzzing methodology overview.
 - `docs/02-methodology.md` — how the oracle campaigns work (one variable at
   a time, twin designs, bit-level diffs).
-- `docs/06-progress-log.md` — **the full honest record, M0–M43**: every
+- `docs/06-progress-log.md` — **the full honest record, M0–M49**: every
   finding, every falsified hypothesis, every method trap, with repro commands.
 - `docs/07-architecture-headroom.md` — utilization, spatial layout, the
   four-independent-channels dataflow finding, dual-bitstream model.
@@ -41,6 +41,18 @@ one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
   chipdb).
 - `tools/gowin-env.sh` — headless Gowin Education (`gw_sh`) environment setup
   (QT offscreen + LD_PRELOAD workaround).
+- `rtl/` — **RTL rebuilt from the decoded analysis**, two distinct kinds: a
+  *faithful port* (`spi_receiver.v` — deliberately bit-equivalent to the
+  decoded stock FSM, trace-verified) and *functional clean-room modules*
+  (protocol / router / window — same wire behavior, free architecture, with
+  epistemic tags [F]/[H]/[A] marking fact vs hypothesis vs modeling choice);
+  plus the `s2_core_top` integration. Stock-cell lineage lives in each file's
+  header comments; `rtl/README.md` documents design decisions and what is
+  deliberately *not* claimed.
+- `tb/` — runnable acceptance tests (see `tb/README.md` for standalone
+  commands): stock-trace replay, protocol conformance, end-to-end pipeline.
+  Includes the small behavioral trace projection so the replay test needs no
+  workspace artifacts.
 
 ## What is deliberately NOT here
 
@@ -90,7 +102,16 @@ top-edge "bus" resolved as mostly *phantom* (36 IBUF pairs instantiated,
 only 10 bonded top positions exist on the 48-pin package), the mystery
 right-edge output located at pin 32 with its driving register named, and
 dedicated PLL-feedback pins (LPLL_T_FB/LPLL_C_FB) found bonded-but-unused
-by fabric. Highlights still standing: receiver FSM decoded +
-edge-verified; clock tree decoded; BSRAM subsystem mapped. The next phase is
-the custom bitstream: `docs/09-custom-bitstream-plan.md` — stages S0 (bench
-verification; prediction sheet ready) through S6.
+by fabric. **M46–M49 — the RTL era begins**: the decoded receiver is reborn
+as clean parameterized Verilog passing a *stricter* test than the one that
+decoded it (`rtl/spi_receiver.v`, 79/79 exact transitions vs the stock
+netlist trace); a functional protocol layer (CSN framing, byte assembly),
+exchange router, and epistemically-tagged behavioral window model follow
+(`rtl/`, acceptance-tested in `tb/` — all runnable standalone); the composed
+core synthesizes end-to-end to a packed bitstream on the open toolchain at
+~5% die utilization (`s2_core_top`). What remains before a capture-path story:
+semantic decode of the arm-write addresses (open on both RE sides — see the
+traps list), the TX/readback direction, and bench validation. Highlights still
+standing: receiver FSM decoded + edge-verified; clock tree decoded; BSRAM
+subsystem mapped. The plan lives in `docs/09-custom-bitstream-plan.md` —
+stages S0 (bench verification; prediction sheet ready) through S6.

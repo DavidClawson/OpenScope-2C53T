@@ -62,7 +62,7 @@ BSRAM 4/4 and "PLL 1/1" remain maxed — though the stock PLL is unconfigured
 | R19C5_B = IOB5B | pin 17 (SO) | io | SPI readback (IOBUF; OEN ← R16C5 flop) | prov | M34 |
 | R13C20 (right edge) | — | out | live OBUF ← DFFRE:R12C7_DFFE_4 — role unknown (trigger/status/clock?) | fact, role TBD | M35 add. |
 | R1C20, R5C1 OBUFs | — | out | **dead** (inputs floating) — do not replicate | prov | M35 add. |
-| IOR1B (pin 35), IOB7B (pin 19) | — | in | "gate" pins feeding window cone (M14 gate40/gate10) | fact | M34 |
+| IOR1B (pin 35), IOB7B (pin 19) | — | in | "gate" pins feeding window cone (M14 gate40/gate10). **M47 wrinkle**: chipdb package table lists IOR1A/B at pins 35/36 but loc2bank rejects BOTH sites — either the table over-lists or stock's IOR1B gate input floats on this package; joins the ask#5 board-question family (pins 35/36) | fact + open Q | M34, M47 |
 | top edge (~34 IBUF) | — | in | MCU control/data bus **[H]** | med | doc07 |
 | pins 2/3 (LPLL_T/C_FB), 37/38 (DONE/READY), 44-48 (JTAG) | — | — | config/JTAG/PLL-FB — leave untouched | prov | M31 pinout |
 
@@ -214,7 +214,7 @@ mode-library idea stands for the FPGA-side modes only.]**
 | **S0** | Hardware/pinout verification (D5 bundle) | completed pin map; ADC clock frequency measured |
 | **S1** | Open toolchain end-to-end on real board: blinky extended to real pins; load via MCU-stream path (and/or JTAG); check security/CRC header handling for custom images | custom image observable on board; load path documented |
 | **S1b** | nextpnr rPLL place/route/config on GW1N-2 — **COMPLETE (M39-M42)**: rebuilt binary places rPLL (1/1 util, global-resource clock routing); raw-inject pack writes shortval[88]; FULL flow reproduces stock config bit-exact (run_stockrep_fullflow.sh: 103/103 bits, 0 missing/extra) | silicon validation = S3 (write stockrep → measure ADC clock → LOCK/freq) |
-| **S2** | Receiver + command decoder in RTL (M28 spec) | logic-analyzer capture vs stock protocol; arm sequence reproduces M34 window behavior in sim |
+| **S2** | Receiver + command decoder in RTL (M28 spec) — **receiver DONE & trace-verified (M46**: rtl/spi_receiver.v, 79/79 transitions exact**)**; **protocol layer DONE & T1-T6 verified (M47**: rtl/spi_protocol.v**)**; **synthesis smoke GREEN both modules (M47)**; **exchange router + behavioral window model DONE, pipeline T-P1..T-P8 PASS (M48**; arm-write opens window, fill-freeze-at-capacity halt pathology reproduced, re-arm restarts; address semantics = labeled [H] slots — decode still open on both RE sides**)**; **integration top s2_core_top synthesizes+routed+packed end-to-end, ~5% die utilization (M49)**; TX path queued (= S4 territory) | logic-analyzer capture vs stock protocol (bench); arm sequence reproduces M34 window behavior in sim — **mechanism level DONE (M48), semantic addresses pending** |
 | **S3** | Capture path: IDDRC front-end + BSRAM_0/3 rate-crossing + window CDC FSM (clean RTL) | m_capture-style sim; bench loopback (sig-gen into ADC path or ADC sim) |
 | **S4** | Readback: read-mux + SO serializer + OEN gating, MCU-compatible | MCU reads samples; byte-compare vs stock capture |
 | **S5** | Enhancements (David's feature goals): triggers/comparators in free LUT headroom; buffering per D4 | per-feature sims + bench |
