@@ -29,7 +29,9 @@
 #include "meter_data.h"
 #include "fixtures/meter_stock_frames.h"
 
-/* What each known difference is, as main at e5fdee0 behaves. */
+/* What each known difference is, as main at 9598290 behaves. The DC A, DC mA
+ * and megaohm-tenth differences of e5fdee0 were fixed by #111, #117 and #126;
+ * their entries are STOCK_SAME now, so a change that brings one back fails. */
 static const char *const DIFF_NAME[STOCK_DIFF_KINDS] = {
     [STOCK_SAME] = "shows what stock showed",
     /* AC V, AC mA, AC A: METER_REJECT_MISSING_AC_EVIDENCE unless bytes 10 and
@@ -39,17 +41,10 @@ static const char *const DIFF_NAME[STOCK_DIFF_KINDS] = {
      * METER_REJECT_UNSUPPORTED_EXTENSION. Stock shows 1.0085 V, 11.047 V.
      * (PR #97 reads these) */
     [STOCK_DIFF_ACV_LEADING_ONE] = "AC V: no reading when the display's leading 1 is lit (PR #97)",
-    /* DC A: ten times stock's reading, and three decimals for stock's four. (#101, PR #111) */
-    [STOCK_DIFF_DCA_LOW_RANGE] = "DC A: ten times stock's reading (#101, PR #111)",
-    /* DC mA: stock shows these positive. (#101, PR #117) */
-    [STOCK_DIFF_DCMA_SIGN] = "DC mA: negative where stock is positive (#101, PR #117)",
     /* Megaohms with frame[8] bit 7: the same resistance, written in kOhm with
      * four digits where stock writes MOhm with five (tests/test_meter_data.c
      * pins "973.9" kOhm for 0.9739 MOhm). */
     [STOCK_DIFF_MOHM_IN_KOHM] = "MOhm: same resistance, written in kOhm",
-    /* Megaohms without frame[8] bit 7: stock showed 4.481 MOhm, main gives
-     * 448.1 kOhm. One frame, with fingers across the probes. */
-    [STOCK_DIFF_MOHM_TENTH] = "MOhm: a tenth of stock's reading (4.481 MOhm read as 448.1 kOhm)",
 };
 
 int main(void)
