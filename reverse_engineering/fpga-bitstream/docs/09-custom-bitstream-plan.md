@@ -236,7 +236,10 @@ patterns) + the tools in §7.
 | H-TRIM-REQUIRED: vendor always-on trim bits at (0,0) not reproduced by apicula pack (M40-add2) | **[H]** open | S3 bench: does the part run stable without them?; vendor docs if obtainable |
 | USART2 endpoint (agenda #4, M37-era) | **resolved NEGATIVE (M43)**: PA2/PA3 -> π122U31 isolator -> SDIC SD750x meter SoC; FPGA never sees the bus | closed; errata candidates listed in M43 §4 |
 | Second FPGA image: exists? purpose? | reopened (M43) | pure-RE: flash-read attempt (demoted), stock boot-behavior study |
-| Top-edge 36-IBUF bus role (R1C2-R1C19+R1C20_B) | open, NOT UART (M43 census) | globalized cone tracing (m43 tool + wire-map fix); MCU-project pin roles |
+| Top-edge 36-IBUF bus role (R1C2-R1C19+R1C20_B) | **resolved mostly-PHANTOM (M45)**: only 10 IOT positions are bonded (JTAG×4, GCLK_1 pair, bare 40/41, DONE/READY 37/38); ~26 pairs sit on unbonded sites (48-pin budget proof) with identical local floating-input cones. Board-side residue: what connects to pins 40/41, 42/43, 37/38? | #37/#88-style inventory cross-check; custom builds must NOT assume those sites exist |
+| Pin 19 (IOB7B, GCLKC_4): deep-cone bottom input (M45) | open | board trace (#37/#88) or bench; candidate MCU control/clock line |
+| Pins 2/3 = LPLL_T_FB/LPLL_C_FB bonded, zero fabric use (M45) | open — feeds H-PLL-OSC/H-FREQ-SEM family | board trace: does anything drive the PLL feedback pins? Internal-vs-external feedback question |
+| Mystery OBUF identity (was §3c ask #3) | **upgraded (M44/M45)**: R13C20_OBUF_A = IOR13A = **pin 32**; driver DFF4@grid(11,6)=R12C7 ← co-located LUT4 ← trunks E252/F7/F5 | observe THAT register on bench/silicon; naming (trigger vs status) still needs board trace |
 | SD750x protocol mastery (new DMM workstream) | open | SD7501/7502 datasheet hunt; board_revisions captured formats; Metalaria corpus cross-check |
 | rPLL power-on default dividers | moot for stock (config known); relevant only if custom build leaves attrs unset | vendor docs / explicit-config policy |
 | H1/H2 dcs bank assignment (M25/M26) | **[H]**, H1 strongly supported | bench gated-clock experiment; full-DB oracle |

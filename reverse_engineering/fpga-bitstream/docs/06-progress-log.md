@@ -2895,7 +2895,7 @@ Web/doc pass (agenda #3 doc-half) resolved H-FREQ-SEM's structure:
    measurement checklist (H-FREQ-SEM closure, D1 finalization, doc-07 rate
    plan update). This is the S0-item-2 prep David asked the agenda for.
 
-## 2026-12-11 — M43: the USART2 hunt ends in architecture — the FPGA never sees it; the meter is an isolated SD750x SoC
+## 2026-12-10 (cont.) — M43: the USART2 hunt ends in architecture — the FPGA never sees it; the meter is an isolated SD750x SoC
 
 Agenda #4 (USART2 FPGA-side / DMM analysis). The hunt started on the FPGA side
 and ended with a cleaner answer than any trace could have given.
@@ -2973,3 +2973,128 @@ endpoint; and our own agenda carried the misattribution forward (doc 09's
 Artifacts: tools/m43_io_cones.py (census + cone tracer, caveat-documented);
 IO census reproduced by its default run.
 Repro: tools/oss-cad-suite/py3bin/python3.11 tools/m43_io_cones.py
+
+### M43 addendum (2026-12-10 cont.): community package pushed to OpenScope-2C53T main (0c446ed)
+David: "whatever you think will be most valuable to the community" → chose the
+package that (a) makes bench contribution decisive and (b) stops the
+misattribution costing time:
+- devlog part three "The bus that wasn't ours" (toolchain completion + PLLO
+  numeric closure as Act I; USART2 traced-negative as Act II); index row.
+- docs/11-bench-prediction-sheet.md PUBLISHED (public tree
+  reverse_engineering/fpga-bitstream/docs/) — ask #1 now carries computed
+  candidate rates {50, 62.5, 125} MHz + discrimination table.
+- Ask #2 REPLACED: old "flash-read the DMM image" premised on the refuted
+  DMM-in-FPGA theory; new ask = tap the isolator's MCU-side RX/TX pads with a
+  USB-serial adapter → meter-traffic corpus for the decoder line (#101).
+- ERRATA BANNERS atop ARCHITECTURE.md + FPGA_PROTOCOL_COMPLETE.md (endpoint
+  superseded → SD750x behind π122U31; TX-format discrepancy flagged: captured
+  AA 55 form vs RAM-reconstructed 00 00 form; SPI3 sections unaffected;
+  original text preserved per house culture).
+- Synced published progress log (M0-M43) + annotated plan doc + tools m41/m43;
+  fpga-bitstream README status rewritten for M39-M43; "1 rPLL" clarified as
+  PLLO-family macro.
+- Repo hygiene catch while linking: my three December devlog entries used
+  depth-1 ../reverse_engineering paths (broken from docs/devlog/) — July/Aug
+  entries use ../../ correctly; all fixed + crude link-checker pass added to
+  the workflow mentally (grep+exists check ran clean).
+
+## 2026-12-10 (cont.) — M44: globalized cone tracer built — pads finally traced through tile boundaries
+
+Follow-through on M43's method finding (flat-netlist cones truncate at mesh
+localization). Built tools/m44_global_cones.py on apycula.tracing's machinery
+(intertile wire geometry NSEW+segments, uturn wrap, bel pass-through), with
+four extensions/corrections:
+
+1. **IOLOGIC D/DI -> Q\* pass-through bridge** — upstream tracing doesn't model
+   IOLOGIC bels; without it every top-edge A-pad cone died at its own tile's
+   D input (1 tile / 3 nodes). With it: 13-15 tiles / ~210 nodes per pad.
+2. **Structural backward bridges** (Q[n]->F[n] for DFF, F[n]->I0-I3 for LUT,
+   IOLOGIC/ODDR output->input): needed because CFU internals are semi-implicit
+   — DFF portmaps carry NO data pin at all (DFF4@R12C7: {CE,CLK,LSR,Q} only);
+   its data arrives structurally as LUT4's F4 (pip C6<-F4 confirms
+   propagation). Backward cones now climb through combinational clusters
+   instead of stopping at the first flop. Semantics note: superset-of-
+   programmed (structural possibility), documented in-tool.
+3. **Vendored-copy bug fix**: upstream get_input_path_dict's FF branch reads
+   `dest_wire[-1]` — an unbound/stale loop variable (would crash or misfire
+   on any design hitting that branch first-in-tile). Fixed in our copy
+   (f'Q{curr_wire[-1]}'); candidate upstream contribution.
+4. Endpoint labeler with an honest caveat: tile-local wire names collide
+   across tiles, so bel-label counts are noisy hints (RAM16=375 on one cone
+   is mostly name collision); TILE-MASS histograms are the robust signal.
+   Per-cone tile budget (default 400) flags TRUNCATED cones (global-clock
+   explosions) instead of melting.
+
+Validation against known ground truth: SPI3 inputs land exactly where M28 put
+them (see M45 pin mapping); ADC capture cones terminate at BSRAM labels (M33
+architecture ✓); osc pad cone is local + dedicated-path (M25 dcs hardwire is
+invisible to fabric pips, as expected ✓). Artifacts: tools/m44_global_cones.py,
+work/m44_sweep_stock.txt (full 60-pad sweep).
+
+## 2026-12-10 (cont.) — M45: pad census — the top-edge "bus" is mostly PHANTOM, and the mystery OBUF is a real pin with a located driver
+
+tools/m45_pad_census.py merges every IO primitive (netlist) -> site
+(rc2tbrl_0) -> package pin/function (chipdb pinout['GW1N-1P5C']['QFN48XF'],
+the authoritative local table) -> m44 cone stats. Output: work/m45_census.txt.
+
+### Headline: the 36-pair top-edge IBUF bus cannot exist physically
+- The QFN48XF table lists exactly 40 IO positions (+8 power = 48 pins, budget
+  exhausted). Top-edge (IOT) bonded positions: **10** — JTAG TDI/TDO/TCK/TMS
+  (47/48/45/44), GCLKT/C_1 (43/42), bare IOT15A/B (41/40), DONE/READY
+  (37/38). The netlist instantiates IBUF pairs across ~26 MORE top-row sites
+  (IOT2-6, 8, 10-13, 16-19...) that have **no pins to bond to**.
+- Their cones confirm it independently: every phantom pair shows the same
+  identical local signature (A≡B per column, ~15 tiles, endpoints in
+  IOLOGIC/control-pin collisions, nothing propagating far) = floating inputs
+  with residual programmed mesh. The "top-edge bus map" open item CLOSES as
+  mostly-unbonded-silicon; even the 10 bonded IOT positions show the same
+  local-cone signature (JTAG/DONE/READY monitored via fabric? or template
+  artifacts — open sub-question below).
+- Mapping validated against two independent known facts before trusting it:
+  R19C18 = IOB18A/B = pins 23/24 = SSPI_CS_N/SI ✓ (M28 receiver inputs, deep
+  294-tile cones) and R19C5 = IOB5A/B = pins 16/17 = SCLK/SO ✓.
+
+### Bonded-pad role table (what IS connected where)
+- Bottom (IOB): SPI3 quad (23/24 inputs deep-coned; 16 SCLK small cone via
+  dedicated path; 17 SO bidir) + **pin 19 (IOB7B, GCLKC_4): the one deep
+  non-SPI bottom input — 202-tile cone into mid-grid logic. Board-side
+  question: what drives pin 19? Candidate: MCU control/clock line.**
+- Left (IOL): ADC CH capture lines on pins 4/5 (GCLKT/C_7), 7/8, 11/12 +
+  **table-absent but demonstrably live**: IOL5A/B (oscillator + ADC-clock
+  ODDR — CT1113 gap re-confirmed) and IOL15A/B (capture pair). 
+- Right (IOR): ADC capture on pins 34/33 (GCLKT/C_2), 31 + table-absent
+  IOR3A/B, IOR5A/B pairs. **The §3c mystery output R13C20_OBUF_A = IOR13A =
+  PIN 32 — a real bonded position.** m44 backward cone: immediate driver
+  DFF4 @ grid(11,6)=R12C7, data = co-located LUT4 output (F4), LUT4 inputs
+  arrive via trunks (E252/F7/F5 family) from wider measurement-side logic
+  (cone mass spread over ~73 tiles, RAM16/LUT/ALU-rich). Ask #3 upgrades from
+  "some OBUF near the measurement engine" to "pin 32, driven by R12C7 DFF4 —
+  observe THAT register; trigger-vs-status naming still needs the board trace
+  or a bench probe."
+- Osc tile second buffer (R5C1_OBUF_B): driven by IOLOGICA Q4 in-tile; its
+  pad identity unmappable locally (IOL5 absent from table). Low priority.
+
+### New facts with PLL/boot relevance
+- **Pins 2/3 = LPLL_T_FB / LPLL_C_FB — dedicated PLL feedback positions ARE
+  bonded** (contrary to M32-era "no dedicated PLL pins in package" phrasing —
+  true for clock INPUTS, false for the FB pair). Zero fabric primitives at
+  those sites → either internal feedback or board wires worth knowing about.
+  Added to the H-PLL-OSC/H-FREQ-SEM question family: what, if anything, is on
+  pins 2/3 on the PCB? (#37/#88 inventories are the place to look.)
+- **DONE/READY bonded at 37/38**: config-handshake hardware exists on this
+  package; relevant to boot-sequence work (OpenScope F07 "Startup on Boot") —
+  stock instantiates fabric IBUFs there like everywhere else on the top edge
+  (same phantom-signature cones), so likely template residue, not designed
+  monitoring. Open sub-question: what do pins 40/41 (bare IOT15) and 42/43
+  (GCLK_1) connect to board-side?
+
+### Table-completeness discipline (method note)
+Table-absent ≠ unbonded: IOL5, IOL15, IOR3*, IOR5* are absent yet carry live
+signals (osc measured since M25; ADC data captured since M4). The QFN48XF
+table is authoritative WHERE PRESENT (40-position budget proof above depends
+only on listed positions + package size) and demonstrably incomplete
+elsewhere. Phantom-bus conclusion rests on the budget arithmetic, not on
+absence alone.
+
+Artifacts: tools/m45_pad_census.py, work/m45_census.txt (full 75-row table).
+Repro: tools/oss-cad-suite/py3bin/python3.11 tools/m45_pad_census.py

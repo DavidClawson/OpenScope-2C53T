@@ -85,7 +85,12 @@ first time (VCO 500 MHz ∈ [400,800] datasheet window; channels {50, 62.5,
 FPGA-side USART2 logic closed as a traced negative — that bus faces the
 isolated SD750x meter SoC, not the FPGA; the scope image's silence was the
 correct answer, and several older theories were re-opened or reframed in the
-plan doc's annotations. Highlights still standing: receiver FSM decoded +
+plan doc's annotations. **M44/M45**: globalized cone tracing plus a full pad census — the
+top-edge "bus" resolved as mostly *phantom* (36 IBUF pairs instantiated,
+only 10 bonded top positions exist on the 48-pin package), the mystery
+right-edge output located at pin 32 with its driving register named, and
+dedicated PLL-feedback pins (LPLL_T_FB/LPLL_C_FB) found bonded-but-unused
+by fabric. Highlights still standing: receiver FSM decoded +
 edge-verified; clock tree decoded; BSRAM subsystem mapped. The next phase is
 the custom bitstream: `docs/09-custom-bitstream-plan.md` — stages S0 (bench
 verification; prediction sheet ready) through S6.

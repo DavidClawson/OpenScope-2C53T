@@ -1,6 +1,6 @@
 # The bus that wasn't ours
 
-**2026-12-11** · FPGA bitstream RE · third entry, two unrelated threads that crossed
+**2026-12-10** · FPGA bitstream RE · third entry, two unrelated threads that crossed
 
 This week produced one bit-exact triumph and one beautiful nothing. The triumph
 closed the toolchain story started in [One tile down](2026-12-10-one-tile-down.md);
