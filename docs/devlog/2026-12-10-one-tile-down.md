@@ -13,7 +13,7 @@ why our decoder had never looked.
 ## How we tripped over it
 
 The task was mundane: S1b from the [custom-bitstream
-plan](../reverse_engineering/fpga-bitstream/docs/09-custom-bitstream-plan.md) —
+plan](../../reverse_engineering/fpga-bitstream/docs/09-custom-bitstream-plan.md) —
 *can the open toolchain configure an rPLL on this part?* The running nextpnr
 couldn't even place one (its embedded chipdb predates our GW1N-2 bring-up), so
 we bypassed placement with a hand-crafted netlist: one cell, `rPLL`, bound to
@@ -124,6 +124,6 @@ wrong answer.
   eventually is: write a known configuration, measure the output clock.
 
 Full record: [M39/M40 in the progress
-log](../reverse_engineering/fpga-bitstream/docs/06-progress-log.md) (with the
+log](../../reverse_engineering/fpga-bitstream/docs/06-progress-log.md) (with the
 M32 correction addendum posted in place), decoders in `tools/m39_pll_fuses.py`
 and `tools/m40_pll_tile10.py`.

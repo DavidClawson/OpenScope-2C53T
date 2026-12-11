@@ -11,12 +11,12 @@
 > addendum at M32 as well.
 
 The MCU side of this scope was reverse-engineered first: Ghidra, 309 named
-functions, the full command protocol ([FPGA_PROTOCOL_COMPLETE.md](../reverse_engineering/FPGA_PROTOCOL_COMPLETE.md)).
+functions, the full command protocol ([FPGA_PROTOCOL_COMPLETE.md](../../reverse_engineering/FPGA_PROTOCOL_COMPLETE.md)).
 This session did the other half — decoding the **stock FPGA bitstream itself**,
 the GW1N-UV2 configuration that the MCU streams over SPI3 at every boot. The
 complete record (38 milestones, every falsified hypothesis, every method trap,
 repro commands) now lives in
-[`reverse_engineering/fpga-bitstream/`](../reverse_engineering/fpga-bitstream/README.md),
+[`reverse_engineering/fpga-bitstream/`](../../reverse_engineering/fpga-bitstream/README.md),
 built on an apicula fork with GW1N-2 support written for this project (the
 patches are staged for a separate upstream contribution) and the vendor Gowin
 Education toolchain used as an oracle.
@@ -86,7 +86,7 @@ unconfigured PLL cannot all be right at once; measuring settles which.
 
 ## Where this is heading
 
-The plan is written: [`docs/09-custom-bitstream-plan.md`](../reverse_engineering/fpga-bitstream/docs/09-custom-bitstream-plan.md)
+The plan is written: [`docs/09-custom-bitstream-plan.md`](../../reverse_engineering/fpga-bitstream/docs/09-custom-bitstream-plan.md)
 — decisions D1–D6, stages S0–S6. The most interesting structural decision
 (**D6**) is a **library of mode bitstreams**: the stock firmware already runs
 this architecture (a DMM image self-boots from FPGA flash; the MCU streams the

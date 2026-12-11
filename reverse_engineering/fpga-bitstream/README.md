@@ -1,15 +1,17 @@
 # FPGA bitstream reverse engineering — GW1N-UV2
 
 The FPGA-internal half of the 2C53T reverse-engineering effort. Where
-`../FPGA_PROTOCOL_COMPLETE.md` documents the MCU↔FPGA protocol from the MCU
-side (USART2 commands/meter, SPI3 bulk ADC), this directory documents the
-**stock FPGA bitstream itself** — decoded from the binary with an open-source
+`../FPGA_PROTOCOL_COMPLETE.md` documents the MCU-side protocol view (SPI3 bulk
+ADC ↔ FPGA; note its USART2 sections carry an erratum banner — that bus
+terminates on the isolated SD750x meter SoC, not the FPGA), this directory
+documents the **stock FPGA bitstream itself** — decoded from the binary with an open-source
 toolchain (apicula/Project Apicula fork + vendored patches), cross-validated
 against the vendor Gowin Education toolchain used as an oracle.
 
 Device: **Gowin GW1N-UV2** (GW1N-2 family, IDCODE `0x0120681B`), 19×20 tile
 grid, 2304 LUT / 1728 FF / 1728 ALU slots (chipdb bel census), 4 BSRAM,
-1 rPLL, no DSP.
+one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
+**PLLO**; the unpacker names it rPLL), no DSP.
 
 ## Contents
 
@@ -17,14 +19,19 @@ grid, 2304 LUT / 1728 FF / 1728 ALU slots (chipdb bel census), 4 BSRAM,
   apicula 0.32), and the differential-fuzzing methodology overview.
 - `docs/02-methodology.md` — how the oracle campaigns work (one variable at
   a time, twin designs, bit-level diffs).
-- `docs/06-progress-log.md` — **the full honest record, M0–M38**: every
+- `docs/06-progress-log.md` — **the full honest record, M0–M43**: every
   finding, every falsified hypothesis, every method trap, with repro commands.
 - `docs/07-architecture-headroom.md` — utilization, spatial layout, the
   four-independent-channels dataflow finding, dual-bitstream model.
 - `docs/09-custom-bitstream-plan.md` — the consolidated blueprint for a custom
   bitstream: verified architecture, mechanism toolbox, decisions D1–D6
   (incl. the multi-bitstream mode library), staged plan S0–S6, improvement
-  menu, open-items register.
+  menu, open-items register. Carries M43-era annotations where newer findings
+  reopened older theories.
+- `docs/11-bench-prediction-sheet.md` — the ADC-clock measurement as a
+  discrimination experiment: computed candidate rates {50, 62.5, 125} MHz from
+  the decoded PLL config + datasheet limits, and what each measured outcome
+  would mean. Read before probing.
 - `tools/` — the analysis scripts (each milestone's tool; run order and
   dependencies are documented in the progress log), the vendored apicula
   patches (`tools/patches/` — the GW1N-2 chipdb/unpacker support, staged for
@@ -62,16 +69,23 @@ GW1N-1P5C proxy — same silicon, IDCODE verified):
 
 ## Status / where this is heading
 
-The RE phase is complete (M38), with one thrilling postscript (M39/M40): the
+The RE phase is complete (M38), with three postscripts since. **M39/M40**: the
 stock rPLL *did* carry a full configuration — on the zero-bel config tile
 directly below the interface tile (ttyp 88 @ (1,0)), holding the vendor's
-native 1351-row attribute table that bel-gated decoding had never consulted.
-Stock's config decodes from it bit-exact (round-trip: 103/103 bits): dedicated
-input selected (`INSEL=CLKIN0`), ÷1/×2 dividers, `FBSEL=CLKFB3`, four output
-divider stages, explicit charge-pump settings. Highlights: receiver FSM
-decoded + edge-verified; clock tree (BDCLK/spine/dcs/GB domains) decoded;
-BSRAM subsystem mapped (static block-select, rate-crossing capture buffers,
-CDC window handshake, readout path to the SO pad). The next phase is the
-custom bitstream: `docs/09-custom-bitstream-plan.md` — stages S0 (bench
-verification) through S6, with the mode-bitstream library (D6) as the
-end-state architecture.
+native 1351-row attribute table that bel-gated decoding had never consulted;
+stock's config decodes bit-exact (round-trip 103/103 bits). **M41/M42**: the
+open toolchain now *writes* it back — a raw-inject pack path passed three
+validation gates (stock replication bit-exact; two-field edit moved exactly
+three bits inside their encoding bands; legacy paths untouched), and the
+rebuilt nextpnr places the PLL end-to-end from Verilog (`rPLL: 1/1`, clean
+routing). UG286's die-exclusive sections then identified the macro as the
+four-channel PLLO, making the decoded values numerically consistent for the
+first time (VCO 500 MHz ∈ [400,800] datasheet window; channels {50, 62.5,
+125} MHz — bench discrimination table in `docs/11`). **M43**: the hunt for
+FPGA-side USART2 logic closed as a traced negative — that bus faces the
+isolated SD750x meter SoC, not the FPGA; the scope image's silence was the
+correct answer, and several older theories were re-opened or reframed in the
+plan doc's annotations. Highlights still standing: receiver FSM decoded +
+edge-verified; clock tree decoded; BSRAM subsystem mapped. The next phase is
+the custom bitstream: `docs/09-custom-bitstream-plan.md` — stages S0 (bench
+verification; prediction sheet ready) through S6.

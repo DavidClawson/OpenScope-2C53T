@@ -2708,3 +2708,268 @@ without them?) + vendor docs if obtainable. Registered in doc 09 open items.
 
 
 
+
+### M40 addendum 3 (2026-12-10): public correction pushed to OpenScope-2C53T main
+David approved the errata framing ("lesson learned and part of this
+progress"). Pushed cf76ecd..440d7be to origin/main:
+- devlog part two "One tile down" (docs/devlog/2026-12-10-one-tile-down.md):
+  full blind-spot story, decoded stock config, controls, lesson filed;
+  correction banner added atop part one (text preserved unedited);
+  index rows both sides.
+- README: RE paragraph rewritten (no more "never configures its PLL");
+  Help-Wanted §3c reworked — ADC-clock ask now frames H-FREQ-SEM arbitration;
+  new ask #4: full-license IDE ground-truth diff (community-routable).
+- fpga-bitstream/: docs 06/09 synced (M39/M40 + addenda), status section
+  updated, tools m39/m40 added.
+Private-repo artifacts stay private per existing practice (work/s1b_pll/,
+oracle .fs files).
+
+## 2026-12-10 — M41: ttyp-88 write path BUILT — stock PLL config repacked bit-exact; field-level control proven
+
+Implements docs/10 agenda #1 (the D1(b) mechanism). Three pieces:
+
+### 1. gowin_pack raw-inject path (tools/apicula/apycula/gowin_pack.py)
+The place() RPLL branch now accepts RAW_<ATTR>=<decimal> cell params:
+- names resolve via attrids.pll_attrids reverse (+ CODE<n> escape hatch);
+  values via db.logicinfo['PLL'] forward (code,val)->idx lookup;
+- unknown name/value RAISES (loud failures — the M39 silent-no-write trap
+  is closed by design);
+- GW1N-2: fuses target the native config surface — ttyp-88 tile located
+  dynamically on the grid (asserted unique), shortval[88]['PLL'] table;
+  the 7-row interface-tile stub receives nothing from this path;
+- presence of any RAW_* param skips the modeled set_pll_attrs path entirely
+  (raw wins; mixing unsupported — documented in-code);
+- every raw write prints its bit count + target tile (anti-silence);
+- non-GW1N-2 devices: raw attrs apply to the placed tile's own table
+  (generic fallback); no legacy-path behavior change (Gate C proves it).
+
+Why raw-inject instead of extending set_pll_attrs: the modeled subset lacks
+the die's real field families (DIVA-D, CKx(_IN), PS*_COARSE/FINE, duty trims)
+and even defaults INSEL=CLKIN1 where stock programs CLKIN0. High-level params
+(IDIV_SEL-style) remain the S2/S3 interface once freq semantics (H-FREQ-SEM)
+are pinned; raw-inject is the precise instrument for replication + experiments.
+
+### 2. Stock-replication proof (tools/m41_stockrep_pack.py) — ALL GATES PASS
+[1] decode stock tile (1,0) -> 39 fields (m40 methodology, name-resolvability asserted)
+[2] craft hand-placed PNR JSON (rPLL @ X0Y0/PLL, RAW_* params = fields verbatim)
+[3] gowin_pack -> "RPLL raw-inject: 39 attrs -> 103 fuse bits at tile (1,0) ttyp 88"
+[4] GATE A: packed (1,0) bitmap == stock's 103 non-pip attr bits — missing 0, extra 0.
+    Bit-exact stock PLL configuration reproduction with open tooling. ✔
+[5] GATE B differential: FDIV 2->4 + DIVA 10->16 moves EXACTLY 3 bits —
+    (4,2),(4,3) [DIVA band] + (11,5) [FDIV band]; no strays elsewhere in the
+    tile. Field-level control confirmed; nested-encoding coupling behaved. ✔
+[6] GATE C regression: (0,0) identical to pre-M41 baseline (6 fragment bits). ✔
+
+### 3. Consequences
+- D1(b) mechanism: DONE for the pack side. Remaining for full auto-flow:
+  nextpnr rebuild (agenda #2 — placement half) OR continued hand-placed JSON
+  (sufficient for S2/S3 pack-side work today).
+- Stock-compat mode (D6/M1) PLL content is now writable verbatim: the 39-field
+  payload lives in m41's decoder output ( pll_stockrep.json carries it).
+- Custom computed configs: choose values per family band; Gate B shows single-
+  field edits are surgically isolated. Frequency VALIDATION still gated by
+  H-FREQ-SEM + bench (S0 item 2) — writable ≠ understood-arithmetically yet.
+- Trim boilerplate at (0,0) intentionally NOT replicated (H-TRIM-REQUIRED
+  pending bench; raw path could carry those 7 codes too when wanted).
+
+Artifacts: work/s1b_pll/pll_stockrep{,_var}.{json,fs}, tools/m41_stockrep_pack.py.
+Repro: tools/oss-cad-suite/py3bin/python3.11 tools/m41_stockrep_pack.py
+
+## 2026-12-10 — M42: nextpnr REBUILT with PLL bel + FULL open-toolchain flow reproduces stock PLL config bit-exact; UG286 doc-backing for the field map
+
+Completes S1b (agenda #2 from docs/10-rev) and delivers the crown-jewel demo.
+
+### 1. Rebuild recipe executed (no sudo, ~15 min wall)
+- Boost 1.83: apt-get download (libboost1.83-dev, -program-options/-iostreams/
+  -thread/-atomic 1.83 .0 + -dev) → dpkg-deb -x into ~/gowin-rebuild/boost183.
+  Gotcha: boost_thread-config pulls boost_atomic — its absence failed the first
+  configure (CMakeLists.txt:217 find_package).
+- apicula env: FindApycula wants APYCULA_INSTALL_PREFIX/bin/python; the June
+  venv is gone. Replaced with a 3-line wrapper script exporting
+  PYTHONPATH=/home/david/fpga/tools/apicula (patched tree wins over any
+  site-packages copy) → chipdb regenerated from OUR msgpack (build log confirms
+  the warning paths come from tools/apicula).
+- CMakeCache surgically patched (python script, backup kept as
+  CMakeCache.txt.pre-m42.bak): Boost_DIR/INCLUDE/three *_LIBRARY_RELEASE/
+  five component _DIR entries repointed into the prefix; stale
+  FIND_PACKAGE_MESSAGE_DETAILS_Boost/Apycula lines dropped for rediscovery.
+  Old binary preserved as build/nextpnr-himbaechel.pre-m42.
+- make -j12: BUILD EXIT 0. New chipdb-GW1N-2.bin contains rPLL/RPLLA/PLL_50.
+- Runtime needs LD_LIBRARY_PATH=~/gowin-rebuild/boost183/usr/lib/x86_64-linux-gnu
+  (sonames libboost_*.so.1.83.0 not on system anymore).
+
+### 2. Full-flow demo — work/s1b_pll/run_stockrep_fullflow.sh — ALL GREEN
+pll_top_stock.v (rPLL + IBUF + OBUF, dynamic-adjust pins left FLOATING) →
+yosys (blackbox intact, declared params survive) → rebuilt nextpnr:
+**"rPLL: 1/1 100%"** utilisation, analytic placer solves type rPLL, CLKIN/CLKOUT
+nets routed on global resources, "Routing complete. 0 errors" → RAW_* payload
+(39 decoded stock fields) injected into the PNR json → gowin_pack prints
+**"RPLL raw-inject: 39 attrs -> 103 fuse bits at tile (1,0) ttyp 88"** →
+verify: packed tile (1,0) == stock non-pip attr bits, missing 0 / extra 0.
+**PASS — an ordinary Verilog design through the entirely open toolchain now
+carries the stock's exact PLL configuration.**
+
+### 3. Two new traps logged (method notes)
+- **Tie-off conflict**: tying the rPLL's dynamic-adjust ports to constants
+  (PSDA/DUTYDA/FDLY/FB*SEL/ODSEL = 0) made the router fail with
+  "Found two arcs with same sink wire X0Y0/C4: $PACKER_GND vs $PACKER_VCC".
+  Portmap says PSDA1→C4; evidence suggests the arch models a default rail arc
+  onto some PLL input wires which collides with constant-driver arcs
+  (root cause inside router1/arch constant modeling NOT fully verified — tagged).
+  Workaround: leave unused dynamic-control ports UNCONNECTED (floating);
+  RESET/RESET_P/CLKFB ties are fine. Fixed design routes clean.
+- **yosys auto-loads share/yosys/gowin/cells_sim.v** (oss-cad-suite): it
+  DECLARES the generic rPLL primitive (UG286 §5.1 single-output family:
+  FCLKIN/IDIV_SEL/FBDIV_SEL/ODIV_SEL/PSDA_SEL/DUTYDA_SEL/CLKFB_SEL/bypass/
+  DYN_SDIV/CLKOUTD*_SRC). Consequences: (a) parameter overrides must use
+  declared names (RAW_* rejected at read_verilog — hence the PNR-json
+  injection step); (b) local redefinition of rPLL errors (Re-definition);
+  (c) for S2: the sim model's parameter set does NOT cover this die's
+  four-channel macro fields — the RAW/injection carrier stays until S2 defines
+  the proper RTL interface (own wrapper module + packer type alias, or an
+  extended local sim-lib copy under a different name).
+
+### 4. UG286 doc-backing for the M40 field map (agenda #3 partial)
+UG286-1.9.1 §2.3.1 is titled for **GW1N-1P5 / GW1N-2 / GW1NR-2** (our die
+family!) and documents a FOUR-CHANNEL PLL (Fig 2-3): IDIV(1-64) → FBDIV(1-64)
+→ CP+LPF → VCO → channels A-D each with ODIV.x(1-128) + PS/DT/CLKEN stages →
+CLKOUTA-D; ports ODSELA-D[6:0], ENCLKA-D, ICPSEL[4:0], LPFRES[2:0], RESET_I/S.
+The §5.1 "rPLL" (single CLKOUT + SDIV + CLKOUTD/D3) device table EXCLUDES our
+family. Mapping decoded-fields ↔ documented ports is 1:1-shaped:
+DIVA-D↔ODIV.A-D, CKA-D↔ENCLKA-D, CKx_IN↔input-stage config, ICPSEL↔ICPSEL,
+LPR↔LPFRES, PSA-D_COARSE/FINE↔phase-shift (PS/PSDIR/PSSEL/PSPULSE) machinery,
+DUTY_TRIM↔DT. H-TTYP88-IDENTITY upgraded [strong] → [very strong] (vendor's
+own guide for this die describes a macro whose port list mirrors the decode).
+Frequency formulas (all UG286 versions agree): fCLKOUT=fCLKIN×FBDIV/IDIV;
+fVCO=fCLKOUT×ODIV; fPFD=fCLKIN/IDIV. For the four-channel variant, per-channel
+outputs divide from VCO (fCLKOUTx = fVCO/ODIV.x per PLLO-section note).
+Naive stock calc IF CLKIN0=25 MHz osc & values are literal ratios:
+PFD=25, fVCO=25×2=50 MHz (!), channels A-D = 50/10, 50/8, 50/4, 50/4 =
+5 / 6.25 / 12.5 / 12.5 MHz. That VCO is implausibly low for any Gowin PLL
+range ever published (min ~320-400) → at least one naive assumption is wrong:
+candidates: (i) FDIV fuse value ≠ literal multiplier (encoding offset like
+IDIV=SEL+1 patterns elsewhere); (ii) DIVx values encode differently (e.g.,
+index into {2,4,8,...} ladder — note DIVB values step by 8, DIVC/D by 4);
+(iii) CLKIN0 is not the 25 MHz osc path. Bench measurement (S0 item 2) now
+discriminates between these with ONE probe — prediction sheet should be
+prepared before probing (agenda #3 remainder).
+
+### 5. Status board
+- S1b: COMPLETE (placement ✔ routing ✔ pack-write ✔ bit-exact-vs-stock ✔).
+- D1(b): mechanism proven end-to-end minus silicon. Hardware validation remains
+  S3 (write stockrep config → measure ADC clock → LOCK/frequency checks).
+- Agenda #3 (H-FREQ-SEM): doc half DONE (formulas + mapping); numeric
+  resolution still needs bench or encoding-offset experiments.
+- (0,0) tile in the demo carries 26 bits (GSR/VCC/GND dummies now bind there
+  legitimately) — none are the trim trio; H-TRIM-REQUIRED stands.
+
+Artifacts: work/s1b_pll/{run_s1b_m42.sh, run_stockrep_fullflow.sh,
+pll_top_float.v, pll_top_stock.v, stock_fields.json, pll_pnr_stock.json,
+pll_stockrep_full.fs, pll_m42b*}; ~/gowin-rebuild/{boost183, apicula-env};
+build cache backup + old binary alongside in the nextpnr tree.
+Repro: work/s1b_pll/run_stockrep_fullflow.sh
+
+### M42 addendum 2: it's PLLO, not rPLL — and the stock config is fully numerically consistent (doc pass)
+Web/doc pass (agenda #3 doc-half) resolved H-FREQ-SEM's structure:
+1. **Primitive identity**: this die family's PLL is **PLLO** (UG286 §5.3
+   device table explicitly lists GW1N-2/GW1N-1P5; §2.3.1 is the die-exclusive
+   four-channel architecture section). The generic single-output "rPLL" (§5.1)
+   EXCLUDES our family — earlier formula applications were from the wrong
+   model. yosys cells_sim.v has no PLLO (S2 note: instantiate under the rPLL
+   name for nextpnr placement; treat F4-F7 as channel taps; RAW path carries
+   config; optionally alias id_PLLO→id_rPLL in a future nextpnr patch).
+2. **Datasheet limits confirmed**: DS100 Table 3-21 GW1N-1P5/GW1N-2 column:
+   PFD 3-400, VCO 400-800 MHz (C7/C6), CLKOUT 3.125-800. The naive
+   "VCO=50MHz" contradiction is real under the WRONG formula set only.
+3. **PLLO formula chain + literal attr values + FIN=25 MHz yields ONE fully
+   datasheet-consistent solution**: fA=50, fVCO=50×DIVA(10)=**500 ∈ [400,800]**,
+   fB=500/8=**62.5**, fC=fD=500/4=**125**, PFD=25 ✓. Every constraint met with
+   zero fudge — strong evidence DIV/FD/IDIV fuse values are literal ratios.
+   Channel↔pin-wire mapping (which of A-D feeds F4/F5/F6) remains open, so
+   the ADC-clock prediction is the SET {50, 62.5, 125} MHz. Notable: 125+DDR
+   would finally reconcile the old "250 MS/s" claim; 62.5 sits just above the
+   ~60MHz SPI3 ceiling consistently.
+4. Deliverable: **docs/11-bench-prediction-sheet.md** — measurement target,
+   fact table with citations, discrimination table (each outcome → conclusion
+   → follow-up branches incl. cascade-mode /FIN-encoding fallbacks), post-
+   measurement checklist (H-FREQ-SEM closure, D1 finalization, doc-07 rate
+   plan update). This is the S0-item-2 prep David asked the agenda for.
+
+## 2026-12-11 — M43: the USART2 hunt ends in architecture — the FPGA never sees it; the meter is an isolated SD750x SoC
+
+Agenda #4 (USART2 FPGA-side / DMM analysis). The hunt started on the FPGA side
+and ended with a cleaner answer than any trace could have given.
+
+### 1. What was done on the FPGA side first
+- Full IO census of the stock netlist: 75 IO primitives across 30 tiles
+  (36 top-edge bus IBUFs R1C2-R1C19(+R1C20_B), left/right ADC IDDRC capture
+  pairs, osc tile R5C1 trio, mystery OBUFs R13C20_A/R1C20_A/R5C1_B, bottom-row
+  singles incl. one true bidirectional IOBUF at R19C5).
+- Built tools/m43_io_cones.py (wire-graph cone tracer over the flat netlist).
+  Method finding: raw-text cones BREAK AT TILE-MESH LOCALIZATION — pad signals
+  fan into intra-tile alias wires (F6->C4/C5; Q6->N26/S26/E26/W26/X03) whose
+  cross-tile continuation the netlist renames (the M33 wire2global trap again,
+  this time truncating walks silently). Deep cones exist for R19C7/R1C20/
+  R19C18 (real logic) but clock-tree propagation inflates counts; absence of
+  evidence via this tool is WEAK evidence — noted so nobody over-trusts it.
+- Before grinding through globalization tracing, asked the prior question:
+  which ENDPOINT is USART2 electrically connected to at all?
+
+### 2. The architecture answer (repo-local, trace-backed — three sources agree)
+- Issue #37 (board inventory, pre-V1.4 unit): **π122U31 digital isolator —
+  "isolated UART between DMM and MCU"** + EL3H7 optocoupler (control signalling)
+  + VPT 858B-02A PhotoMOS (HV range isolation), with RX/TX/GND/3V3 breakout
+  pads ON THE MCU SIDE of the barrier.
+- docs/board_revisions.md (OpenScope repo): **"The multimeter is a separate,
+  isolated chip"** — SDIC **SD7502** photographed on a V1.4 unit (@githubalf
+  #62; LQFP-64, 8.000 MHz crystal pins 59/60); the sanded early board shares
+  footprint/pinout/protocol (UART pins 35/36, buzzer pin 28 via EL3H7).
+  Stock firmware drives ONLY the SD7501 base 12-function set (disassembly
+  0x0804C46C: mode table = exactly the 12 captured command IDs; no SD7502-only
+  feature branches). Wire-captured MCU->meter command format
+  `AA 55 05 <code> ... <(0x05+code)&0xFF>` — NOTE: differs from
+  FPGA_PROTOCOL_COMPLETE.md's reconstructed TX frame (`00 00 cmd_hi cmd_lo ...`);
+  the capture-backed form wins until reconciled.
+- Issue #88 (V1.4 system map, deOliveira-R) correction row 4: **PA2/PA3 =
+  "meter SoC UART across the π122U31 isolator (traced in #37)"** — explicitly
+  superseding the "FPGA command UART" label. Plus PC11 = **SoC power/enable**,
+  PC3 = meter buzzer line.
+- Independent corroboration from our own firmware readings: the "measured wake
+  1380 ms" comment beside FPGA_METER_SOC_WAKE_TIMEOUT_MS (fpga.c:6684) is a
+  plausible meter-SoC power-on time after PC11 — not fabric behavior; and the
+  function name `wait_for_soc` names its own endpoint truthfully.
+
+### 3. Verdict
+**The scope bitstream contains no USART2 logic because the FPGA is not on that
+bus.** PA2/PA3 terminate on the isolator toward the SD750x. Every "FPGA
+responses on USART2" attribution in the older docs (ARCHITECTURE.md block
+diagram + rows, FPGA_PROTOCOL_COMPLETE.md §1/§2 framing, HARDWARE_TESTS.md
+conclusions) inherited the Ghidra-side assumption instead of wire/truth
+provenance. Lesson filed: observed bytes on a pin do not identify the far-end
+endpoint; and our own agenda carried the misattribution forward (doc 09's
+"DMM image in FPGA flash" theory lost its motivating case — see below).
+
+### 4. Ripple effects (registered, decisions pending David)
+- **M37 re-examination**: "DMM image lives in the 96 Kbit FPGA user flash" is
+  unmotivated — meter data is generated by the SD750x, not the FPGA. Whether a
+  second FPGA image exists/serves anything else is now a pure-RE question
+  (flash-read experiment demotes from DMM-critical to curiosity).
+- **M0 "clean DMM rebuild" reframes**: OpenScope's meter path ALREADY talks to
+  the meter chip directly; the remaining DMM work is SD750x protocol mastery +
+  decoder corner cases (Metalaria's corpus line), not bitstream authoring.
+  Cheaper than planned — good news.
+- **Public errata candidates** (NOT yet actioned — David's call):
+  ARCHITECTURE.md (diagram + 4 rows), FPGA_PROTOCOL_COMPLETE.md (§1 table,
+  §2 title/framing, TX-format reconciliation vs the captured AA 55 form),
+  our published fpga-bitstream docs where they repeat the DMM-in-flash theory,
+  OpenScope firmware naming (fpga_set_meter_mode* — functional, misleading).
+- **New open item**: the top-edge 36-IBUF bus (R1C2-R1C19 + R1C20_B) is NOT
+  UART — role still unidentified (census recorded above; cone tracing needs
+  globalized wire mapping first).
+- **#128 clarification**: s00500's BASEPRI/IRQ-masking mechanism stands, just
+  against the meter endpoint; my own same-day comment there promised an
+  "FPGA-side USART2 analysis" — correction posted.
+
+Artifacts: tools/m43_io_cones.py (census + cone tracer, caveat-documented);
+IO census reproduced by its default run.
+Repro: tools/oss-cad-suite/py3bin/python3.11 tools/m43_io_cones.py

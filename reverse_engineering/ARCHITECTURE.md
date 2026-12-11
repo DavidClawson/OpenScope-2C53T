@@ -2,6 +2,18 @@
 
 *Read this first. This document explains how the entire device works -- hardware and firmware together -- based on comprehensive reverse engineering of the V1.2.0 stock firmware.*
 
+> **ERRATUM (2026-12-11): the USART2 endpoint is not the FPGA.** Sections below
+> that describe PA2/PA3 (USART2, 9600 baud) as an "FPGA command/response"
+> channel — the block diagram, the interface tables, the pin table rows for
+> PA2/PA3, and §7 "USART Command to FPGA Response" — are superseded. The bus
+> was traced to the **SDIC SD750x multimeter SoC across a π122U31 digital
+> isolator** (board inventory #37; V1.4 system map #88 correction row 4;
+> [docs/board_revisions.md](../docs/board_revisions.md) "The multimeter is a
+> separate, isolated chip"). The FPGA never sees USART2 traffic; PC11 enables
+> the meter SoC's power. Original text is preserved for history — read those
+> sections as "MCU ↔ meter SoC", except where they concern SPI3 (which really
+> is the FPGA's). Full story: [devlog — The bus that wasn't ours](../docs/devlog/2026-12-11-the-bus-that-wasnt-ours.md).
+
 ---
 
 ## 1. Device Overview

@@ -7,6 +7,19 @@
 **Firmware analyzed:** V1.2.0 binary, Ghidra decompilation
 **Last updated:** 2026-04-01
 
+> **ERRATUM (2026-12-11): this protocol's USART2 half does not terminate on the FPGA.**
+> Traced hardware evidence (#37 board inventory; #88 V1.4 system map;
+> [docs/board_revisions.md](../docs/board_revisions.md)) puts PA2/PA3 on an
+> isolated UART facing the **SDIC SD750x multimeter SoC** (π122U31 digital
+> isolator; PC11 = its power enable). Every "FPGA command/response" attribution
+> for USART2 in §1–§2 and the command tables below should be read as "meter
+> SoC command/response". Two concrete consequences: (1) the SPI3 sections are
+> unaffected — that channel genuinely is the FPGA's; (2) the TX frame format
+> reconstructed here from RAM structures (`00 00 cmd_hi cmd_lo …`) disagrees
+> with the wire-captured form documented in board_revisions.md
+> (`AA 55 05 <code> … <checksum>`); trust the capture until reconciled.
+> Story and evidence: [devlog — The bus that wasn't ours](../docs/devlog/2026-12-11-the-bus-that-wasnt-ours.md).
+
 ---
 
 ## 1. Overview
