@@ -121,7 +121,7 @@ never been measured — S0 must measure it before finalizing the clock plan.**
 | Receiver FSM spec | CSN-gated SI deserializer | proven (80/80 edges) | M28 |
 | BSRAM control surface | static BLKSEL + CE gating + clock plan | proven | M33 |
 | Window CDC pattern | dual-domain window flops | proven (LB11 root **[H]**) | M33-add/M34 |
-| PLL attr fuse locus | hand-writable config bits | located; unvalidated (no oracle) | M32 |
+| PLL attr fuse locus | ttyp-88 @(1,0): native 1351-row table; stock config round-trips exactly | **proven** (M40); write path = shortval[88] extension |
 
 ## 4. Decisions (with recommendations)
 
@@ -129,14 +129,21 @@ never been measured — S0 must measure it before finalizing the clock plan.**
 - (a) **No PLL**: derive all domains from the 25 MHz osc via fabric clocking
   (BDCLK/spine — all proven). Only viable if required rates are ≤ ~25–50 MHz
   class (fabric can divide/mux, not multiply).
-- (b) **Explicit PLL config**: nextpnr recognizes rPLL/RPLLA bel types
-  (constids + arch refs); full place/route/config on GW1N-2 = **investigate**
-  (S1b). If it works: clean, validated-by-tool config instead of stock's
-  zero-config quirk. Hand-written fuse bits are the fallback (locus known, M32).
-- (c) Replicate stock quirk: **rejected** — not reproducible in open toolchain
-  (dedicated IOL5A unplaceable, CT1113; gw_sh EX0312) and fragile by nature.
-- **Recommendation**: measure ADC clock first (one probe); then (a) if rates
-  allow, else (b).
+- (b) **Explicit PLL config**: **alive again after M39/M40.** The Education
+  `.fse` for this die ships the COMPLETE native 1351-row PLL attr table —
+  under ttyp 88 @ tile (1,0), the zero-bel config tile below the interface
+  tile (0,0). Stock's real config decodes+round-trips exactly from it
+  (INSEL=CLKIN0, ÷1, ×2, FBSEL=CLKFB3, DIVA-D, pump trio — M40). Path:
+  extend gowin_pack's RPLL branch to shortval[88] (key-compatible, shared
+  logicinfo); placement via nextpnr rebuild (boost 1.83 available in Ubuntu
+  archive; M39 §1 recipe) or hand-placed JSON (trivial — one fixed tile).
+- (c) Replicate stock quirk: **superseded** — there was no quirk; stock
+  configured its PLL properly (on the tile we weren't looking at). Replicating
+  stock = writing the M40-decoded config verbatim (now fully known).
+- **Recommendation**: unchanged priority — measure ADC clock first (S0 item 2);
+  it now arbitrates H-FREQ-SEM (divider semantics) as well as the rate plan.
+  Then (a) if rates allow, else (b) with computed dividers validated against
+  the stock config's plausible ranges.
 
 **D2 — Build route**: full RTL rebuild via nextpnr (**recommended**; seed
 validated M6) vs stock-frame patching (bin2fs + m27_lw_diff tooling exists;
@@ -198,7 +205,7 @@ capacity).
 |---|---|---|
 | **S0** | Hardware/pinout verification (D5 bundle) | completed pin map; ADC clock frequency measured |
 | **S1** | Open toolchain end-to-end on real board: blinky extended to real pins; load via MCU-stream path (and/or JTAG); check security/CRC header handling for custom images | custom image observable on board; load path documented |
-| **S1b** | (if D1=b) nextpnr rPLL place/route/config investigation on GW1N-2 | PLL output frequency verified in hw or unpack-diff |
+| **S1b** | nextpnr rPLL place/route/config on GW1N-2 — **partially done (M39/M40)**: running binary lacks PLL bel (rebuild recipe logged); pack-side blocked then root-caused → native ttyp-88 table found in Education .fse; stock config decoded+round-tripped | remaining: gowin_pack shortval[88] write path (validate = repack stock config, byte-diff); nextpnr rebuild or hand-placed JSON; H-FREQ-SEM via S0 bench |
 | **S2** | Receiver + command decoder in RTL (M28 spec) | logic-analyzer capture vs stock protocol; arm sequence reproduces M34 window behavior in sim |
 | **S3** | Capture path: IDDRC front-end + BSRAM_0/3 rate-crossing + window CDC FSM (clean RTL) | m_capture-style sim; bench loopback (sig-gen into ADC path or ADC sim) |
 | **S4** | Readback: read-mux + SO serializer + OEN gating, MCU-compatible | MCU reads samples; byte-compare vs stock capture |
@@ -212,8 +219,14 @@ patterns) + the tools in §7.
 
 | Item | Status | Resolution path |
 |---|---|---|
-| H-PLL-OSC (M32): dedicated input + defaults | **[H]** | S0 bench: ADC clock vs 25 MHz; vendor PLL docs |
-| rPLL power-on default dividers | unknown | vendor docs / S1b |
+| H-PLL-OSC (M32): dedicated input + defaults | **corrected (M40)**: dedicated-input selection FUSE-PROVEN (INSEL=CLKIN0 @ tile (1,0)); "defaults" half falsified — dividers/pump explicitly programmed | closed as corrected; freq semantics → H-FREQ-SEM |
+| Stock PLL config decoded (M40) | **done**: INSEL=CLKIN0, IDIV÷1, FBDIV×2, FBSEL=CLKFB3, DIVA=10/DIVB=8/DIVC=4/DIVD=4, ICPSEL=50/LPR=26/FLDCOUNT=16; round-trip exact | tools/m40_pll_tile10.py |
+| H-FREQ-SEM: divider semantics + CLKIN0 rate | **[H]** open (M40): ×2-from-25MHz gives implausibly low VCO under naive reading | UG286-family docs; S0 bench Saleae (prediction targets both sides); M33 write≥read-rate constraint |
+| ttyp-88 attr write path in gowin_pack | queued (D1(b) mechanism) | extend RPLL branch to shortval[88]; validate = repack stock config → byte-diff vs stock (1,0) region |
+| nextpnr GW1N-2 rebuild w/ PLL bel | queued (M39 §1 recipe) | libboost1.83-dev (Ubuntu archive) → regenerate chipdb bba/bin → relink; or keep hand-placed JSON (sufficient near-term) |
+| DIVA-D ↔ physical outputs (F4/F5/F6/F7) | open (M40) | cross-ref M33 consumers (F5→GB20, F6→GB50, F4→GB60); bench rate-fingerprint |
+| H-TRIM-REQUIRED: vendor always-on trim bits at (0,0) not reproduced by apicula pack (M40-add2) | **[H]** open | S3 bench: does the part run stable without them?; vendor docs if obtainable |
+| rPLL power-on default dividers | moot for stock (config known); relevant only if custom build leaves attrs unset | vendor docs / explicit-config policy |
 | H1/H2 dcs bank assignment (M25/M26) | **[H]**, H1 strongly supported | bench gated-clock experiment; full-DB oracle |
 | UNK167 bit-proof (M31) | blocked (dedicated SSPI pins) | cosmetic — CSN role established |
 | LB11 CDC root (M34) | **[H]** | LW tap-fuse decode (M27 layer) |

@@ -2,6 +2,14 @@
 
 **2026-12-09** · FPGA bitstream RE · the hood is open
 
+> **Correction (2026-12-10):** this entry's central claim — zero design
+> configuration — holds only for the tile examined (R1C1, the PLL *interface*
+> tile). The configuration exists, on the zero-bel tile directly below it,
+> which our bel-gated decoder never consulted. Full story and the decoded
+> stock configuration: **[One tile down](2026-12-10-one-tile-down.md)**. The
+> original text is preserved below unedited; the progress log carries an
+> addendum at M32 as well.
+
 The MCU side of this scope was reverse-engineered first: Ghidra, 309 named
 functions, the full command protocol ([FPGA_PROTOCOL_COMPLETE.md](../reverse_engineering/FPGA_PROTOCOL_COMPLETE.md)).
 This session did the other half — decoding the **stock FPGA bitstream itself**,

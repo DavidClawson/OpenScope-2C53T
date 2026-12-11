@@ -2151,6 +2151,17 @@ dedicated paths have no fuses by definition.
 
 Repro: cd tools && apicula/.venv/bin/python3 m32_pll_attrs.py
 
+### M40 addendum (2026-12-10): SUPERSEDED IN PART — the config surface was next door
+This entry's core claim ("ZERO design config") holds only for **tile (0,0)**.
+The stock rPLL configuration lives on the adjacent tile **(1,0)/ttyp-88** —
+a zero-bel routing/config tile whose 1351-row native PLL attr table the
+unpacker never consulted (bel-gated decode blind spot since M4). Stock's
+(1,0) carries 103 attr bits decoding to INSEL=CLKIN0, IDIV÷1, FBDIV×2,
+FBSEL=CLKFB3, DIVA-D stages, pump trio — round-trip exact (see M40).
+"Attr fuse locus = tile (0,0)" above is FALSIFIED; H-PLL-OSC's
+"power-on defaults" half is falsified too (dividers ARE programmed);
+its "dedicated input" half is FUSE-PROVEN (INSEL=CLKIN0). Full record: M40.
+
 ## 2026-12-09 (cont.) — M33: BSRAM control-surface map — "BSRAMSEL 20 dead nets" CLOSED (static block-select); rate-crossing memory architecture pinned
 
 The M14 census item "BSRAMSEL 20 — floating BLKSEL* inputs, real gap" is
@@ -2469,3 +2480,231 @@ OpenScope claims SPI3 moves "250 MS/s waveform data"; 60MHz SPI3 physics caps
 ~60MB/s, and our forensics found a 25MHz osc + UNCONFIGURED PLL + PLL-clocked
 ADC-clock forwarder. Actual ADC/forwarded-clock rate = S0 measurement (also
 gates D1). Recorded in D5.
+
+## 2026-12-09 (evening) — M38: session wrap — next-session notes + OpenScope push
+
+Session close-out (David's call: notes + document + push analysis; licensing
+flag from M37 explicitly accepted — "if FNIRSI reaches out, we can take parts
+down"; no scrub needed).
+
+### Done tonight
+1. **docs/10-next-session.md** — state of play + prioritized agenda:
+   software-side (S1b nextpnr rPLL feasibility; USART2 FPGA-side DMM analysis;
+   MUX2 tree decode; LB11 LW-tap decode; S2 RTL scaffolding) and David/bench
+   side (S0 bundle: osc pin, ADC-clock measurement [highest value], DMM-image
+   flash-read attempt, R13C20 OBUF probe, top-edge bus map, MCU-project
+   answers, branch merge decision). Known-traps list carried forward.
+2. **OpenScope-2C53T push**: branch `docs/fpga-bitstream-analysis`
+   (commit 9a950c8, pushed to origin) — new dir
+   `reverse_engineering/fpga-bitstream/`: README + docs {00,02,06,07,09} +
+   tools (all m*.py analysis scripts, fuzz.py, bin2fs.py, gowin-env.sh,
+   patches/ 0000-0012, roundtrip-example/, bsram_alias_map.json). 73 files,
+   728K. Verified: no .fs/.bin/netlists/large artifacts inside. Main left
+   untouched — merge is David's editorial call (repo flow is PR/merge;
+   CONTRIBUTING marks FPGA content maintainer-only).
+3. Progress log + plan are the canonical record; doc 10 is the internal
+   working agenda (stays in this repo, not pushed).
+
+### Session arc (M32→M38)
+PLL-input attribution (zero-config finding, H-PLL-OSC) -> BSRAM control
+surface (BSRAMSEL-20 closed, rate-crossing architecture) -> window gating +
+readout cones -> plan document -> capacity resolved (chipdb census) -> D6 mode
+library -> DMM-fix thread + repo integration -> push.
+
+### M38 addendum (same evening): OpenScope main push + references
+David decided the analysis should be visible to contributors: branch merged
+to main (fast-forward 9a950c8) + follow-up commit cf76ecd, both pushed to
+origin; branch deleted after merge. README now references
+reverse_engineering/fpga-bitstream/ in Project Structure, Key Documents, and
+the Reverse Engineering section; new Help-Wanted §3c carries the three S0
+bench asks (ADC-clock measurement, DMM-image flash read, R13C20 OBUF
+identity); docs/README.md + reverse_engineering/README.md index entries added.
+Devlog entry written in repo style: "The PLL was never configured"
+(docs/devlog/2026-12-09-...md) + index row — narrative covers the zero-config
+PLL finding, receiver FSM, BSRAM map, ODDR falsification, headroom correction,
+and the wrong turns (frozen-bit-counter retraction, wire2global naming trap,
+force-artifact episode).
+
+## 2026-12-10 — M39: S1b — can the open toolchain CONFIGURE an rPLL? Pack path built; two fixes; dead-end root-caused (→ answered by M40)
+
+Goal (docs/10 agenda #1): gate decision D1(b) — explicit PLL config for the
+custom bitstream via yosys → nextpnr → gowin_pack → gowin_unpack.
+
+### 1. Running nextpnr cannot place an rPLL (yet)
+`work/s1b_pll/pll_top.v` (minimal rPLL design, IDIV/FBDIV/ODIV as binary-string
+params) through the validated chain fails at placement:
+`ERROR: Unable to place cell 'pll', no BELs remaining to implement cell type 'rPLL'`.
+Root cause: the runnable binary (`~/gw1n2-apicula/tools/oss-cad-suite/libexec/nextpnr-himbaechel`,
+Jun 9 build, configured `HIMBAECHEL_GOWIN_DEVICES=GW1N-2`) embeds a chipdb
+generated BEFORE our fse_pll GW1N-2 work — its gowin_arch_gen WIP guard
+("PLL not yet in chipdb") emitted the PLL tile without a bel. The current
+apicula msgpack DOES have RPLLA (ttyp 50 @ grid (0,0), portmap F4/F5/F6 =
+exactly the nets stock consumes — consistent with M32/M33). Fix path known,
+not yet executed: Ubuntu 26.04 archive still carries libboost1.83-dev
+(the Jun build's soname vanished in the 1.83→1.90 system upgrade); install
+or extract locally → regenerate chipdb-GW1N-2.bba/.bin from current apicula
+(`make` targets exist; build dir cache intact) → relink. NOTE: upstream
+apicula master's Makefile now lists GW1N-2.msgpack.xz as a target too.
+Deferred: M40 shows placement is the SECOND half of the problem.
+
+### 2. Hand-placed PNR JSON bypass — pack side works structurally
+Since the GW1N-2 has exactly one rPLL tile, placement knowledge is trivial:
+hand-crafted `pll_hand.json` (NEXTPNR_BEL=X0Y0/PLL, settings mirrored from the
+validated roundtrip incl. the `packer.arch=himbaechel/gowin` gate) feeds
+gowin_pack directly. yosys keeps the rPLL blackbox intact and serializes
+selectors as binary strings — matching set_pll_attrs' `int(val, 2)` contract.
+
+### 3. Two packer gaps fixed (tools/apicula, committed)
+- `_permitted_freqs` had no GW1N-2 entry (KeyError). Added
+  `(400, 450, 3.125, 900, 400)` = GW1N-1 limits as HYPOTHESIS-grade proxy
+  (same-die rationale; confirm vs datasheet before frequency-critical use).
+- `UnboundLocalError: in_bank_attrs` for zero-IO designs (initialization sat
+  inside the second-IO-pass loop; the unused-pin pass reads it unconditionally).
+  Hoisted init — behavior unchanged for IO-bearing designs. Latent bug exposed
+  only by IO-less feasibility designs; keep in mind for synthetic tests.
+
+### 4. Result: pack succeeds, ZERO attribute bits written — silently
+Variant A (IDIV=0/FBDIV=15/ODIV=2) vs variant B (IDIV=1/FBDIV=7/ODIV=4):
+tile (0,0) gains no bits beyond the 7 always-on fragments; A≡B differential
+empty (tools/m39_pll_fuses.py). Mechanism: `set_pll_attrs` resolves attrs to
+logicinfo indices fine (24 keys; though ODIV code-30 has NO entries in GW1N-2
+logicinfo at all), but `get_shortval_fuses` matches against
+`shortval[50]['PLL']` — which holds only **7 rows** (indices 257/258/1362-6,
+the trim boilerplate M32 found). Education `GW1N-1P5C.fse` ttyp-50 shortval
+table 35 ('PLL') literally contains 7 rows. **This explains EX0312 at data
+level**: the Education bundle cannot express rPLL divider config on ttyp-50.
+No exception, no warning — silent no-write (trap noted).
+
+### 5. Transplant hypothesis — considered, measured, REJECTED
+Could GW1N-1's rich 190-row PLL table be transplanted (same die family)?
+Measured: logicinfo index spaces are per-device enumerations (1366/1367
+mismatch between families); only 51/190 GW1N-1 entries are even expressible
+in GW1N-2's schema; trim codes 104-108 are P5C-specific (absent from GW1N-1);
+tile geometries differ (68×28 vs 68×24 pip extents). A "transplant" would be
+synthesis-from-assumptions, not engineering. DO NOT RETRY naive cross-family
+transplants. (The right table turned out to be in the SAME device file — M40.)
+
+### Honest-log notes
+- H-ODIV-SEM: apicula + gowin_pll.py model ODIV as VCO-multiplier
+  (`fvco = odiv*fbdiv*fclkin/idiv`), which reads backwards vs the usual UG286
+  understanding (output division). Unresolved; matters when picking dividers
+  in S2. Bench frequency measurement will arbitrate.
+- Artifacts: work/s1b_pll/{pll_top.v, pll_top_b.v, run_s1b.sh,
+  run_pack_only.sh, pll_hand{,_b}.{json,fs}}, tools/m39_pll_fuses.py.
+Repro: work/s1b_pll/run_pack_only.sh && tools/oss-cad-suite/py3bin/python3.11 tools/m39_pll_fuses.py
+
+## 2026-12-10 — M40: THE CONFIG SURFACE WAS NEXT DOOR — stock rPLL carried a real configuration all along, on tile (1,0)/ttyp-88
+
+M39's dead-end investigation (where does the rest of the PLL attr table live?)
+enumerated EVERY shortval table across all Education .fse files. Result:
+`GW1N-1P5C.fse` ttyp **88** carries a **1351-row PLL table** — same device
+file, same header logicinfo space (1367 entries ≈ 1351+slack), native and
+complete. And ttyp 88 is ON THE GRID at **(1,0)** — the tile directly BELOW
+the PLL interface tile (0,0). It has **zero bels** (routing pips + attr fuse
+array only), so the unpacker's bel-gated PLL decode (`for name, bel in
+tiledata.bels.items(): if name.startswith("RPLL")`) never looked at it.
+Blind spot since M4; every prior PLL analysis (M30/M32) examined (0,0) only.
+
+### The stock tile (1,0) decoded
+- 275 set bits = 172 routing (exact pip selections through the tile — it sits
+  on clock routes) + **103 attribute bits**, FULLY covered by the ttyp-88 PLL
+  table. Zero residuals.
+- Structured field banks (row bands): rows 2-3 PSA/PSC/PSD_COARSE phase-scan,
+  rows 4-7 DIVA/DIVB/DIVC/DIVD four divider stages, row 9 FLOCK, row 10 FBSEL,
+  row 11 FDIV, row 12 FLDCOUNT/FLOPTOP, row 13 GMCMODE, rows 14-15 IDIV/ICPSEL/
+  INSEL, row 16 LPR, rows 18-20 PSA-PSD_FINE + PDN/PWDEN/RSTEN/IRS/SRSTEN enables,
+  duty trims. Encoding patterns are clean nested binary fields per family.
+- Vendor-decoder verdict (parse_attrvals + pll_attrs_refine, vendored code,
+  no local reinterpretation), refined surface:
+  **INSEL="CLKIN0" · IDIV_SEL=0 (÷1) · FBDIV_SEL=1 (×2) · FBSEL="CLKFB3" ·
+  PWDEN/RSTEN="ENABLE"**
+- Raw 39-field decode additionally: DIVA=10 DIVB=8 DIVC=4 DIVD=4, CKA-D=3
+  (+CKx_IN=44), ICPSEL=50 LPR=26 FLDCOUNT=16 (the pump trio apicula's
+  calc_pll_pump also computes — independent corroboration the fields mean
+  what they say), GMCMODE=15 (= apicula default), DUTY_TRIM_A/B=37/33,
+  PS*_COARSE/FINE≈1, PSD_COARSE=3, DPAEN/PDN/FLOCK/FLTOP=3, PLOCK/IRSTEN/
+  SRSTEN=2.
+- **Round-trip proof**: reconstructing fuses from the decoded attr set
+  reproduces EXACTLY the observed 103 non-routing bits — missing 0, extra 0
+  (tools/m40_pll_tile10.py). Decode is complete and self-consistent.
+- **Probe control**: all 18 gw_sh probe bitstreams have EMPTY tiles at (1,0).
+  The Education flow never programmed this tile — consistent with EX0312 and
+  the 7-row ttyp-50 table. FNIRSI's production flow wrote that config with
+  something else (full-license IDE or bespoke bitstream authoring).
+
+### What this corrects in the record
+- M32 "stock rPLL carries ZERO design config": stands for tile (0,0) only
+  (boilerplate trims verified identical across probes). The DESIGN config was
+  on (1,0) — addendum posted at M32 in this log.
+- H-PLL-OSC: "dedicated input" half now FUSE-PROVEN (INSEL=CLKIN0 selects the
+  dedicated/non-fabric input); "power-on defaults" half FALSIFIED — dividers,
+  feedback selection, output stages and the pump network are explicitly
+  programmed. Hypothesis retires as: confirmed-mechanism, corrected-details.
+- M32's "attr fuse locus = tile (0,0)" and "bits would be hand-written —
+  unvalidated": superseded — the native vendor table for the real locus ships
+  in the SAME Education .fse we already have.
+
+### Open questions (tagged)
+- H-FREQ-SEM [open]: exact frequency semantics unresolved. If CLKIN0 rides
+  the 25 MHz osc: ×2 feedback gives 50 MHz VCO — below classical Gowin VCO
+  ranges (≥~320-400), so either ratio encodings differ from the naive reading
+  (FDIV value ≠ multiplier?), DIVA-D are the real output prescalers, or
+  CLKIN0 is not the osc path. UG286-family docs or the bench Saleae probe
+  (S0 item 2 — now with prediction targets on BOTH sides) settles it. Note
+  M33's rate-crossing architecture (BSRAM writes at "PLL rate", reads at
+  25 MHz osc) constrains plausible answers: write-side domains must run ≥
+  read-side meaningfully.
+- H-TTYP88-IDENTITY [strong, not absolute]: table named PLL, field families
+  match rPLL attributes exactly, geographic adjacency, full bit coverage,
+  perfect round-trip. Absolute confirmation = write a known config via the
+  extended packer and observe silicon (S3+).
+- Which physical output (F4/F5/F6/F7 spine taps) corresponds to DIVA/B/C/D
+  is not yet pinned (M33 mapped consumers: F5→GB20 capture, F6→GB50 ODDR,
+  F4→GB60 dcs).
+
+### Implications for decisions
+- **D1(b) is alive with a concrete mechanism**: extend gowin_pack's RPLL
+  branch to consult shortval[88] (native 1351-row table, key-compatible with
+  the shared logicinfo) instead of/in addition to shortval[50]; then both
+  stock-replication mode (write exactly the decoded config) and computed-mode
+  (our own dividers, validated ranges) become writable. Placement half needs
+  the M39 §1 nextpnr rebuild OR continued hand-placed JSON (trivial for one
+  fixed tile; sufficient for S2/S3 milestones).
+- Stock-compat mode (D6/M1) gets simpler: replicate (0,0) trims + (1,0)
+  config verbatim — both now fully known at bit level.
+- New S2 prerequisite: pin H-FREQ-SEM before choosing custom divider values.
+- Caution for ALL prior "tile-level" conclusions that assumed the left-column
+  tiles were fully understood: (1,0)'s routing role (172 bits, clock paths)
+  was silently part of M21/M24/M25 clock-tap analyses via its PIPS — those
+  remain valid — but any analysis that treated it as inert routing-only was
+  missing its attr half. Re-audit list: none found requiring redo (spine/dcs
+  work keyed on other tiles' tables); logged here so future sessions know the
+  tile is no longer "just routing".
+
+Artifacts: tools/m40_pll_tile10.py (decode + round-trip + probe control).
+Repro: tools/oss-cad-suite/py3bin/python3.11 tools/m40_pll_tile10.py
+
+### M40 addendum: sibling-blind-spot sweep — clean
+Generalized risk check: the bel-gated decode hid (1,0); are there others?
+Scanned every zero-bel tile on the grid (the only class that can hide from
+attribute decode) for non-pip bits against same-ttyp attr tables:
+- (2,0)/ttyp71 (below the PLL config tile): 70 bits, ALL pip-explained —
+  pure routing in stock, unknown_17 table unused.
+- (0,9)/ttyp145 (HCLK table): 13 bits, ALL pip-explained — inert.
+- Grid-wide: (1,0)/ttyp88 is the ONLY zero-bel tile with non-pip bits.
+Conclusion: the blind spot was exactly one tile wide, and it is decoded.
+Method note: pip coverage used exact-subset matching (conservative — overstates
+non-pip residue rather than hiding it).
+
+### M40 addendum 2: trim-boilerplate replication gap (M39 by-product, noted late)
+The hand-packed variants write only six row-3 default-config fragments to tile
+(0,0) — they do NOT reproduce the vendor's always-on trim bits ((11,5),(13,5),
+(25,5) region; identical across all gw_sh probes per M32 §5). So apicula's
+pack path lacks even the boilerplate layer the vendor flow writes unconditionally.
+Open question H-TRIM-REQUIRED [open]: does the custom bitstream need those
+regulator trims programmed for silicon health, or are they don't-care?
+Resolution: bench observation during S3 bring-up (does the part run stable
+without them?) + vendor docs if obtainable. Registered in doc 09 open items.
+
+
+

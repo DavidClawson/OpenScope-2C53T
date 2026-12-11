@@ -62,11 +62,16 @@ GW1N-1P5C proxy — same silicon, IDCODE verified):
 
 ## Status / where this is heading
 
-The RE phase is complete (M38): all fuse classes root-caused or tagged as
-hypotheses. Highlights: receiver FSM decoded + edge-verified; clock tree
-(BDCLK/spine/dcs/GB domains) decoded; stock rPLL found **zero-config** (runs
-on defaults + a hypothesized dedicated input); BSRAM subsystem mapped
-(static block-select, rate-crossing capture buffers, CDC window handshake,
-readout path to the SO pad). The next phase is the custom bitstream:
-`docs/09-custom-bitstream-plan.md` — stages S0 (bench verification) through
-S6, with the mode-bitstream library (D6) as the end-state architecture.
+The RE phase is complete (M38), with one thrilling postscript (M39/M40): the
+stock rPLL *did* carry a full configuration — on the zero-bel config tile
+directly below the interface tile (ttyp 88 @ (1,0)), holding the vendor's
+native 1351-row attribute table that bel-gated decoding had never consulted.
+Stock's config decodes from it bit-exact (round-trip: 103/103 bits): dedicated
+input selected (`INSEL=CLKIN0`), ÷1/×2 dividers, `FBSEL=CLKFB3`, four output
+divider stages, explicit charge-pump settings. Highlights: receiver FSM
+decoded + edge-verified; clock tree (BDCLK/spine/dcs/GB domains) decoded;
+BSRAM subsystem mapped (static block-select, rate-crossing capture buffers,
+CDC window handshake, readout path to the SO pad). The next phase is the
+custom bitstream: `docs/09-custom-bitstream-plan.md` — stages S0 (bench
+verification) through S6, with the mode-bitstream library (D6) as the
+end-state architecture.
