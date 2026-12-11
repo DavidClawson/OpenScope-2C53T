@@ -147,18 +147,140 @@ act on.
 | UP, DOWN, nibble 2 | The trigger level `+0x1C` one up, one down, whichever channel bit 7 names (trigger on CH1) | keys |
 | blue | `+0x2E` 1 to 0 (stopped), and 0 to 1 | keys |
 | AUTO | A sequence of steps in `+0x2F`, as logged: `01`, `02`, `03`, `11`, `12`, `13`, `FF`, 0 with CH1 alone (5.69 s); `01`, `02`, `03`, `11`, `21`, `32`, `F3`, `FF`, 0 with both channels on (7.20 s) | keys |
-| CH1, CH2, TRIGGER, PRM | The link is lost 1.4 to 2.3 s after the request; a MENU press after each brought it back 2.5 to 3.1 s after its request | keys |
+| CH1, CH2, TRIGGER, PRM | The link is lost 1.4 to 2.3 s after the request; a MENU press after each brought it back 2.5 to 3.1 s after its request. (That was the link of those days. Later it stays, and what these keys and MENU put up is the next section) | keys |
 | SAVE | Not asked: it stores a capture | not asked |
 
 The trigger level also moved without UP and DOWN in nibble 2: with the range and with
 the position of CH1, the trigger's channel, and not with CH2's.
+
+## Oscilloscope: the panels and the menu (2026-12-04 and 2026-12-10)
+
+Two later sessions on the same unit, by then with a link that stays while a panel or
+the menu is up. The tool named a key every 6 s, the owner pressed it at the unit, and
+every change in the blocks read was logged. Besides the blocks above the tool read
+`+0xF60` to `+0xF6F` and `+0x230` to `+0x25F`, and on 2026-12-10 `+0x38` to `+0x4F` as well
+(without `+0x3D` and `+0x45`, which count by themselves). The logs:
+[`sessions/2026-12-04_panel_keys/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-04_panel_keys)
+(the panels of CH1, CH2 and the trigger) and
+[`sessions/2026-12-10_menu_keys/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-10_menu_keys)
+(MENU's list and its other panels, PRM's panel, CH2's rows). Both channels were on unless
+a row says otherwise. The image on the unit was stock V1.2.0 with the link's patch 9;
+every key was pressed by hand.
+
+No photograph of the screen was taken in either session. The names used for the eight
+entries of the menu are stock's English labels, which its table of the menu's texts
+(`0x0804C804`, eight for each language) has in this order at `0x0804C824` to
+`0x0804C840`: Display Mode, Cursor Measurement, Parameter Measurement, CH1 Settings, CH2
+Settings, Trigger Settings, Persistence, Mathematics.
+Entries 2 to 5 are confirmed by the keys that put the same panels up; that the others
+are in that order on the screen was not checked.
+
+In the last column **keys** is a change logged after that key was pressed, with the
+session's date where there are two. **emulated** was not pressed on the unit: it is
+stock's own handler for the key, from the unmodified V1.2.0 image, run in an emulator
+on RAM as stock's start-up code leaves it, with the bytes of that row written first.
+Every row marked keys was run that way too and the emulator changed the same bytes
+(for the cursors, the same byte `+0x23A`; the numbers written with it depend on the
+settings).
+
+### The four bytes
+
+| Byte | What it held | From |
+|---|---|---|
+| `+0xF68` | 9 while the menu or a panel is up, 2 again when it is closed | keys |
+| `+0xF69` | The level: 0 the menu's list, 1 a panel, 2 the grid of the measurements | keys |
+| `+0xF6A` | Low four bits: on the list, the entry the cursor is on; in a panel, which panel it is (0 to 7 in the order above). High four bits: 0, 1 and 2 on the unit; in the code of the routine that draws the list (`0x08012DE0`, six entries at a time) they are the first entry drawn | keys; code for what the high bits are |
+| `+0xF6B` | The row of the panel the cursor is on, from 0. On the grid: low four bits the channel's row of the panel (0 CH1, 1 CH2), high four bits the cell | keys |
+
+### Getting in and out
+
+| Where | Key | What it did | From |
+|---|---|---|---|
+| The oscilloscope | MENU | `+0xF68` 2 to 9, the other three bytes 0: the list | keys, five times |
+| The oscilloscope | CH1, CH2, TRIGGER, PRM | `+0xF68` to `+0xF6B` from `02 00 00 00` to `09 01 0N 00`, N = 3, 4, 5, 2: the panel of that entry | keys (CH1, CH2, TRIGGER 2026-12-04; CH2, PRM 2026-12-10) |
+| The list | DOWN, eight times from the top | `+0xF6A` `01 02 03 04 05 16 27`; the eighth changed nothing | keys |
+| The list | UP, seven times from the bottom | `+0xF6A` `26 25 24 23 22 11 00` | keys |
+| The list | blue | `+0xF69` 0 to 1 and nothing else, with `+0xF6A` `00`, `01`, `16` and `27` | keys |
+| The list | MENU | `+0xF68` 9 to 2 | keys |
+| A panel that the list led to (entries 0, 1, 6, 7) | MENU | `+0xF69` 1 to 0 and `+0xF6B` to 0: back to the list, `+0xF68` still 9 | keys, once in each |
+| A panel that a key put up (CH1, CH2, TRIGGER) | MENU | `02 00 00 00`: everything closed | keys |
+| The grid, its panel put up by PRM | MENU | `09 02 02 50` to `02 00 00 00`, and from `09 02 02 01`: everything closed, not back to the panel | keys, twice |
+| The grid, its panel reached from the list | MENU | `+0xF69` 2 to 1 | emulated |
+
+What tells the two cases of MENU apart, in the emulator, is `+0x355`: CH1, CH2, TRIGGER
+and PRM store 1 there, MENU from the oscilloscope leaves it as it was, and with it at 1
+MENU closes everything and puts it back to 0. `+0x355` was not among the bytes read on
+the unit. The emulator also has `+0xF6B` put to 0 on the way in by any of those five
+keys and on the way back to the list, and stock's handlers inside a panel going by the
+low four bits of `+0xF6A` alone: the same changes with the high four at 0, 1 and 2.
+
+### Inside each panel
+
+| Panel (`+0xF6A` low four bits) | Key | What it did | From |
+|---|---|---|---|
+| Display Mode (0) | DOWN | `+0xF6B` 0 to 1 | keys |
+| Display Mode (0) | blue, twice on row 0 and twice on row 1 | `+0x34` 0 to 1 and back, on either row | keys |
+| Cursor Measurement (1) | blue, twice on row 0 | `+0x23A` 0 to 1 with numbers written after it (below), and `+0xF69` read 2 at that read and 1 again at the next, 72 ms later; then `+0x23A` 1 to 0 | keys |
+| Cursor Measurement (1) | blue, twice on row 1 | `+0x23A` 0 to 2 with other numbers written; then 2 to 0 | keys |
+| Parameter Measurement (2) | DOWN | `+0xF6B` 0 to 1: the row of CH2 | keys |
+| Parameter Measurement (2) | blue, on row 0 and on row 1 | `+0xF69` 1 to 2: the grid of that channel | keys |
+| The grid | blue, twice on a cell | One bit of the 16-bit word at `+0x4C` (CH1's row) or `+0x4E` (CH2's), the bit of the cell's number, off and on again | keys on cells 0, 4 and 5 of CH1 and 0 of CH2; the twelve cells of both emulated |
+| The grid | RIGHT | The cell four up: `+0xF6B` `00` to `40` | keys, once; emulated from every cell: nothing from cells 8 to 11 |
+| The grid | DOWN | The next cell: `+0xF6B` `40` to `50` | keys, once; emulated from every cell: nothing from cells 3, 7 and 11 |
+| CH1 Settings (3), CH2 Settings (4) | DOWN | `+0xF6B` 0 to 1, to 2, to 3; in CH1's a fourth DOWN changed nothing | keys (CH1 2026-12-04, CH2 2026-12-10) |
+| CH1 Settings (3) | blue on row 0 | CH1 off: `+0x14` 3 to 2, `+0x15` `02` to `12`, the trigger's channel `+0x16` 0 to 1 and bit 7 of `+0x354` set. Again, CH1 on: `+0x14` 3, `+0x15` `02`; `+0x16` and that bit stayed as they were | keys, 2026-12-04 |
+| CH2 Settings (4) | blue on row 0 | CH2 off: `+0x14` 3 to 1, `+0x15` `02` to `01`; and back. With CH2 off, DOWN and UP changed nothing, and the blue key after them switched CH2 on | keys, 2026-12-04 |
+| CH1 Settings (3), CH2 Settings (4) | blue, twice on rows 1, 2 and 3 | The probe `+0x06` / `+0x07`, the coupling `+0x00` / `+0x01` and the FFT flag `+0x0A` / `+0x0B`, each changed and changed back | keys (CH1 2026-12-04, CH2 2026-12-10) |
+| Trigger Settings (5) | blue on row 0, three times | The mode `+0x17` 1 to 2, to 0, to 1 | keys, 2026-12-04 |
+| Trigger Settings (5) | blue on row 1, twice | The edge `+0x18` 0 to 1 and back | keys, 2026-12-04 |
+| Trigger Settings (5) | DOWN from row 1 | Row 2 with both channels on; nothing with CH2 off | keys, 2026-12-04 |
+| Persistence (6) | blue, twice on each of rows 1, 2 and 3 | `+0x3C` 0 to the row's number, and back to 0 | keys |
+| Persistence (6) | blue on row 0 | Nothing | emulated |
+| Mathematics (7) | blue, twice with `+0xF6B` 1 | `+0x35` 0 to 1 and back | keys |
+| Mathematics (7) | RIGHT with `+0xF6B` 1 | `+0xF6B` 1 to 5 | keys |
+| Mathematics (7) | blue, twice with `+0xF6B` 5 | `+0x35` 0 to 5 and back | keys |
+| Mathematics (7) | DOWN, RIGHT, blue elsewhere | DOWN takes `+0xF6B` from 0 up to 8 one at a time, RIGHT adds four from 1 to 4, and the blue key stores in `+0x35` the number in `+0xF6B`, 1 to 8, or 0 when it is that already; nothing with `+0xF6B` 0 | emulated |
+
+With `+0xF6B` written beyond the rows a panel has, the emulator's blue key stores that
+number as it would a row's: 4 or 5 in `+0x3C` from Persistence, 9 and over in `+0x35`
+from Mathematics, and from row 4 of a channel's panel it changes `+0x08` / `+0x09`, the
+"20M limit" bytes of [`docs/re/parity2_static.md`](../../docs/re/parity2_static.md).
+That page has from the code the last row DOWN reaches in each panel (the table at
+`0x0800B1F0`: 1, 1, 1, 3, 3, 2, 3, 8), that row 4 of a channel's panel cannot be
+reached, and that the row of a channel's panel does not advance while the channel is
+off. Where a key was pressed at such a limit the unit did the same: CH1's panel stopped
+at row 3, and CH2's did not leave row 0 with CH2 off. In the other panels DOWN was not
+pressed on the last row of that table.
+
+### The cursors' numbers
+
+`+0x232` to `+0x238` read -75, 75, 50 and -50 as four signed 16-bit numbers in every
+log of 2026-12-10, before the cursors had been switched on and after. When they were
+switched on the oscilloscope was at 2 ms per division, with CH1 at 200 mV per division
+and its position `+0x04` at -100.
+
+| Blue key | Written with `+0x23A` | As 32-bit floats |
+|---|---|---|
+| Row 0 (`+0x23A` to 1) | `+0x23C`, `+0x240`, `+0x244`, `+0x254`, and `02 02 02` at `+0x258` to `+0x25A` | -6.0, 6.0, 12.0 and 83.33 |
+| Row 1 (`+0x23A` to 2) | `+0x248`, `+0x24C`, `+0x250`, and `01` at `+0x25B` | 1.2, 400.0 and 800.0 |
+
+Those numbers fit cursors at those four positions if a division is 25 columns wide and
+25 counts high: -75 and 75 columns at 2 ms a division are -6 ms and 6 ms, 12 ms apart,
+and one over 12 ms is 83.33 Hz; 50 and -50 counts over a zero at -100 are 150 and 50
+counts, which at 200 mV a division are 1.2 V and 400 mV, 800 mV apart. Which unit each
+float is in was not read anywhere else. Switching the cursors off again changed `+0x23A`
+alone: the numbers stayed.
 
 ## Not covered
 
 - A long press of any key but MENU, MOVE, SELECT and TRIGGER; what MENU's does only as
   the owner saw it. Only MENU's hold was timed.
 - PRM in the multimeter in any function but DC Voltage.
-- The keys inside the panels that CH1, CH2, TRIGGER and PRM open, and the arrows with
-  the cursors on (`+0x354` nibble 3).
+- What each row of the menu's panels and each cell of the grid is called on the screen,
+  and what the settings do to the trace: no screen was looked at in those two sessions.
+- UP and LEFT inside the panels the list leads to and on the grid; the blue key on the
+  first row of Persistence and of Mathematics; six of the eight places of Mathematics
+  and all but four cells of the grid. Those are emulated or not looked at.
+- The arrows with the cursors on (`+0x354` nibble 3).
 - The trigger on CH2.
 - One unit, one firmware version, the instrument's language set to Spanish.
