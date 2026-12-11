@@ -98,6 +98,7 @@ edited.
 | 2 | MENU | `+0xF69` 2 to 1 | keys |
 | any | SELECT, AUTO, SAVE | Nothing seen on the screen | owner; not asked |
 | any | MENU held a few seconds | The screen where the mode is chosen | owner |
+| 0 | blue held | The output `+0xE58` 1 to 0, and 0 to 1 | keys, 2026-12-10 and 2026-12-11 |
 
 In one log of two the request for LEFT at level 2 was followed by no change, and UP and
 DOWN after it changed the frequency by 1.
@@ -112,6 +113,7 @@ after each.
 | MOVE | the oscilloscope | 1, the multimeter. The owner: it comes up in Automatic | by hand, 2026-12-04 |
 | SELECT | the multimeter | 2, the oscilloscope | by hand, 2026-12-04 |
 | TRIGGER | the oscilloscope | 3, the signal generator | by hand, 2026-12-04 |
+| blue | the signal generator | Not read. The generator's output `+0xE58` read 0 before and 1 after. A count of the codes that stock's key scan found, kept by the HID link's patch, had one of code 23 ([`sessions/2026-12-11_key_watch/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-11_key_watch)) | by hand, 2026-12-11 |
 
 How long a key has to be held was timed on MENU the same day, by reading the key
 scan's own bytes about every 2 ms while the owner held it, twice
@@ -241,6 +243,15 @@ low four bits of `+0xF6A` alone: the same changes with the high four at 0, 1 and
 | Mathematics (7) | blue, twice with `+0xF6B` 5 | `+0x35` 0 to 5 and back | keys |
 | Mathematics (7) | DOWN, RIGHT, blue elsewhere | DOWN takes `+0xF6B` from 0 up to 8 one at a time, RIGHT adds four from 1 to 4, and the blue key stores in `+0x35` the number in `+0xF6B`, 1 to 8, or 0 when it is that already; nothing with `+0xF6B` 0 | emulated |
 
+From the oscilloscope's screen the five keys MENU, blue, blue, MENU and MENU, ordered
+one after another, left `+0x34` at 1, and the same five again left it at 0 (2026-12-10;
+2026-12-11 as well,
+[`sessions/2026-12-11_component/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-11_component)).
+With it 1 and both channels on, the owner's photographs of the screen show one curve,
+CH2 against CH1: a rise from the lower left and then flat, with a 1N4148 one day and a
+red LED the other behind 2 kohm on the generator's sine, CH1 before the resistor and CH2
+on the part.
+
 With `+0xF6B` written beyond the rows a panel has, the emulator's blue key stores that
 number as it would a row's: 4 or 5 in `+0x3C` from Persistence, 9 and over in `+0x35`
 from Mathematics, and from row 4 of a channel's panel it changes `+0x08` / `+0x09`, the
@@ -273,8 +284,8 @@ alone: the numbers stayed.
 
 ## Not covered
 
-- A long press of any key but MENU, MOVE, SELECT and TRIGGER; what MENU's does only as
-  the owner saw it. Only MENU's hold was timed.
+- A long press of any key but MENU, MOVE, SELECT and TRIGGER, and the blue key in the
+  generator; what MENU's does only as the owner saw it. Only MENU's hold was timed.
 - PRM in the multimeter in any function but DC Voltage.
 - What each row of the menu's panels and each cell of the grid is called on the screen,
   and what the settings do to the trace: no screen was looked at in those two sessions.
