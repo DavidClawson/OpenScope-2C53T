@@ -6,7 +6,7 @@ Compares against GW1NZ-1 (known-good, 1 PLL + BRAM, same GW1N-1 family).
 """
 import os, sys
 from pathlib import Path
-sys.path.insert(0, os.path.expanduser("~/gw1n2-apicula/tools"))
+sys.path.insert(0, os.path.expanduser("~/projects/fpga-support/gw1n2-apicula/tools"))
 from apycula import chipdb as C
 from apycula import fse_parser, dat_parser
 from apycula.chipdb import load_chipdb
@@ -35,7 +35,7 @@ for apiname, vendor in CASES:
     # a throwaway dev object just to call get_tile_types_by_func (needs .grid)
     # from_fse builds it; reuse the loaded chipdb's grid instead.
     db = load_chipdb(os.path.expanduser(
-        f"~/gw1n2-apicula/tools/apicula/apycula/{apiname}.msgpack.xz"))
+        f"~/projects/fpga-support/gw1n2-apicula/tools/apicula/apycula/{apiname}.msgpack.xz"))
     # PLL/BRAM tile types from the .dat grid letters
     print("  PLL tile types ('P'):", func_ttypes(db, fse, dat, 'P'))
     print("  BRAM tile types ('B'):", func_ttypes(db, fse, dat, 'B'))

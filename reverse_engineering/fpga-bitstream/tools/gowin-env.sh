@@ -1,5 +1,5 @@
 # Source this before running the Apicula chipdb build / fuzzer on mars.
-#   source ~/gw1n2-apicula/tools/gowin-env.sh
+#   source ~/projects/fpga-support/gw1n2-apicula/tools/gowin-env.sh
 #
 # Sets up the Gowin EDA "oracle" (gw_sh) for headless use on Ubuntu 24.04.
 # Background in docs/01-environment-setup.md and the [[gowin-eda-install-mars]] memory.

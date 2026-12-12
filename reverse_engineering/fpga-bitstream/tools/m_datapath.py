@@ -12,9 +12,9 @@ BRAMs / output pins each reaches.
 import os, re
 from collections import defaultdict, deque, Counter
 
-NET = os.path.expanduser("~/m5/scope_unpacked2.v")
+NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked2.v")
 if not os.path.exists(NET):
-    NET = os.path.expanduser("~/m5/scope_unpacked.v")
+    NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked.v")
 txt = open(NET).read()
 CONST = {"VCC", "VSS", "GND", "VDD"}
 norm = lambda w: w[1:] if w.startswith("`") else w

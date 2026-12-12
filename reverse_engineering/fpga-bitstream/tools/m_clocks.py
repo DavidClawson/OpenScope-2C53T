@@ -5,9 +5,9 @@ whose flip-flops occupy distinct regions of the die."""
 import os, re
 from collections import Counter, defaultdict
 
-NET = os.path.expanduser("~/m5/scope_unpacked2.v")
+NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked2.v")
 if not os.path.exists(NET):
-    NET = os.path.expanduser("~/m5/scope_unpacked.v")
+    NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked.v")
 txt = open(NET).read()
 
 # real DFF instances (not DFFSE): grab name (for R{r}C{c}) + CLK net

@@ -9,10 +9,10 @@ If the reused-from-GW1NZ-1 portmap is correct, the PLL decodes with connected
 clock ports; a wrong portmap would leave them empty / mis-routed.
 """
 import os, sys, subprocess, re
-sys.path.insert(0, os.path.expanduser("$HOME/fpga/tools"))
+sys.path.insert(0, os.path.expanduser("$HOME/projects/fpga/tools"))
 import fuzz
 
-APICULA = os.path.expanduser("$HOME/fpga/tools/apicula")
+APICULA = os.path.expanduser("$HOME/projects/fpga/tools/apicula")
 PN = "GW1N-UV1P5QN48XFC7/I6"
 
 V = """

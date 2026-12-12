@@ -20,7 +20,7 @@ import re
 import sys
 from collections import defaultdict, deque, Counter
 
-NETLIST = "/home/david/fpga/work/stock/scope_unpacked_m22_flat.v"
+NETLIST = "/home/david/projects/fpga/work/stock/scope_unpacked_m22_flat.v"
 WIRE_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_]*\b")
 
 

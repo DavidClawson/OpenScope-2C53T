@@ -11,7 +11,7 @@ PllIn(36) | PllOut(5) | PllInDlt(36) | PllOutDlt(5).
 """
 import os, struct
 from pathlib import Path
-import sys; sys.path.insert(0, os.path.expanduser("$HOME/fpga/tools"))
+import sys; sys.path.insert(0, os.path.expanduser("$HOME/projects/fpga/tools"))
 from apycula import dat_parser
 
 GH = os.environ["GOWINHOME"]

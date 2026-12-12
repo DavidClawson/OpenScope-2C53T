@@ -68,7 +68,7 @@ def craft_json(fields, out_path):
     rt = json.load(open(os.path.join(WORK, "top_pnr.json"))) \
         if os.path.exists(os.path.join(WORK, "top_pnr.json")) else None
     if rt is None:
-        rt = json.load(open("/home/david/fpga/tools/roundtrip/top_pnr.json"))
+        rt = json.load(open("/home/david/projects/fpga/tools/roundtrip/top_pnr.json"))
     settings = dict(rt["modules"]["top"]["settings"])
     settings["packer.arch"] = "himbaechel/gowin"
     params = {f"RAW_{k}": str(int(v)) for k, v in sorted(fields.items())}

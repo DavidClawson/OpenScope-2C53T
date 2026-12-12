@@ -7,7 +7,7 @@ PREDICTIONS (late record): trig ~0 = post-trigger; ~1024 = ends at the trigger (
 """
 import os, sys, time
 import numpy as np
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/osc/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame, load_rates
 def tri(ph): ph = np.mod(ph, 1.0); return np.where(ph < 0.5, -1 + 4*ph, 3 - 4*ph)

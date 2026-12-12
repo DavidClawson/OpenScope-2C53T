@@ -36,10 +36,10 @@ PREDICTIONS (written before the run)
      0x09..0x0F, which have no known function).
 """
 import argparse, json, os, re, sys, time
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/osc/scripts")
 from bench import Scope, JDS6600
 
-OUT = "/home/david/osc/reverse_engineering/captures/exp72/"
+OUT = "/home/david/projects/osc/reverse_engineering/captures/exp72/"
 FS = {0x0E: 49930.1, 0x0F: 24979.1, 0x10: 12490.0, 0x11: 4990.8, 0x12: 2494.9}
 
 

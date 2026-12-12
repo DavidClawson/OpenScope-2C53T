@@ -22,7 +22,7 @@ from collections import defaultdict, deque
 
 NET = os.path.join(os.path.dirname(__file__), "m5", "scope_unpacked.v")
 if not os.path.exists(NET):
-    NET = os.path.expanduser("~/m5/scope_unpacked.v")
+    NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked.v")
 txt = open(NET).read()
 CONST = {"VCC", "VSS", "GND", "VDD"}
 norm = lambda w: w[1:] if w.startswith("`") else w

@@ -11,8 +11,8 @@ GW1N-2 chipdb). Coordinate the board/part naming with the maintainers.
 
 ## Build (on mars)
 ```bash
-cd ~/gw1n2-apicula/tools/apicula && source .venv/bin/activate
-export PATH=~/gw1n2-apicula/tools/oss-cad-suite/bin:$PATH
+cd ~/projects/fpga-support/gw1n2-apicula/tools/apicula && source .venv/bin/activate
+export PATH=~/projects/fpga-support/gw1n2-apicula/tools/oss-cad-suite/bin:$PATH
 yosys -p "read_verilog blinky.v; synth_gowin -json blinky.json"
 nextpnr-himbaechel --device GW1N-UV1P5QN48XFC7/I6 --vopt family=GW1N-2 \
     --json blinky.json --write pnr.json --vopt cst=blinky.cst

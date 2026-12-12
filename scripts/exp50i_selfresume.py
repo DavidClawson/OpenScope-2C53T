@@ -4,7 +4,7 @@
     Prediction: edge+40 at the floor at 0x10/0x11/0x12 (201.2 Hz and 50 Hz); edge+250 torn at 0x11/0x12.
 """
 import sys, time, re, numpy as np
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/osc/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame, load_rates
 def body_max(v, fs, f):

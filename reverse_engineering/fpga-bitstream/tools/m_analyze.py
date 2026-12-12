@@ -8,13 +8,13 @@ used cell physically sits on the 19x20 die and how full the fabric is.
 import os, re, sys
 from collections import Counter, defaultdict
 
-NET = os.path.expanduser("~/m5/scope_unpacked2.v")
+NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked2.v")
 if not os.path.exists(NET):
-    NET = os.path.expanduser("~/m5/scope_unpacked.v")
-sys.path.insert(0, os.path.expanduser("~/gw1n2-apicula/tools"))
+    NET = os.path.expanduser("~/projects/fpga-support/m5/scope_unpacked.v")
+sys.path.insert(0, os.path.expanduser("~/projects/fpga-support/gw1n2-apicula/tools"))
 from apycula.chipdb import load_chipdb
 
-db = load_chipdb(os.path.expanduser("~/gw1n2-apicula/tools/apicula/apycula/GW1N-2.msgpack.xz"))
+db = load_chipdb(os.path.expanduser("~/projects/fpga-support/gw1n2-apicula/tools/apicula/apycula/GW1N-2.msgpack.xz"))
 ROWS, COLS = db.rows, db.cols
 txt = open(NET).read()
 

@@ -10,10 +10,10 @@ PLL/chipdb changes.
 """
 import os, sys, subprocess, re
 from collections import Counter
-sys.path.insert(0, os.path.expanduser("~/gw1n2-apicula/tools"))
+sys.path.insert(0, os.path.expanduser("~/projects/fpga-support/gw1n2-apicula/tools"))
 import fuzz
 
-APICULA = os.path.expanduser("~/gw1n2-apicula/tools/apicula")
+APICULA = os.path.expanduser("~/projects/fpga-support/gw1n2-apicula/tools/apicula")
 PN = "GW1N-UV1P5QN48XFC7/I6"
 
 # 256 x 8 single-port synchronous RAM -> Gowin infers a BSRAM block.

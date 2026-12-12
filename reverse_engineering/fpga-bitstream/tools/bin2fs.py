@@ -88,7 +88,7 @@ if __name__ == "__main__":
     ap.add_argument("fsfile")
     ap.add_argument("-d", "--device", default="GW1N-2")
     args = ap.parse_args()
-    dbp = os.path.expanduser(f"~/gw1n2-apicula/tools/apicula/apycula/{args.device}.msgpack.xz")
+    dbp = os.path.expanduser(f"~/projects/fpga-support/gw1n2-apicula/tools/apicula/apycula/{args.device}.msgpack.xz")
     db = load_chipdb(dbp)
     info = bin2fs(args.binfile, args.fsfile, db)
     print("converted:", info)

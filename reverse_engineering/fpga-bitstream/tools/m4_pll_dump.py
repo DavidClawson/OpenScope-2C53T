@@ -5,7 +5,7 @@ delta arrays can be identified by eye, annotated against GW1NZ-1's known values.
 """
 import os, struct
 from pathlib import Path
-import sys; sys.path.insert(0, os.path.expanduser("~/gw1n2-apicula/tools"))
+import sys; sys.path.insert(0, os.path.expanduser("~/projects/fpga-support/gw1n2-apicula/tools"))
 from apycula import dat_parser
 
 GH = os.environ["GOWINHOME"]
