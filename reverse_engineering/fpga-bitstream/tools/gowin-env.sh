@@ -5,7 +5,7 @@
 # Background in docs/01-environment-setup.md and the [[gowin-eda-install-mars]] memory.
 
 # Install root of the license-free Education edition (contains IDE/ and Programmer/).
-export GOWINHOME="${GOWINHOME:-$HOME/gowin/V1.9.11.03_Education}"
+export GOWINHOME="${GOWINHOME:-$HOME/toolchains/gowin/V1.9.11.03_Education}"
 
 # gw_sh pulls in Qt5; on a headless box force the offscreen platform plugin.
 export QT_QPA_PLATFORM=offscreen
