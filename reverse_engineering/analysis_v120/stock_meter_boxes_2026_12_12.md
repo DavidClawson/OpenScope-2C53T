@@ -65,13 +65,52 @@ to added code that counts and then calls `0x0801CAB0` itself.
 | Automatic, 1.5050 V on the leads (2026-11-30, an image without that code) | a reading on the screen; the three floats NaN |
 | Automatic, 1.50 V on the leads (2026-12-12, the owner's photograph) | a reading on the screen; the three labels and no values |
 | DC voltage chosen by its key (2026-12-12) | the boxes with values |
+| HOLD put on by the blue key, the calls counted before and after (2026-12-12) | one call after the key and none in the 10 s that followed; 34 by a read made 5 s after HOLD was taken off |
 
 The logs are in
 [`sessions/2026-12-12_meter_trend`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-12_meter_trend)
 and
 [`sessions/2026-11-30_acv_pairs`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-11-30_acv_pairs).
 
+So with HOLD on the display task does not paint the place: the boxes on the screen are
+the ones of the last paint.
+
+## Up and down in the multimeter
+
+Read for the same work: the two keys were to be given a use in the multimeter, where
+stock has none for them on its plain screen. The handlers of up (`0x0800A148`) and of
+down (`0x0800A900`) go by the mode through a table, and for the multimeter (`0x0800A17A`,
+`0x0800A932`) they look at the menu's entry, `ms[0xF2D]`, and at `ms[0xF5D]` (code):
+
+```
+0800a17a: ldrb.w r0, [r5, #0xf2d]; ldrb.w r1, [r5, #0xf5d]
+0800a182: cmp r0, #5; and.w r0, r1, #0xf0; it eq; cmpeq r0, #0xb0
+0800a18c: beq.w 0x800a3ca                 entry 5 and the high four bits at 0xB
+0800a190: cmp r0, #0xb0; itt ne; movne r0, #0; strbne.w r0, [r5, #0xf5d]
+0800a19a: b.n 0x800a8ca                   out
+0800a3ca: ... movw r3, #0x508; strh r3, [0x20002D54] ...   to the queue at [0x20002D74]
+```
+
+Down is the same with `0x509` (`0x0800ABA4`).
+
+- With the high four bits of `ms[0xF5D]` not `0xB`, each of the two stores 0 in that byte
+  and changes nothing else of the state; with `0xB` there and the menu not on entry 5 it
+  changes nothing; with `0xB` there and the menu on entry 5 it gets to the code above.
+  (emulation of the two handlers on RAM of the unit, over five pairs of byte and entry
+  for the first two cases)
+- Twenty-one instructions of the image store `ms[0xF5D]`, these two among them. What
+  puts `0xB` in its high bits and what the command `0x508` / `0x509` does were not read.
+
+## PRM's number
+
+On the unit (2026-12-12, DC voltage, leads in the air, PRM on): `REF` at the top left of
+the screen and the difference in mV, with 4 decimals under 10 mV (`-1.8000 mV`) and with
+3 from there (`-10.700 mV`). In the state, `+0xF3D` is 1, the unit's code `+0xF38` is 0
+and the decimals' byte `+0xF34` is 4 or 3 to match.
+
 ## Not established
 
 - Why the boxes are empty in Automatic: what fills the three floats was not read.
+- What puts `0xB` in the high bits of `ms[0xF5D]`, and what the command of up and down
+  with it does.
 - The rate in other functions than DC voltage.
