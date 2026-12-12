@@ -6,7 +6,7 @@ PREDICTIONS: late record (edge+189+fill on): rising edge at a CONSTANT raw index
 """
 import os, sys, time, re
 import numpy as np
-sys.path.insert(0, "/home/david/projects/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame, load_rates
 def edges(v):

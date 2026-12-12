@@ -27,11 +27,11 @@ PREDICTIONS (written before the run)
 """
 import os, re, sys, time, hashlib
 import numpy as np
-sys.path.insert(0, "/home/david/projects/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame
 
-OUT = "/home/david/projects/osc/reverse_engineering/captures/exp73/"
+OUT = "/home/david/projects/openscope/reverse_engineering/captures/exp73/"
 
 
 def st(sc):

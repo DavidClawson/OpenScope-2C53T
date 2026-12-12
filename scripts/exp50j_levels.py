@@ -4,7 +4,7 @@ distance back from k to the last rising and last falling crossing of the level L
 v[k-1], v[k-64]. AUTO with edges vs commits per level (commits > edges = fallback reads present).
 """
 import sys, time, re, numpy as np
-sys.path.insert(0, "/home/david/projects/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame
 sc = Scope("/dev/ttyACM0"); saved = {}
