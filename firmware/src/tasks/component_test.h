@@ -42,6 +42,25 @@ typedef struct {
     bool  is_pass;           /* Within tolerance? */
 } comp_test_result_t;
 
+/* Family of a diode or an LED, named from its forward voltage and the
+ * current that voltage was read at. Each row has parts behind it, measured
+ * on a 2C53T (issue #135); the rows and what was measured for each are in
+ * component_test.c. */
+typedef enum {
+    DIODE_FAMILY_UNKNOWN = 0,   /* under every row, a short, open, or a current outside the range */
+    DIODE_FAMILY_SCHOTTKY,      /* Schottky or germanium diode */
+    DIODE_FAMILY_SILICON,       /* one silicon junction */
+    DIODE_FAMILY_DOUBLE,        /* two silicon junctions in series, or an infrared LED */
+    DIODE_FAMILY_LED_RED,       /* LED: red, orange, yellow or an older green */
+    DIODE_FAMILY_LED_BLUE,      /* LED: blue, white or a newer green; or a low zener in reverse */
+    DIODE_FAMILY_COUNT
+} diode_family_t;
+
+/* Currents the family is told between: the least and the most at which the
+ * parts behind the rows were measured. */
+#define DIODE_FAMILY_MIN_AMPS 50e-6f
+#define DIODE_FAMILY_MAX_AMPS 5e-3f
+
 /* Initialize component tester */
 void comp_test_init(void);
 
@@ -63,6 +82,15 @@ bool comp_test_resistor(float measured_ohms, float nominal_ohms, float tolerance
 
 /* Convenience: decode resistor color bands from value */
 const char *comp_test_resistor_bands(float ohms);
+
+/* Family of a diode from its forward voltage (volts, positive) and the
+ * current it was read at (amperes). DIODE_FAMILY_UNKNOWN for a voltage
+ * measure_diode() calls a short or open, and for a current outside
+ * DIODE_FAMILY_MIN_AMPS..DIODE_FAMILY_MAX_AMPS. Pure: no state, no hardware. */
+diode_family_t comp_test_diode_family(float vf, float test_amps);
+
+/* Short name of a family for the screen; "---" for DIODE_FAMILY_UNKNOWN */
+const char *comp_test_diode_family_name(diode_family_t family);
 
 /* Get config */
 const comp_test_config_t *comp_test_get_config(void);

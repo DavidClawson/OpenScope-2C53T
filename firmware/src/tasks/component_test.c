@@ -26,6 +26,10 @@
 /* Fraction of peak for time constant (1 - 1/e ≈ 0.632) */
 #define TAU_FRACTION          0.632f
 
+/* Diode forward voltage outside which nothing is named (volts) */
+#define DIODE_SHORT_VF          0.01f
+#define DIODE_OPEN_VF           5.0f
+
 /* Module state */
 static comp_test_config_t s_config;
 static bool s_initialized = false;
@@ -198,12 +202,12 @@ static void measure_diode(const int16_t *voltage_samples,
     result->measured_vf = fabsf_safe(v_avg);
 
     /* Open / short classification */
-    if (result->measured_vf < 0.01f) {
+    if (result->measured_vf < DIODE_SHORT_VF) {
         result->status = COMP_RESULT_SHORT;
         result->is_pass = false;
         return;
     }
-    if (result->measured_vf > 5.0f) {
+    if (result->measured_vf > DIODE_OPEN_VF) {
         result->status = COMP_RESULT_OPEN;
         result->is_pass = false;
         return;
@@ -220,6 +224,81 @@ static void measure_diode(const int16_t *voltage_samples,
     }
 
     result->deviation_pct = 0.0f;
+}
+
+/* ------------------------------------------------------------------ */
+/* Diode family                                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Lower bound of each row at 1 mA, and what it comes down for each tenfold
+ * of current under 1 mA (volts). A row ends where the next begins.
+ *
+ * The parts behind the rows, each measured on one 2C53T (issue #135 has
+ * the table; tests/test_component.c holds every reading), in volts at
+ * 1 mA:
+ *   Schottky    1N5819 0.215, 1N5817 0.232, BAT85 0.281
+ *   silicon     6A6 0.495, UF4007 0.564, 1N5408 0.569, 1N4148 0.623,
+ *               BC547B 0.635, 1N4729A 0.692 and 1N4727A 0.721 (zeners,
+ *               forward)
+ *   double      BC517 with base joined to collector 1.130
+ *   LED red     red 1.858, yellow 1.873
+ *   LED blue    green 2.481; white 2.817 at 200 uA; blue 2.562 at 500 uA
+ *
+ * The first four rows come down 0.10 V a tenfold, and with that every
+ * reading of those parts from 50 uA to 1 mA is in its row. The last
+ * comes down 0.28 V a tenfold: the green LED gains 0.36 V from 50 uA to
+ * 1 mA, and with 0.10 V it is in the row under its own at 50, 100 and
+ * 200 uA.
+ *
+ * From 1 to 5 mA the bounds of 1 mA are used. What was measured there
+ * stays in its row: four silicon diodes at 2 mA, and at 5 mA the 1N5817
+ * (0.324 V), the BAT85 (0.370 V) and the UF4007 (0.647 V). No LED was
+ * measured over 1 mA.
+ *
+ * Not measured, so placed by the row's name only: a germanium diode, an
+ * infrared LED, an older (GaP) green LED. A zener of 3 V or 3.6 V read in
+ * reverse lands in the LED rows (1N4727A: 2.463 V at 1 mA); it is told
+ * from an LED only by reading it the other way too.
+ */
+static const float diode_row_low[DIODE_FAMILY_COUNT - 1] = {
+    0.12f, 0.42f, 0.85f, 1.45f, 2.30f
+};
+static const float diode_row_per_decade[DIODE_FAMILY_COUNT - 1] = {
+    0.10f, 0.10f, 0.10f, 0.10f, 0.28f
+};
+
+diode_family_t comp_test_diode_family(float vf, float test_amps)
+{
+    /* Written so that a NaN in either argument gives UNKNOWN */
+    if (!(vf >= DIODE_SHORT_VF && vf <= DIODE_OPEN_VF)) {
+        return DIODE_FAMILY_UNKNOWN;
+    }
+    if (!(test_amps >= DIODE_FAMILY_MIN_AMPS && test_amps <= DIODE_FAMILY_MAX_AMPS)) {
+        return DIODE_FAMILY_UNKNOWN;
+    }
+
+    float decades = test_amps < 1e-3f ? log10f(1e-3f / test_amps) : 0.0f;
+
+    diode_family_t family = DIODE_FAMILY_UNKNOWN;
+    for (int row = 0; row < DIODE_FAMILY_COUNT - 1; row++) {
+        if (vf >= diode_row_low[row] - diode_row_per_decade[row] * decades) {
+            family = (diode_family_t)(row + 1);
+        }
+    }
+    return family;
+}
+
+const char *comp_test_diode_family_name(diode_family_t family)
+{
+    switch (family) {
+    case DIODE_FAMILY_SCHOTTKY: return "Schottky/Ge";
+    case DIODE_FAMILY_SILICON:  return "Silicon";
+    case DIODE_FAMILY_DOUBLE:   return "2 junctions/IR";
+    case DIODE_FAMILY_LED_RED:  return "LED red/yellow";
+    case DIODE_FAMILY_LED_BLUE: return "LED grn/blu/wht";
+    default:                    return "---";
+    }
 }
 
 /* ------------------------------------------------------------------ */
