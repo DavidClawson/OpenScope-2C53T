@@ -202,6 +202,12 @@ and scans it; if already blank the erase is skipped. So this is **erase-if-neede
 fixed address**, not an append log — which confirms `scripts/stock_settings.py`'s
 fixed-offset model (language byte at `0x0800602C`) is correct.
 
+> **Emulation, 2026-12-11:** with a page that is not blank the saver leaves that scan for
+> `0x08029B06`: one erase, and the whole page programmed back, the first 512 bytes new and
+> the other 1536 as read. That, and what the saver does when Factory Reset calls it with
+> 0 (defaults into the state, none of them in the calibration tables, `0xAA` as the
+> signature), is in [stock_factory_reset_2026_12_11.md](stock_factory_reset_2026_12_11.md).
+
 > **Correction for `analysis_v120/stock_iap_bootloader.md`:** the claim that stock has "no
 > in-app programming path at all" is right about *firmware update* but wrong as stated.
 > Stock unlocks and programs its own flash — just this one page.
