@@ -241,9 +241,10 @@ Dark Blue -> Classic Green -> High Contrast -> Night Red -> Dark Blue
 Scope <-> Meter
 ```
 
-Fresh or erased settings default to `Meter`: the application starts in
-Multimeter mode and configures the DMM frontend immediately after FPGA
-initialization. Selecting `Scope` keeps the normal oscilloscope startup path.
+The saved choice decides the first screen after power-on. With nothing
+saved (a new or erased unit) the release image (`guest-coldtrace`) starts in
+`Scope`, because its meter only does DC V; builds with the complete meter
+(`guest-coldtrace-meter`, the plain build) start in `Meter`.
 
 ### Oscilloscope Settings Sub-menu (depth 1)
 
