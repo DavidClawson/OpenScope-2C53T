@@ -112,12 +112,51 @@ each, against photographs of the generator screen.
 
 | Offset | Abs Address | Live reading |
 |--------|-------------|--------------|
-| +0xE58 | 20000F50 | 0 or 1; changes while the generator screen is operated. Not established |
+| +0xE58 | 20000F50 | The generator's output: 1 on, 0 off. The blue key held in the generator (code 23 of the key scan) switches it; it is saved in the settings page and restored at start-up. See "The output's byte" below |
 | +0xE59 | 20000F51 | Waveform as its position in the menu, read entry by entry with the label on the screen: 1 Square Wave, 2 Sawtooth wave, 3 Half-wave, 4 Full Wave, 5 Step Wave, 6 Reverse Step Wave, 7 Index Up, 8 Index Decrease, 9 Direct Current, 10 Multi-audio, 11 Sink Pulse, 12 Lorentz waves. 0 is one step before Square Wave in the menu; the builder at `0x08029E14` (a 13-way switch on this byte) fills its samples from a 100-point table at `0x0804D848` that is a sine to within half a count. Its label was not noted |
 | +0xE5C | 20000F54 | Frequency in Hz, 32 bits (1000, 2000, 15000, 35000, 50000 seen) |
 | +0xE60 | 20000F58 | Duty cycle in % |
 | +0xE61 | 20000F59 | Amplitude in tenths of a volt (30 for 3.0 V, 20 for 2.0 V) |
 | +0xE62 | 20000F5A | One period of the wave: 100 16-bit DAC values |
+
+**The output's byte.** In the code of the unmodified V1.2.0 image three instructions
+write `+0xE58`: the handler of the blue key held in the generator (`0x0800D9F8`, in the
+handler at `0x0800D954`, which ends in the timer routine `0x08029D40`), the routine that
+sets the defaults (`0x0802954C`) and the start-up's restore from the settings page:
+
+```
+0802ce1c: ldm    r3, {r0, r1, r2, r3}       the page's words at 0x1C, 0x20, 0x24 and 0x28
+0802ce26: lsrs   r0, r2, #8
+0802ce28: lsrs   r1, r2, #16
+0802ce2a: lsrs   r7, r2, #24
+0802ce2c: strb.w r2, [sl, #0xe58]           the output, from the page's byte 0x24
+0802ce30: strb.w r0, [sl, #0xe59]           the waveform, 0x25
+0802ce34: strb.w r1, [sl, #0xe60]           the duty, 0x26
+0802ce38: strb.w r7, [sl, #0xe61]           the amplitude in tenths of a volt, 0x27
+0802ce3c: str.w  r3, [sl, #0xe5c]           the frequency, 0x28
+```
+
+On one unit (stock V1.2.0 with the HID link's patch, which orders keys through stock's
+own key scan and reads RAM and flash; 2026-12-10 and 2026-12-11, logs in
+[`sessions/2026-12-10_xy_and_save/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-10_xy_and_save),
+[`sessions/2026-12-11_key_watch/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-11_key_watch)
+and
+[`sessions/2026-12-11_component/`](https://github.com/Metalaria/fnirsi-2c53t-link/tree/main/sessions/2026-12-11_component)):
+
+- The blue key held, ordered in the generator, took `+0xE58` from 1 to 0 and from 0 to 1.
+  Held by hand there, the byte read 1 afterwards, and a count of the codes that stock's
+  key scan found, kept by the link, had one of code 23.
+- With the red clip on CH1's probe and nothing else, a sine of 100 Hz and 3.0 V: after
+  the key was ordered twice (the byte read 0 and then 1) stock's measurement of CH1 read
+  2.99 V and 3 V peak to peak.
+- Switched off with the power key with the waveform just changed from 1 to 0 and the
+  byte 0: after the next start the page's bytes `0x24` and `0x25` read `00 00` (they had
+  read `01 01` before the power-off) and `+0xE58` and `+0xE59` read 0 and 0.
+- Switched off, before that, with the byte turned to 0 and nothing else changed: after
+  the next start it read 1. The page was not read before or after that power-off, so
+  whether it was saved is not known.
+- Both of those starts ended in the multimeter (mode 1 at 5.4 s and 5.3 s of the new
+  boot), with the generator the last mode used.
 
 These are the absolute addresses that Section 13 gives for `draw_bitmap_flag`,
 `draw_x_pos`, `draw_y_pos` and `draw_width` (see the note there).
@@ -177,7 +216,7 @@ of texts; no screen was photographed.
 
 | Offset | Abs Address | Live reading | Checked |
 |--------|-------------|--------------|---------|
-| +0x34 | 2000012C | The setting of the menu's first entry, Display Mode: the blue key on either of its two rows took it from 0 to 1 and back | keys |
+| +0x34 | 2000012C | The setting of the menu's first entry, Display Mode: the blue key on either of its two rows took it from 0 to 1 and back. With it 1 and CH1 and CH2 on the screen drew one curve, CH2 against CH1 (X-Y): photographed with a 1N4148 and with a red LED, each behind 2 kohm on the generator's sine, CH1 before the resistor and CH2 on the part, a rise from the lower left and then flat. With it 1 the HID link, which copies each channel's record from stock's acquisition, copied none in a run of ten seconds; with it 0 it copies them | keys; with it 1 the screen was photographed on 2026-12-10 and 2026-12-11 and the records asked for on 2026-12-11 |
 | +0x35 | 2000012D | The choice of the menu's last entry, Mathematics: 0, or the number of the place the cursor was on when the blue key was pressed (`+0xF6B`: 1 and 5 on the unit); the blue key on the place it holds puts it back to 0 | keys at 1 and 5; 2 to 4 and 6 to 8 emulated |
 | +0x3C | 20000134 | The choice of the entry Persistence: 0, or the number of the row the blue key was pressed on (1, 2 and 3); the blue key on the row it holds puts it back to 0 | keys |
 | +0x4C, +0x4E | 20000144, 20000146 | Two 16-bit words: which of twelve measurements are on for CH1 and for CH2. Bit n is cell n of the grid that the entry Parameter Measurement (and the PRM key) leads to. They read `0x0F35` and `0x0125`; the blue key switched bits 0, 4 and 5 of CH1's and bit 0 of CH2's off and on again | keys; the other bits emulated |
@@ -265,7 +304,7 @@ Dynamic state that changes during oscilloscope operation.
 | +0x3D | 20000135 | `frame_counter` | uint8 | **1** | — | Frame/update counter (wraps at 99) |
 | +0x40 | 20000138 | `measurement_state` | uint32 | **25** | scope_measure + many unknowns | Current label is provisional. In the newer posture-cluster trace this field behaves like a pointer/list head with elements at offsets `+4`, `+8`, and `+16`, and is cleared to `0` when exhausted. That looks more structured than a plain scalar measurement selector. |
 
-> ⚠ **LIVE 2026-12:** set from the oscilloscope's menu on a running unit, `+0x34` is the setting of its entry Display Mode (0 and 1, the blue key switching it), `+0x35` the choice of its entry Mathematics (0, and 1 and 5 on the unit) and `+0x3C` the choice of its entry Persistence (0, or 1 to 3): each of those two is the number in `+0xF6B` when the blue key was pressed, and 0 again at a second press there. `+0x4C` and `+0x4E`, which have no row, are two 16-bit words, one for CH1 and one for CH2, with a bit for each cell of the grid of the measurements (four of the bits switched on the unit). See "Live Readings" above.
+> ⚠ **LIVE 2026-12:** set from the oscilloscope's menu on a running unit, `+0x34` is the setting of its entry Display Mode (0 and 1, the blue key switching it; with it 1 the screen drew CH2 against CH1), `+0x35` the choice of its entry Mathematics (0, and 1 and 5 on the unit) and `+0x3C` the choice of its entry Persistence (0, or 1 to 3): each of those two is the number in `+0xF6B` when the blue key was pressed, and 0 again at a second press there. `+0x4C` and `+0x4E`, which have no row, are two 16-bit words, one for CH1 and one for CH2, with a bit for each cell of the grid of the measurements (four of the bits switched on the unit). See "Live Readings" above.
 
 > ⚠ **LIVE 2026-11:** on a running unit `+0x20` read as one signed 64-bit number, the horizontal position in ns; `+0x28` and `+0x2A` are 16-bit counters and `+0x2C` an 8-bit one that run down after a key changed the time base or a position; `+0x2F` steps through the AUTO key's sequence (0 when none runs), `+0x31` holds the couplings that sequence restores and `+0x32` its count of 10 ms ticks. See "Live Readings" above.
 
