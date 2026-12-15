@@ -36,6 +36,8 @@
 #include "button_scan.h"
 #include "settings_store.h"
 #include "power.h"
+#include "auto_off.h"
+#include "usb_debug.h"
 #include "task.h"
 #include <stdio.h>
 #include <string.h>
@@ -109,6 +111,9 @@ void input_handle_settings_ok(void)
         case 0: /* Oscilloscope Settings -- enter sub-menu */
             settings_depth = 1;
             settings_sub_selected = 0;
+            break;
+        case 2: /* Auto Shutdown -- cycle Off/5/10/15/30/60 min */
+            auto_off_step(1);
             break;
         case 3: /* Display Mode -- cycle theme */
             theme_cycle();
@@ -341,6 +346,107 @@ static void mask_auto_key(char *pb, size_t n)
         scope_mask_focus = false;
         snprintf(pb, n, "%s", !ok ? "MASK: NOT SET" :
                               st == MASK_PF_TEACHING ? "MASK: cancelled" : "MASK: off");
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * Orderly power-off: the POWER hold and the auto power-off end here.
+ * ═══════════════════════════════════════════════════════════════════ */
+
+static void input_power_off(void) __attribute__((noreturn));
+static void input_power_off(void)
+{
+    const theme_t *th = theme_get();
+    const uint16_t bg = 0x0010;     /* the POWER countdown's background */
+
+    ui_modal_active = true;
+    lcd_fill_rect(60, 80, 200, 80, bg);
+    font_draw_string_center(160, 110, "Goodbye!",
+                            th->success, bg, &font_large);
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    /* Last chance to persist: an orderly power-off is the one place we
+     * KNOW the settings are about to stop existing in RAM. Runs behind
+     * the "Goodbye!" frame so its SPI2 traffic is invisible to the
+     * user, and before the rail drops. */
+    (void)settings_store_flush(settings_now_ms());
+
+    /* PC9 LOW, then reset (stock does the same). On battery the rail
+     * drops; on USB, where dropping PC9 alone used to hang on this frame,
+     * the reset lands on the charge screen. */
+    power_off();
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * Auto power-off (util/auto_off.h)
+ *
+ * The countdown overlay is drawn from this task under ui_modal_active, the
+ * same way as the POWER hold countdown below, so the display task cannot
+ * paint over it. It is repainted whole once a second, which also heals a
+ * frame that slipped past the modal claim.
+ * ═══════════════════════════════════════════════════════════════════ */
+
+static bool     s_auto_off_shown;   /* the countdown overlay owns the screen */
+static uint32_t s_auto_off_secs;    /* the second last drawn */
+
+static void auto_off_hand_back(QueueHandle_t dq)
+{
+    s_auto_off_shown = false;
+    ui_modal_active = false;
+    send_cmd(dq, DCMD_REDRAW_ALL);
+}
+
+static void auto_off_draw(uint32_t secs)
+{
+    const theme_t *th = theme_get();
+    const uint16_t bg = 0x0010;     /* the POWER countdown's background */
+    char num[8];
+    snprintf(num, sizeof(num), "%lu", (unsigned long)secs);
+    lcd_fill_rect(60, 80, 200, 80, bg);
+    font_draw_string_center(160, 86, "Auto power-off", th->warning, bg, &font_medium);
+    font_draw_string_center(160, 108, num, th->text_primary, bg, &font_large);
+    font_draw_string_center(160, 142, "Press any key to stay on",
+                            th->text_secondary, bg, &font_small);
+}
+
+bool input_auto_off_activity(QueueHandle_t dq)
+{
+    (void)auto_off_kick(settings_now_ms());
+    if (!s_auto_off_shown)
+        return false;
+    auto_off_hand_back(dq);
+    return true;
+}
+
+void input_auto_off_service(QueueHandle_t dq)
+{
+    uint32_t left_ms = 0;
+    switch (auto_off_check(settings_now_ms(), usb_debug_connected(), &left_ms)) {
+    case AUTO_OFF_RUN:
+        /* USB plugged in, or the setting changed, during the warning. */
+        if (s_auto_off_shown)
+            auto_off_hand_back(dq);
+        return;
+
+    case AUTO_OFF_WARN: {
+        const uint32_t secs = (left_ms + 999u) / 1000u;
+        if (!s_auto_off_shown) {
+            /* Claim the screen; let a frame already in flight finish. */
+            ui_modal_active = true;
+            vTaskDelay(pdMS_TO_TICKS(120));
+            s_auto_off_shown = true;
+            s_auto_off_secs = 0u;
+        }
+        if (secs != s_auto_off_secs) {
+            auto_off_draw(secs);
+            s_auto_off_secs = secs;
+        }
+        return;
+    }
+
+    case AUTO_OFF_NOW:
+    default:
+        input_power_off();
     }
 }
 
@@ -860,8 +966,11 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
 
     case BTN_LEFT:
         if (current_mode == MODE_SETTINGS && settings_depth == 0 &&
-            (settings_selected == 3 || settings_selected == 7)) {
-            if (settings_selected == 3)
+            (settings_selected == 2 || settings_selected == 3 ||
+             settings_selected == 7)) {
+            if (settings_selected == 2)
+                auto_off_step(-1);
+            else if (settings_selected == 3)
                 theme_cycle_reverse();
             else
                 startup_mode_adjust(-1);
@@ -941,8 +1050,11 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
 
     case BTN_RIGHT:
         if (current_mode == MODE_SETTINGS && settings_depth == 0 &&
-            (settings_selected == 3 || settings_selected == 7)) {
-            if (settings_selected == 3)
+            (settings_selected == 2 || settings_selected == 3 ||
+             settings_selected == 7)) {
+            if (settings_selected == 2)
+                auto_off_step(1);
+            else if (settings_selected == 3)
                 theme_cycle();
             else
                 startup_mode_adjust(1);
@@ -1108,21 +1220,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             }
 
             /* Still held after 3 seconds — power off */
-            lcd_fill_rect(60, 80, 200, 80, bg);
-            font_draw_string_center(160, 110, "Goodbye!",
-                                    th->success, bg, &font_large);
-            vTaskDelay(pdMS_TO_TICKS(500));
-
-            /* Last chance to persist: an orderly power-off is the one place we
-             * KNOW the settings are about to stop existing in RAM. Runs behind
-             * the "Goodbye!" frame so its SPI2 traffic is invisible to the
-             * user, and before the rail drops. */
-            (void)settings_store_flush(settings_now_ms());
-
-            /* PC9 LOW, then reset (stock does the same). On battery the
-             * rail drops; on USB, where dropping PC9 alone used to hang on
-             * this frame, the reset lands on the charge screen. */
-            power_off();
+            input_power_off();
         }
         power_done:
         break;

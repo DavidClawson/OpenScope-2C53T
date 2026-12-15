@@ -57,6 +57,7 @@
 #include "theme.h"
 #include "scope_state.h"
 #include "math_channel.h"
+#include "auto_off.h"
 #include "ui.h"        /* METER_SUBMODE_COUNT / METER_LAYOUT_* and the globals */
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -432,6 +433,7 @@ static void power_cycle(void)
     math_op = 0;
     meter_submode = 0;
     meter_layout = 0;
+    auto_off_set_mins(AUTO_OFF_DEFAULT_MINS);
     if (flash_regions_bind_w25q() != FLASH_REGION_OK) {
         printf("FATAL: rebind failed\n");
         exit(2);
@@ -1839,7 +1841,7 @@ static void test_a_compaction_cut_inside_a_sector_erase_is_never_applied(void)
 typedef enum {
     F_CH1_VDIV, F_CH2_VDIV, F_TIMEBASE, F_TRIG_LEVEL, F_TRIG_MODE,
     F_CH1_COUPLING, F_THEME, F_MATH_OP, F_METER_SUBMODE, F_METER_LAYOUT,
-    F_COUNT
+    F_AUTO_OFF, F_COUNT
 } field_t;
 
 static int field_span(field_t f)
@@ -1855,6 +1857,7 @@ static int field_span(field_t f)
     case F_MATH_OP:       return MATH_COUNT;
     case F_METER_SUBMODE: return METER_SUBMODE_COUNT;
     case F_METER_LAYOUT:  return METER_LAYOUT_COUNT;
+    case F_AUTO_OFF:      return auto_off_option_count();
     case F_COUNT:         break;
     }
     return 0;
@@ -1874,6 +1877,7 @@ static int field_get(field_t f)
     case F_MATH_OP:       return math_op;
     case F_METER_SUBMODE: return meter_submode;
     case F_METER_LAYOUT:  return meter_layout;
+    case F_AUTO_OFF:      return auto_off_index();
     case F_COUNT:         break;
     }
     return -1;
@@ -1893,6 +1897,7 @@ static void field_set(field_t f, int v)
     case F_MATH_OP:       math_op = (uint8_t)v; break;
     case F_METER_SUBMODE: meter_submode = (uint8_t)v; break;
     case F_METER_LAYOUT:  meter_layout = (uint8_t)v; break;
+    case F_AUTO_OFF:      auto_off_set_mins(auto_off_option((uint8_t)v)); break;
     case F_COUNT:         break;
     }
 }

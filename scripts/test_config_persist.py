@@ -49,6 +49,7 @@ TEST_C = FW / TEST_REL
 SRCS = (
     "src/util/config.c",
     "src/util/settings_store.c",
+    "src/util/auto_off.c",
     "src/drivers/flash_regions.c",
     "src/ui/theme.c",
     "src/ui/scope_state.c",
@@ -220,6 +221,13 @@ MUTATIONS: tuple[Mutation, ...] = (
         file="src/util/settings_store.c",
         old="    meter_layout  = clamp_idx(cfg->meter_layout, METER_LAYOUT_COUNT, METER_LAYOUT_FULL);\n",
         new="    (void)0;  /* mutant: meter_layout not restored */\n",
+        expect_fail=("changes survive power cycles across compaction",),
+    ),
+    Mutation(
+        name="auto-shutdown restore in settings_store_apply()",
+        file="src/util/settings_store.c",
+        old="    auto_off_set_mins(cfg->auto_shutdown_mins);\n",
+        new="    (void)0;  /* mutant: auto-shutdown not restored */\n",
         expect_fail=("changes survive power cycles across compaction",),
     ),
     # ── the test's own fault injection ──────────────────────────────────
