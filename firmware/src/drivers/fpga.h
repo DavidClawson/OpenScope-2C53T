@@ -382,9 +382,9 @@ typedef struct {
     volatile uint32_t acq_poll_reads;      /* EXP-54: reads that found the rolling buffer (no strobe), total */
     volatile uint32_t acq_polls_last;      /* EXP-54: such reads before the last handover */
     volatile uint32_t acq_edge_kept;       /* edge filter: strobed records of the chosen edge */
-    volatile uint32_t acq_edge_dropped;    /* edge filter: strobed records of the other edge */
+    volatile uint32_t acq_edge_dropped;    /* edge filter: strobed records of the other edge, held (not shown) */
     volatile uint32_t acq_edge_unknown;    /* edge filter: not classifiable -> committed unfiltered */
-    volatile uint32_t acq_edge_starved;    /* edge filter: other edge, shown anyway (AUTO, nothing for a budget) */
+    volatile uint32_t acq_edge_starved;    /* edge filter: other edge, shown as free-run (AUTO, nothing for a budget); not in dropped */
     volatile uint32_t pc0_edges;           /* PC0 (data-ready) falling edges via EXINT0.
                                             * One per fresh ready event — the instrument
                                             * for engine cycle rate per trigger regime,
