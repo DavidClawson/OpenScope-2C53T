@@ -38,6 +38,11 @@
  *   MEASURED     ranges 0-7. Ranges 4-7: two units within 2.6 %. Ranges 0-3:
  *                one unit, 7-9-level fits with residuals under one count,
  *                both channels within 1.3 %.
+ *                NOTE: since 2026-11-27 MEASURED includes rows from a single
+ *                unit (ranges 0-3, s00500's). Before, it meant cross-checked:
+ *                ranges 5-7 on bench unit #1 by three methods and against a
+ *                second unit and rig (Stlkv). A MEASURED row is now one well
+ *                fitted unit at least, not necessarily two.
  *   PROVISIONAL  ranges 8-9. One unit at usable resolution. The label carries
  *                a leading '~'.
  *   NONE         no range at present. Kept for out-of-domain arguments and
@@ -122,8 +127,15 @@ extern "C" {
  * 25.2 / CH2 25.3 counts per Vpp, per-channel scale r6 0.924 / 0.948,
  * r5 0.943 / 0.966. Against the two units now in the table, unit #1's rows
  * times 0.92 were within 3.6 % on ranges 5-7: the correction was right.
+ *
+ * The #ifndef is for the host tests only: they build scope_cal.c a second
+ * time with a scale other than 1.0 (the Makefile's *_scaled binaries) to
+ * prove the multiply reaches every row and every consumer, which a unity
+ * scale cannot show. No firmware build sets it.
  */
+#ifndef SCOPE_CAL_SOURCE_SCALE
 #define SCOPE_CAL_SOURCE_SCALE     1.0f
+#endif
 
 typedef enum {
     SCOPE_CAL_NONE = 0,     /* unusable range — caller must show ADC counts */
