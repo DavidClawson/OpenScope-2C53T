@@ -178,7 +178,8 @@ def main() -> int:
             print(f"   {DIM}{r.name}{RESET}  {name}\n      {YELLOW}{reason}{RESET}")
         print(
             f"\n   {DIM}Most are fixed by building first (make -C firmware/bootloader, etc.)\n"
-            f"   and providing archive/2C53T Firmware V1.2.0/.{RESET}"
+            f"   and providing archive/2C53T Firmware V1.2.0/.\n"
+            f"   Full list: CONTRIBUTING.md, \"Running the tests\".{RESET}"
         )
 
     if failed:

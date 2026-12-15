@@ -184,7 +184,15 @@ The `dfu-util` + `make flash-all` path above is what I use and test on macOS. Us
 
 ### Stock USB update channel — no case opening (macOS / Linux / Windows)
 
-Separate from the ROM DFU path above: the device's **stock bootloader** also accepts firmware over USB-C with the case closed. Hold **MENU + tap Power** to enter upgrade mode (LCD shows "firmware upgrade") — the device mounts a FAT12 drive named `IAP`. This is the first-flash route for `guest` images (README Path A); run the `caldump` image first.
+Separate from the ROM DFU path above: the device's **stock bootloader** also accepts firmware over USB-C with the case closed. To put the device in upgrade mode:
+
+1. Disconnect the USB cable.
+2. Hold **MENU** and tap **Power**. The LCD shows "firmware upgrade".
+3. Connect the USB cable. The device shows a FAT12 drive named `IAP`.
+
+If you connect the USB cable before you tap **Power**, the device does not start upgrade mode.
+
+This is the first-flash route for `guest` images (README Path A); run the `caldump` image first.
 
 > **If a tap is not enough:** hold MENU, then press **and hold** Power until `Firmware upgrade` is on the screen, and only then release Power. The factory bootloader samples MENU once at start-up, latches the power rail only after it has drawn that text, and does not start USB until Power is released, so the `IAP` drive cannot appear while the key is still down. Pressing Power again in upgrade mode switches the unit off. On one stock V1.2.0 unit this sequence (cable plugged in after releasing Power) worked where MENU + a short tap with the cable attached did not. This is read from the archived bootloader image, not bench-measured: see [`factory_iap_bootloader_usb_update_path_2026-11-20.md`](../reverse_engineering/analysis_v120/factory_iap_bootloader_usb_update_path_2026-11-20.md).
 
