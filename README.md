@@ -56,7 +56,7 @@ python3 ../scripts/iap_flash.py     # MENU + tap Power → upgrade mode → dete
 
 Three caveats, stated plainly:
 
-- The **multimeter in this image reads DC Voltage only**, alongside the scope (EXP-23). It runs the meter chip's own auto mode. The fix for the other functions — [@Stlkv](https://github.com/Stlkv)'s corrected command header and display decoder ([#33](https://github.com/DavidClawson/OpenScope-2C53T/pull/33), [#35](https://github.com/DavidClawson/OpenScope-2C53T/pull/35)) — builds as `guest-coldtrace-meter`, tested on his unit, and becomes the default once validated on ours.
+- The **multimeter in `guest-coldtrace` reads DC Voltage only**, alongside the scope (EXP-23), using the meter chip's own auto mode. For every meter function, build or download **`guest-coldtrace-meter`**: it carries [@Stlkv](https://github.com/Stlkv)'s command header and display decoder ([#33](https://github.com/DavidClawson/OpenScope-2C53T/pull/33), [#35](https://github.com/DavidClawson/OpenScope-2C53T/pull/35)) and, as of v0.5.0, reads DC/AC volts, resistance into megohms, continuity and diode within 0.35% of a reference DMM on bench unit #1.
 - v0.4.0 has run on **three units across both known board revisions**: bench unit #1 and [@mquerostudio](https://github.com/mquerostudio)'s unit #3 (both V1.4), and [@saulvalenzuela23](https://github.com/saulvalenzuela23)'s early unlabelled board ([#37](https://github.com/DavidClawson/OpenScope-2C53T/issues/37)). Bench unit #2 is [@Stlkv](https://github.com/Stlkv)'s V1.4, which ran development builds.
 - **It is not the default `make guest` boot path yet.** Folding it in is on the roadmap.
 
@@ -69,6 +69,9 @@ The short version; see [Feature maturity](#feature-maturity) below for how far e
 - **Triggering from the buttons**: AUTO/NORMAL/SINGLE, level, Rising/Falling, and horizontal position with pre-trigger capture (v0.4.0)
 - **FFT and waterfall on the live capture**
 - **Waveform pass/fail masks** — teach from good captures, judge every later one, stop on a failure (v0.4.1)
+- **Live measurement badges** (about 4 updates a second), **STOP that holds the trace**, and a scope that no longer freezes on clipped, flat or wrong-edge inputs (v0.5.0)
+- **A meter you drive with softkeys**: Big, Limits, Graph, Stats and Fuse views, Hold and Relative; every function in `guest-coldtrace-meter`, checked against a reference DMM (v0.5.0)
+- **Charge screen on USB and stock-like power-off**, and **Startup on Boot** honoured (v0.5.0)
 - 4 navigable UI modes: oscilloscope, multimeter, signal generator, settings
 - 4 color themes, variable-width bitmap fonts at 4 sizes
 - FreeRTOS with display + input tasks; 15/15 button matrix at 500 Hz
@@ -101,14 +104,14 @@ reviewable promotion-ladder spec per feature.
 | Cold-boot FPGA configuration | **S2** | Bit-banged SSPI only. The same bytes through the SPI3 peripheral are still silently discarded. |
 | Live capture, CH1 | **S2** | Reproducible across power cycles on bench unit #1; v0.4.0 also captures live on unit #3 (V1.4) and on the unlabelled early board. |
 | Live capture, CH2 | **S2** | Armed at boot in `guest-coldtrace` (EXP-38): a fresh boot reads CH2's own tone beside CH1's, no shell command. The CH2 attenuator ladder has not been re-measured since arming. |
-| Vertical scale (volts/div) | **S3** | Ranges 5/6/7 measured and cross-validated four ways; 4/8/9 provisional and marked `~`; 0–3 rail and return `0.0`, with callers falling back to ADC counts. **Absolute scale is unverified** — every gain traces to an amplitude commanded from an unchecked source. One constant fixes it when a trusted source arrives. |
-| Horizontal scale (time/div) | **S3** | 8 of 21 timebase codes measured; the rest show `--` rather than a guess. The UI button reaches the FPGA as of 2026-08-19 — before that it moved a label and nothing else. |
+| Vertical scale (volts/div) | **S3** | One table from two units (#112, v0.5.0): ranges 4–7 measured on both, 0–3 on one, 8–9 provisional and marked `~`. Checked against a DMM on bench unit #1 (2026-12-08): ranges 6–9, both channels, within 2.4% and linear. |
+| Horizontal scale (time/div) | **S3** | All 21 timebase codes measured and fold-tested against a crystal-locked source (#75, v0.5.0). On bench unit #1, `fpga scope freq` reads a JDS6600 within 0.09% from 500 Hz to 500 kHz. The UI button reaches the FPGA as of 2026-08-19 — before that it moved a label and nothing else. |
 | Freq badge | **S3** | Spectral, with a held-out fixture and a bin-stratified assertion. Refuses on torn records instead of guessing; answers ~87% of bench captures and has never been wrong on them. |
 | Vpp / Vrms / Period badges | **S2** | Bench-validated against a commanded sine, 3 ranges × 2 codes (EXP-19, 2026-08-20): Vrms within 3.8%, frequency-derived Period within 0.2%, Vpp within 7% with a small residual positive bias (peak detection reads high on a noisy record even after percentile trimming — Vrms is the number to trust). Same-source circularity means this is pipeline+linearity, not absolute volts. Duty passed its host battery but has not faced a commanded duty cycle yet. |
 | Trigger level | **S2** | Digital, SPI3 register `0x08`. The comparator fires at code − 28 on ranges 5 and 7 alike (EXP-56). Set from the device: **MOVE** hands **UP/DOWN** to the level, and the marker sits where the hardware fires (bench-checked on unit #1). |
 | Trigger modes, edge, position | **S2** | AUTO / NORMAL / SINGLE, Rising / Falling (a firmware filter — the FPGA fires on both edges, EXP-55), and horizontal position (**MOVE** twice, **LEFT/RIGHT**; trigger at mid-screen by default). Captures are time-ordered with the trigger in the middle. Guarded by `scripts/exp22_stability.py --trigger-only`, 21 scenarios with negative controls. |
 | Settings persistence | **S2** | Commissioned on hardware 2026-08-20: first record ever written to the W25Q, then restored — and pushed into the FPGA — across three consecutive power cycles. Until that day every write was refused by a build-time interlock (`SETTINGS_PERSIST_WRITES=0`) no bench build had ever enabled, so this row previously said "real" while zero records existed — the matrix's first *over*statement. **Documented gap** (still true): a change carries only if a later button press or an orderly power-off follows it. |
-| Multimeter | **S1** | In `guest-coldtrace` (the release image) the meter runs its own auto mode and reads **DC volts** alongside the scope; other functions do nothing yet. The command-header fix and the display decoder (@Stlkv, #33/#35) drive all functions in `guest-coldtrace-meter`, tested on a second unit, not yet on ours. |
+| Multimeter | **S3** | `guest-coldtrace-meter` drives every function. On bench unit #1 against a reference DMM (2026-12-15): DCV +0.1%, ACV within 0.35% at 20 Hz–1 kHz, 3 MΩ within 0.03%, continuity at stock speed. The host test suite replays the decoder against 188 frames with stock's own readings (#125). `guest-coldtrace` reads DC volts only. |
 | Signal generator | **S1** | Reachable; under OpenScope the output has never been characterised against an instrument. Under stock V1.2.0 one unit's has, against a Brymen BM869s (#122): 52 Ω of output impedance, 1.0527 V RMS for the 3.0 V sine, a 1 Hz setting that plays 2.2 Hz — [reference measurements](docs/reference/stock_v120_measurements.md#signal-generator). |
 | Screenshot capture (BMP) | **S0** | **Corrected 2026-10-03 — this row said S1, "has a call site and writes to flash"; neither was true.** `src/util/screenshot.c` has no caller and nothing writes the stock FAT volume. SAVE printed `SAVED #n` and saved nothing; it now says `SAVE: not in this build`. Screenshots work over USB: `scripts/screenshot.py` (CRC-verified, needs a held screen). |
 | Rendering path | **S3** | Flicker-free column compositor with a redraw gate. Display stability is bench-measured through the real render path (EXP-22, 2026-09-03): both channels driven, amplitude/frequency/phase varied, 11/11 scenarios lock to ≤1 px, with an on-hardware negative control that correctly fails. The scope trace **autoscales** to fill the band, so the vertical graticule does not currently mean the volts/div the status bar prints — that is the remaining S4 item. |
@@ -118,7 +121,8 @@ reviewable promotion-ladder spec per feature.
 | Protocol decoders (UART/SPI/I2C/CAN/K-Line) | **S0** | No call sites. |
 | Auto-measurements engine (`measurement_compute`) | **S0** | Still has no caller — superseded by `scope_measure.c`, which drives the badges above. Its one unique quantity (rise/fall time) is unwired; the rest is scheduled for deletion (see the spec). |
 | Waveform pass/fail (mask) | **S3** | Taught from N captures, aligned on the hardware trigger, refuses records it cannot compare. On unit #1 (EXP-69, twice): 0 false fails in ~40 records; +30% amplitude and +5% frequency failed every record; a trigger-level change was refused rather than scored; stop-on-fail holds the failing capture with its failing columns in red. From the buttons: **AUTO** teaches / clears, **MOVE** → *Mask* sets tolerances and stop-on-fail, **OK** resumes after a held failure; bounds are drawn on the trace. Guarded by `scripts/bench_regression.py` ([spec](docs/specs/scope/mask-pass-fail.md)). |
-| XY / roll / trend | **S0** | No call sites. |
+| X-Y display | **S1** | Reachable in the scope (PRM); leaving it restores both offset references (#116, bench-checked). Not characterised. |
+| Roll / trend | **S0** | No call sites. |
 | `modules/` | **S0** | 17 guided-procedure files across four trades, with a provisional schema ([`modules/README.md`](modules/README.md)) — but no loader: nothing in the firmware reads them. |
 
 ### Sharp edges — read before trusting the screen
@@ -166,7 +170,7 @@ Steps, before you flash anything else:
    1. Disconnect the USB cable.
    2. Hold **MENU** and tap **Power**.
    3. Connect the USB cable. The unit shows a drive named `IAP`.
-2. Flash the release asset `openscope-2c53t-v0.4.1-caldump.bin` (or the v0.4.0 one; they read the page identically) (`python3 scripts/iap_flash.py flash <path>`, or drag it onto the `IAP` drive on Windows). It is read-only: it writes nothing, it only reports the page.
+2. Flash the release asset `openscope-2c53t-v0.5.0-caldump.bin` (or any earlier release's; they all read the page identically) (`python3 scripts/iap_flash.py flash <path>`, or drag it onto the `IAP` drive on Windows). It is read-only: it writes nothing, it only reports the page.
 3. The unit reboots into it. Photograph the screen and write down the CRC32. If you can run PR #41's `caldump` and `mem read 0x08006000 1024`, save the 4096 bytes too — that is the copy you can restore from.
 4. Re-enter upgrade mode and flash the scope image. The caldump image shows its pages in a loop and does not read the buttons. **Power** does not turn it off. To start upgrade mode from caldump:
    1. Disconnect the USB cable.
