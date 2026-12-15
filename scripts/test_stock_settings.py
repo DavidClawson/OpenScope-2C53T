@@ -62,6 +62,55 @@ def main() -> int:
     if unknown_language["language"]["confidence"] != "unknown":
         raise SystemExit(f"unexpected unknown-language decode: {unknown_language['language']}")
 
+    # The generator's five settings, as a unit switched off with the output
+    # on and a square wave of 2 kHz, 30 % duty and 2.5 V would save them.
+    saved = bytearray(sample_blob())
+    saved[0x24:0x28] = bytes([1, 1, 30, 25])
+    saved[0x28:0x2C] = (2000).to_bytes(4, "little")
+    generator = stock.parse_stock_settings(bytes(saved))["generator"]
+    expected_generator = {
+        "output": {"raw": 1, "value": "on"},
+        "waveform": {"raw": 1, "value": "Square Wave"},
+        "duty_percent": 30,
+        "amplitude_tenths": 25,
+        "amplitude_volts": 2.5,
+        "frequency_hz": 2000,
+    }
+    if generator != expected_generator:
+        raise SystemExit(f"generator settings not decoded: {generator}")
+    fields = stock.parse_stock_settings(bytes(saved))["fields"]
+    if (
+        fields["generator_output"],
+        fields["generator_waveform"],
+        fields["generator_duty"],
+        fields["generator_amplitude"],
+        fields["generator_frequency"],
+    ) != (1, 1, 30, 25, 2000):
+        raise SystemExit(f"raw generator fields not decoded: {fields}")
+
+    saved[0x24] = 0
+    saved[0x25] = 0
+    off = stock.parse_stock_settings(bytes(saved))["generator"]
+    if off["output"] != {"raw": 0, "value": "off"}:
+        raise SystemExit(f"generator output off not decoded: {off}")
+    if off["waveform"] != {"raw": 0, "value": None}:
+        raise SystemExit(f"the menu's first waveform must have no name: {off}")
+
+    # Bytes of a page that was never saved: reported raw, named as nothing.
+    erased = stock.parse_stock_settings(sample_blob())["generator"]
+    if erased["output"] != {"raw": 0xFF, "value": None}:
+        raise SystemExit(f"erased generator output was given a name: {erased}")
+    if erased["waveform"]["value"] is not None or erased["frequency_hz"] != 0xFFFFFFFF:
+        raise SystemExit(f"erased generator bytes not reported raw: {erased}")
+
+    # Every byte of 0x24..0x2B belongs to exactly one generator field.
+    for offset in range(0x24, 0x2C):
+        names = [field["name"] for field in stock.fields_overlapping(offset, offset + 1)]
+        if len(names) != 1 or not names[0].startswith("generator_"):
+            raise SystemExit(f"offset 0x{offset:02X} is not one generator field: {names}")
+    if [field["name"] for field in stock.fields_overlapping(0x23, 0x24)] != []:
+        raise SystemExit("offset 0x23 was given a field")
+
     meter = stock.parse_stock_settings(sample_blob(0xAA, 1))
     if meter["startup_mode"]["mode"] != "multimeter":
         raise SystemExit(f"unexpected meter startup inference: {meter['startup_mode']}")
