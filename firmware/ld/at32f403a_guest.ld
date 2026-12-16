@@ -40,6 +40,29 @@ SECTIONS
     . = ALIGN(4);
   } >FLASH
 
+  /* Zero-wait window (EXP-95, 2026-12-16). The AT32F403A at EOPB0=0xFE serves
+   * flash below 0x08020000 with no wait states; above it a data read costs
+   * ~115 cycles a word against ~10 below (`ui flashbench`). The app starts at
+   * 0x08007000, so ~100 KB of it is fast, and .text fills that in link order:
+   * whatever links late runs slow. .fast goes first and pins code the display
+   * and acquisition paths run constantly:
+   *   font.o  the glyph renderer (it linked at 0x0803072C)
+   *   fpga.o  the acquisition task, already inside the window; pinned so
+   *           what goes ahead of it cannot push it out
+   * Keep it small: everything here evicts the same amount from the end of
+   * the window. Moving the 20.6 KB of glyph tables in (EXP-95 variant A)
+   * pushed out the TMR3 ISR and the input handler and made every view
+   * slower. */
+  .fast :
+  {
+    . = ALIGN(4);
+    *font.o(.text .text.*)
+    *fpga.o(.text .text.*)
+    . = ALIGN(4);
+    _efast = .;
+  } >FLASH
+  ASSERT(_efast <= 0x08020000, "the .fast section must end inside the zero-wait window")
+
   .text :
   {
     . = ALIGN(4);

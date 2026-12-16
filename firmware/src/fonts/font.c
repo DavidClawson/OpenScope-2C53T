@@ -17,6 +17,14 @@ static uint8_t font_glyph_index(char c, const font_t *font)
     return font->charmap[code - font->first_char];
 }
 
+/* One band of an opaque glyph, expanded to RGB565 before it is blitted.
+ * Static, not on the stack: the display task's stack is sized for its
+ * callers, and only one task draws to the LCD at a time (the bus could not be
+ * shared either). 256 pixels: a whole glyph for the 12-24 px fonts, about
+ * four rows of the 70 px meter digits. Every glyph is narrower than this. */
+#define FONT_BAND_PX 256u
+static uint16_t font_band[FONT_BAND_PX];
+
 uint8_t font_draw_char(uint16_t x, uint16_t y, char c,
                        uint16_t fg, uint16_t bg, const font_t *font)
 {
@@ -38,25 +46,46 @@ uint8_t font_draw_char(uint16_t x, uint16_t y, char c,
          * Must use per-pixel writes (slower but preserves background). */
         for (uint8_t row = 0; row < font->height; row++) {
             const uint8_t *row_data = &glyph_data[row * bytes_per_row];
+            uint32_t bits = 0;
             for (uint8_t col = 0; col < glyph_w; col++) {
-                if (row_data[col / 8] & (0x80 >> (col % 8))) {
+                if ((col & 7u) == 0u) bits = row_data[col >> 3];
+                if (bits & 0x80u)
                     lcd_set_pixel(x + col, y + row, fg);
-                }
+                bits <<= 1;
             }
         }
-    } else {
-        /* Opaque mode: use window write for speed */
-        lcd_set_window(x, y, glyph_w, font->height);
-        for (uint8_t row = 0; row < font->height; row++) {
-            const uint8_t *row_data = &glyph_data[row * bytes_per_row];
-            for (uint8_t col = 0; col < glyph_w; col++) {
-                if (row_data[col / 8] & (0x80 >> (col % 8))) {
-                    lcd_write_data(fg);
-                } else {
-                    lcd_write_data(bg);
+    } else if (glyph_w > 0u) {
+        /* Opaque: expand a band of rows into RAM, then lcd_blit_rect() it,
+         * which writes the bus in a tight loop and the screenshot shadow in
+         * one pass. Until 2026-12-16 each pixel was an lcd_write_data() call
+         * (bus, counter and shadow, one pixel at a time) and re-read its
+         * glyph byte: the call may store through any pointer, so the compiler
+         * reloaded row_data[col / 8] for every pixel, and the glyph tables
+         * link above 0x08020000, where a flash data read costs ~115 cycles
+         * against ~10 for the bus write (EXP-95, `ui flashbench`). Each
+         * glyph byte is now read once. */
+        const uint32_t band = FONT_BAND_PX / glyph_w;   /* rows per blit */
+        if (band == 0u) return advance;                 /* wider than a band: no font has one */
+        for (uint32_t row0 = 0; row0 < font->height; row0 += band) {
+            uint32_t rows = font->height - row0;
+            if (rows > band) rows = band;
+            uint16_t *p = font_band;
+            for (uint32_t row = row0; row < row0 + rows; row++) {
+                const uint8_t *row_data = &glyph_data[row * bytes_per_row];
+                for (uint32_t col = 0; col < glyph_w; col += 8u) {
+                    uint32_t bits = row_data[col >> 3];
+                    uint32_t n = glyph_w - col;
+                    if (n > 8u) n = 8u;
+                    for (; n; n--) {
+                        *p++ = (bits & 0x80u) ? fg : bg;
+                        bits <<= 1;
+                    }
                 }
             }
+            lcd_blit_rect(x, (uint16_t)(y + row0), glyph_w, (uint16_t)rows, font_band);
         }
+    }
+    if (!transparent) {
         /* Opaque also owns the inter-glyph gap (advance > glyph width).
          * Without this, pixels of whatever was drawn there before survive
          * between the glyphs: a changing FFT peak readout showed "500'5kHz"

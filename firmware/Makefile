@@ -727,10 +727,11 @@ test-redraw-gate: $(BUILD_DIR)/test_redraw_gate
 # negative control. See tests/test_font.c.
 $(BUILD_DIR)/test_font: tests/test_font.c src/fonts/font.c src/fonts/font.h \
                         src/fonts/font_small.c src/fonts/font_medium.c \
-                        src/fonts/font_large.c src/fonts/font_xlarge.c | $(BUILD_DIR)
+                        src/fonts/font_large.c src/fonts/font_xlarge.c \
+                        src/fonts/font_huge.c src/fonts/font_unit.c | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/fonts -Isrc/drivers $< src/fonts/font.c \
 		src/fonts/font_small.c src/fonts/font_medium.c src/fonts/font_large.c \
-		src/fonts/font_xlarge.c -o $@
+		src/fonts/font_xlarge.c src/fonts/font_huge.c src/fonts/font_unit.c -o $@
 
 test-font: $(BUILD_DIR)/test_font
 	$<

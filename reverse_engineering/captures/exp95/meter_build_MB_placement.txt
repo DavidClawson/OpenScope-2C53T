@@ -1,0 +1,21 @@
+view       kind             n   avg_us   max_us   px/draw  win/draw   per s
+time       time-live       16    63902    64316     53760       320     3.2
+time       strip           14    14387    30300      8469       227     2.8
+fft        fft             17    40150    40305     62234       601     3.4
+fft        strip           14    14606    30424      8472       228     2.8
+fft        fft-math        17    14354    14637         0         0     3.4
+fft        fft-cols        17    10462    10597     47680       320     3.4
+split      split           16    40736    41140     62235       921     3.2
+split      strip           15    13122    14096      8472       228     3.0
+split      fft-math        17    14374    14598         0         0     3.4
+split      fft-cols        17     5883     6043     21440       320     3.4
+waterfall  waterfall       16    37168    37844     63214       520     3.2
+waterfall  strip           14    14431    29656      8472       228     2.8
+xy         xy              21    39250    53565     62488       405     4.2
+xy         strip           12    12895    13984      8476       229     2.4
+keys       time-full       10    35419    35794     71041      9038     nan
+keys       time-live       20    64383    65690     53760       320     nan
+keys       strip           16    13280    14189      8472       228     nan
+keys       redraw-all      10    57269    57675    171601      9428     nan
+meter      draw             4    26626    26766         0         0     nan
+meter: 4 draws sampled (0 full), over_budget +4 (px/win not counted there)

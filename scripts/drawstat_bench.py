@@ -5,7 +5,10 @@ For each view (Time, FFT, Split, Waterfall, X-Y) it lets the scope run for a
 few seconds on a steady signal and reads, per kind of repaint: how many ran,
 their average / max wall time in microseconds, and the pixels and address
 windows each wrote. Then it times key-press repaints (DCMD_REDRAW_ALL) by
-opening and closing the Trigger menu.
+opening and closing the Trigger menu. Last, the meter screen: `ui dump`
+reports only the latest meter draw's time, so it is polled and every new draw
+is recorded (draw_meter_screen()'s own DWT timing, the over_budget counter's
+source).
 
 Use it before and after a display change and compare the tables; the
 numbers are the point, not a pass/fail. Wall time includes preemption by
@@ -24,6 +27,8 @@ sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from bench import Scope, JDS6600  # noqa: E402
 
 VIEWS = ["time", "fft", "split", "waterfall", "xy"]
+METER = re.compile(r"meter_ui draws=(\d+) full_clears=(\d+) partial_clears=(\d+) "
+                   r"draw_us=(\d+) max_draw_us=(\d+) over_budget=(\d+)")
 ROW = re.compile(r"^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
 
 
@@ -43,11 +48,29 @@ def view_now(sc):
     return int(m.group(1)) if m else -1
 
 
+def meter_draws(sc, seconds):
+    """Every meter draw in `seconds`: [(draw_us, full)], plus over_budget delta."""
+    seen, first, draws = None, None, []
+    t_end = time.time() + seconds
+    while time.time() < t_end:
+        m = METER.search(sc.cmd("ui dump", 3))
+        if m:
+            n, full, part, us, _mx, ob = (int(g) for g in m.groups())
+            if seen is not None and n == seen[0] + 1:
+                draws.append((us, full > seen[1]))
+            if first is None:
+                first = ob
+            seen = (n, full, ob)
+        time.sleep(0.05)
+    return draws, (seen[2] - first) if seen else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scope", default="/dev/ttyACM0")
     ap.add_argument("--jds", default="/dev/ttyUSB0")
     ap.add_argument("--seconds", type=float, default=5.0)
+    ap.add_argument("--meter-seconds", type=float, default=12.0)
     ap.add_argument("--json")
     a = ap.parse_args()
 
@@ -83,13 +106,27 @@ def main():
         sc.cmd("btn prm", 3); time.sleep(0.4)
     results["keys"] = read_stats(sc)
 
+    # Meter screen, steady state (whatever it redraws on its own).
+    sc.cmd("mode meter", 4); time.sleep(2.0)
+    md, ob = meter_draws(sc, a.meter_seconds)
+    sc.cmd("mode scope", 4)
+    us = [d[0] for d in md]
+    if us:
+        results["meter"] = {"draw": dict(n=len(us), avg_us=sum(us) // len(us), last_us=us[-1],
+                                         max_us=max(us), px=0, win=0,
+                                         full=sum(1 for d in md if d[1]), over_budget=ob)}
+
     print("%-10s %-11s %6s %8s %8s %9s %9s %7s"
           % ("view", "kind", "n", "avg_us", "max_us", "px/draw", "win/draw", "per s"))
-    for name in VIEWS + ["keys"]:
-        for k, d in results[name].items():
-            rate = d["n"] / a.seconds if name != "keys" else float("nan")
+    for name in VIEWS + ["keys", "meter"]:
+        for k, d in results.get(name, {}).items():
+            rate = d["n"] / a.seconds if name not in ("keys", "meter") else float("nan")
             print("%-10s %-11s %6d %8d %8d %9d %9d %7.1f"
                   % (name, k, d["n"], d["avg_us"], d["max_us"], d["px"], d["win"], rate))
+    if "meter" in results:
+        d = results["meter"]["draw"]
+        print("meter: %d draws sampled (%d full), over_budget +%d (px/win not counted there)"
+              % (d["n"], d["full"], d["over_budget"]))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(results, f, indent=1)
