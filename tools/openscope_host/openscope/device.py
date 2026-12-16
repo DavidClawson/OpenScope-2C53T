@@ -143,6 +143,8 @@ NEVER_SHELL_ROWS = {
                      "(FPGA_CONFIG_B builds)",
     "spi3 edgecap": "takes over the SPI3 pins and bit-bangs CONFIG_ENABLE (0x15) frames "
                     "(FPGA_CONFIG_B builds)",
+    "fpga hello": "takes over the SPI3 pins (PB3-PB6) as GPIO and bit-bangs the hello-world "
+                  "FPGA image's check (FPGA_HELLO builds)",
 }
 # No such rows today. Denied so that a future command with one of these
 # names cannot reach --level unsafe before anyone has reviewed it.

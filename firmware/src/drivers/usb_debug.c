@@ -7396,6 +7396,23 @@ static void dbg_delay_us(uint32_t us)
 #define DBG_CLK_MAX_COUNT    1000000u
 #define DBG_CLK_MAX_HALF_US  100000u
 
+#if defined(FPGA_HELLO) && FPGA_HELLO
+/* fpga hello — rerun the hello-world check against the open-toolchain image
+ * (guest-hello) and print both frames. The counter keeps advancing across
+ * reruns; the pass condition is +1 between the two frames of one run. */
+static void cmd_fpga_hello(void)
+{
+    bool ok = fpga_hello_test();
+    for (unsigned f = 0; f < 2u; f++) {
+        usb_debug_printf("frame %u: ", f);
+        for (unsigned i = 0; i < 8u; i++) usb_debug_printf("%02X", fpga.hello_frame[f][i]);
+        usb_debug_printf("\r\n");
+    }
+    usb_debug_printf("loopback %u/4  ->  %s\r\n", (unsigned)fpga.hello_loop_pass,
+                     ok ? "HELLO OK" : "hello FAILED");
+}
+#endif
+
 /* fpga dbgclk <count> [half_us] — emit `count` RISING edges on PC6, the
  * diagnostic image's sample clock. One rising edge = one sample, so this is
  * the sample-rate knob in its entirety. Default half_us=10 (~50 kHz).
@@ -8407,6 +8424,10 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga diag clear                 Clear FPGA bench counters/state\r\n"),
     CMD_V("fpga selftest", cmd_fpga_selftest, SC_EXACT,
           "fpga selftest                   Precondition table: SPI3 clk, IDCODE anchor,\r\n" "                                USART2 state, every driven pin's mode+level\r\n"),
+#if defined(FPGA_HELLO) && FPGA_HELLO
+    CMD_V("fpga hello", cmd_fpga_hello, SC_EXACT,
+          "fpga hello                      hello image: rerun the HELO/loopback check\r\n"),
+#endif
 #if defined(FPGA_ALT_BITSTREAM)
     CMD_A("fpga dbgclk", cmd_fpga_dbgclk, 0,
           "fpga dbgclk <count> [half_us]   debugclk image: N rising edges on PC6 (=N samples)\r\n"),

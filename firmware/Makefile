@@ -1118,6 +1118,32 @@ guest-configB: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG
 guest-configB: LDSCRIPT = ld/at32f403a_guest.ld
 guest-configB: clean all
 
+# [BENCH 2026-12-15] guest-hello — FPGA "hello world": the first bitstream
+# authored with the open toolchain (fpga-2c53t repo, hello/), loaded by the
+# proven bit-bang loader in place of the stock scope image. guest-configB's
+# exact configuration plus three changes: the alternate payload
+# (fpga_bitstream_hello.h), FPGA_HELLO (runs fpga_hello_test() right after
+# config) and the debug overlay. No scope capture, meter or cal — the image
+# only talks on the four SSPI pins (see firmware/fpga/hello_top.notes.txt).
+#
+# READ (scope mode, bottom strip):
+#   line 3 CFG:  D1 = DONE_FINAL set -> the chip accepted the image.
+#   line 4 HI:OK S:48454C4F D:+1 LB:4/4 -> user logic is live and answering.
+# D1 with HI:NO localises the fault to the design/pins; D0 to the image. An
+# unconfigured or dead FPGA reads S:FFFFFFFF (MISO pull-up).
+# Recovery: the image lives only in FPGA SRAM — flash any normal build and
+# power-cycle (hold POWER -> Goodbye -> unplug USB -> replug).
+guest-hello: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello: clean all
+
+# Same design, apicula's NATIVE packing (466 frames, no BSRAM-init region,
+# 0x10 flags byte 0xAE). Run only after guest-hello: it answers whether the
+# chip needs stock's 722-frame shape or takes open-toolchain output as is.
+guest-hello-native: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_native.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-native: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-native: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD

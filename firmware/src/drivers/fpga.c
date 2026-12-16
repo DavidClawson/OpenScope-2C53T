@@ -847,6 +847,15 @@ static void spi3_pump_h2_record(const uint8_t *tx, uint32_t n)
 #ifndef FPGA_CONFIG_B
 #define FPGA_CONFIG_B  0
 #endif
+/* FPGA_HELLO (make guest-hello): the payload is the open-toolchain hello image,
+ * so run fpga_hello_test() after config. Needs the bit-bang loader and the
+ * alternate payload; a hello test against the stock bitstream would just fail. */
+#ifndef FPGA_HELLO
+#define FPGA_HELLO 0
+#endif
+#if FPGA_HELLO && !(FPGA_CONFIG_B && defined(FPGA_ALT_BITSTREAM))
+#error "FPGA_HELLO needs FPGA_CONFIG_B=1 and FPGA_ALT_BITSTREAM (see make guest-hello)"
+#endif
 
 /* Faithful-boot variant (2026-08-14, `make guest-coldtrace-faithful`) — makes
  * the Build B sequence BYTE-EXACT to stock's captured wire protocol (June
@@ -4887,6 +4896,120 @@ uint8_t fpga_bitbang_config_sequence(void)
     if (sched_running && acq_task_handle) vTaskResume(acq_task_handle);
     return fpga.cfg_status_reg[3];
 }
+
+#if FPGA_HELLO
+/* ═══════════════════════════════════════════════════════════════════
+ * FPGA "hello world" — the first image authored with the open toolchain
+ * (fpga-2c53t repo, hello/hello_top.v; built by hello/build.sh, reshaped to
+ * stock's header/frame layout by hello/stockshape.py). It uses ONLY the four
+ * SSPI pins, in stock's directions (MCU drives SCK/MOSI/CS, FPGA drives MISO),
+ * and releases them to user logic via the SSPI_AS_GPIO fuse — the same single
+ * fuse bit stock sets.
+ *
+ * Contract (SPI mode 3, MSB first; the FPGA changes MISO only on FALLING edges):
+ *   CS low, 64 clocks -> 48 45 4C 4F ("HELO") then a 32-bit frame counter
+ *                        that advances by exactly 1 per CS-low frame.
+ *   CS high           -> MISO = ~MOSI (combinational, no clock).
+ * MISO keeps its pull-up, so an undriven line reads 1: the loopback checks
+ * use both MOSI levels, and "HELO" contains zero bits, so a dead or
+ * unconfigured FPGA cannot pass by accident.
+ *
+ * Clocked slowly on purpose. The loader's bb_xfer() reads MISO a few ns after
+ * raising SCK; the hello image's output goes through a 64:1 mux and general
+ * routing, so this test gives each half-period about a microsecond instead.
+ * ═══════════════════════════════════════════════════════════════════ */
+static void hello_delay(void)
+{
+    for (volatile int d = 0; d < 100; d++) { __asm__ volatile("nop"); }
+}
+
+static uint8_t hello_xfer(uint8_t value)
+{
+    uint8_t result = 0;
+    for (uint8_t i = 0; i < 8u; ++i) {
+        GPIOB->clr = BB_SCK;                       /* falling edge: FPGA shifts */
+        if (value & 0x80u) GPIOB->scr = BB_MOSI;
+        else               GPIOB->clr = BB_MOSI;
+        hello_delay();
+        GPIOB->scr = BB_SCK;                       /* rising edge */
+        hello_delay();
+        result = (uint8_t)(result << 1);
+        value  = (uint8_t)(value << 1);
+        if (GPIOB->idt & BB_MISO) result |= 1u;
+    }
+    return result;
+}
+
+bool fpga_hello_test(void)
+{
+    gpio_init_type gpio_cfg;
+    gpio_default_para_init(&gpio_cfg);
+
+    int sched_running = (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING);
+    if (sched_running && acq_task_handle) vTaskSuspend(acq_task_handle);
+
+    /* Mode-3 idle first (SCK HIGH, CS HIGH, MOSI LOW), then take the pins. */
+    GPIOB->scr = BB_SCK | BB_CS;
+    GPIOB->clr = BB_MOSI;
+    gpio_cfg.gpio_pins = BB_SCK | BB_MOSI | BB_CS;
+    gpio_cfg.gpio_mode = GPIO_MODE_OUTPUT;
+    gpio_cfg.gpio_out_type = GPIO_OUTPUT_PUSH_PULL;
+    gpio_cfg.gpio_drive_strength = GPIO_DRIVE_STRENGTH_STRONGER;
+    gpio_init(GPIOB, &gpio_cfg);
+    gpio_cfg.gpio_pins = BB_MISO;
+    gpio_cfg.gpio_mode = GPIO_MODE_INPUT;
+    gpio_cfg.gpio_pull = GPIO_PULL_UP;
+    gpio_init(GPIOB, &gpio_cfg);
+    hello_delay();
+
+    /* 1) Loopback, CS high: MOSI 0,1,0,1 -> expect MISO 1,0,1,0. */
+    uint8_t pass = 0;
+    for (uint8_t k = 0; k < 4u; ++k) {
+        bool mosi = (k & 1u) != 0;
+        if (mosi) GPIOB->scr = BB_MOSI; else GPIOB->clr = BB_MOSI;
+        hello_delay();
+        bool miso = (GPIOB->idt & BB_MISO) != 0;
+        if (miso == !mosi) pass++;
+    }
+    GPIOB->clr = BB_MOSI;
+    fpga.hello_loop_pass = pass;
+
+    /* 2) Two back-to-back 64-bit frames. */
+    for (uint8_t f = 0; f < 2u; ++f) {
+        GPIOB->clr = BB_CS;
+        hello_delay();
+        for (uint8_t i = 0; i < 8u; ++i)
+            fpga.hello_frame[f][i] = hello_xfer(0x00);
+        GPIOB->scr = BB_CS;
+        hello_delay();
+    }
+
+    static const uint8_t sig[4] = { 0x48, 0x45, 0x4C, 0x4F };   /* "HELO" */
+    bool sig_ok = true;
+    for (uint8_t f = 0; f < 2u; ++f)
+        for (uint8_t i = 0; i < 4u; ++i)
+            if (fpga.hello_frame[f][i] != sig[i]) sig_ok = false;
+    uint32_t c0 = ((uint32_t)fpga.hello_frame[0][4] << 24) | ((uint32_t)fpga.hello_frame[0][5] << 16) |
+                  ((uint32_t)fpga.hello_frame[0][6] << 8)  |  (uint32_t)fpga.hello_frame[0][7];
+    uint32_t c1 = ((uint32_t)fpga.hello_frame[1][4] << 24) | ((uint32_t)fpga.hello_frame[1][5] << 16) |
+                  ((uint32_t)fpga.hello_frame[1][6] << 8)  |  (uint32_t)fpga.hello_frame[1][7];
+    fpga.hello_ok  = sig_ok && (c1 == c0 + 1u) && (pass == 4u);
+    fpga.hello_ran = true;
+
+    /* Leave the pins as the loader does after config: SCK/MOSI back on SPI3
+     * AF, MISO input pull-up, CS (software GPIO) deasserted. */
+    gpio_cfg.gpio_pins = BB_SCK | BB_MOSI;
+    gpio_cfg.gpio_mode = GPIO_MODE_MUX;
+    gpio_cfg.gpio_out_type = GPIO_OUTPUT_PUSH_PULL;
+    gpio_cfg.gpio_drive_strength = GPIO_DRIVE_STRENGTH_STRONGER;
+    gpio_cfg.gpio_pull = GPIO_PULL_NONE;
+    gpio_init(GPIOB, &gpio_cfg);
+    SPI3_CS_DEASSERT();
+
+    if (sched_running && acq_task_handle) vTaskResume(acq_task_handle);
+    return fpga.hello_ok;
+}
+#endif /* FPGA_HELLO */
 #endif /* FPGA_CONFIG_B */
 
 /*
@@ -6112,6 +6235,9 @@ void fpga_init(void)
      * sequence (it owns PB3/4/5/6 as GPIO for the handshake, then restores
      * SPI3 AF). Everything else in fpga_init is identical. */
     fpga_bitbang_config_sequence();
+#if FPGA_HELLO
+    fpga_hello_test();   /* hello image: verdict on overlay line 4 */
+#endif
 #else
     fpga_spi3_config_sequence(&(fpga_cfg_seq_opts_t){
 #if FPGA_CONFIG_A

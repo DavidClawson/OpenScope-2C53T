@@ -1834,11 +1834,33 @@ static void draw_scope_debug(const theme_t *th)
      * Dropped S2/ST here — CTRL2 and STS were static (0003 / 0002) across every
      * run so far, and ED is the number this experiment turns on.
      * H2T means bytes streamed, not recovered FPGA acceptance. */
+#if defined(FPGA_HELLO) && FPGA_HELLO
+    /* guest-hello: line 4 carries the hello-world verdict instead.
+     *   HI:OK  = "HELO" in both frames, counter +1, loopback 4/4
+     *   S:     = signature bytes of frame 2 (expect 48454C4F)
+     *   D:     = frame-2 counter minus frame-1 counter (expect +1)
+     *   LB:    = loopback checks passed (expect 4/4)
+     * An unconfigured or dead FPGA reads S:FFFFFFFF (MISO pull-up). */
+    if (!fpga.hello_ran) {
+        snprintf(buf, sizeof(buf), "HI:-- (hello test did not run)");
+    } else {
+        uint32_t c0 = ((uint32_t)fpga.hello_frame[0][4] << 24) | ((uint32_t)fpga.hello_frame[0][5] << 16) |
+                      ((uint32_t)fpga.hello_frame[0][6] << 8)  |  (uint32_t)fpga.hello_frame[0][7];
+        uint32_t c1 = ((uint32_t)fpga.hello_frame[1][4] << 24) | ((uint32_t)fpga.hello_frame[1][5] << 16) |
+                      ((uint32_t)fpga.hello_frame[1][6] << 8)  |  (uint32_t)fpga.hello_frame[1][7];
+        snprintf(buf, sizeof(buf), "HI:%s S:%02X%02X%02X%02X D:%+ld LB:%u/4",
+                 fpga.hello_ok ? "OK" : "NO",
+                 fpga.hello_frame[1][0], fpga.hello_frame[1][1],
+                 fpga.hello_frame[1][2], fpga.hello_frame[1][3],
+                 (long)(int32_t)(c1 - c0), (unsigned)fpga.hello_loop_pass);
+    }
+#else
     snprintf(buf, sizeof(buf), "S1:%04X ED:%02X%02X%02X%02X H2T:%c",
              (uint16_t)fpga.diag_spi_ctrl1,
              fpga.edit_mode_status[0], fpga.edit_mode_status[1],
              fpga.edit_mode_status[2], fpga.edit_mode_status[3],
              fpga.h2_upload_done ? 'Y' : 'N');
+#endif
     dbg_pad(buf, sizeof(buf), 38);
     font_draw_string(2, SCOPE_DBG_Y + 41, buf,
                      0xF81F, 0x0000, &font_small);  /* magenta */

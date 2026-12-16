@@ -28,7 +28,14 @@
  * fabric with something else entirely, so scope capture, the meter path and
  * every calibration assumption are off the table for that build. */
 #if defined(FPGA_ALT_BITSTREAM)
+/* FPGA_ALT_BITSTREAM_HEADER picks WHICH alternate payload (a quoted file name,
+ * e.g. -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello.h"'); without it
+ * the debugclk image in fpga_bitstream_alt.h is used, as before. */
+#if defined(FPGA_ALT_BITSTREAM_HEADER)
+#include FPGA_ALT_BITSTREAM_HEADER
+#else
 #include "fpga_bitstream_alt.h"
+#endif
 #else
 
 #define FPGA_H2_CAL_TABLE_SIZE  115638u

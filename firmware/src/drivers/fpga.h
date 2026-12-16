@@ -544,6 +544,20 @@ typedef struct {
      * end so no existing field moves. */
     volatile bool     probe_close_read;
 
+    /* FPGA "hello world" (FPGA_HELLO builds only — guest-hello). The first
+     * image authored with the open toolchain (fpga-2c53t repo, hello/) answers
+     * on the SSPI pins once configured: a CS-low frame of 64 bits returns
+     * "HELO" (48 45 4C 4F) then a frame counter; with CS high, MISO = ~MOSI.
+     * Filled by fpga_hello_test(); drawn on overlay line 4. Appended at the
+     * end so no existing field moves. Compiled only into FPGA_HELLO builds, so
+     * every other image's fpga_state_t is unchanged. */
+#if defined(FPGA_HELLO) && FPGA_HELLO
+    volatile bool     hello_ran;
+    volatile uint8_t  hello_loop_pass;     /* loopback checks passed, of 4 */
+    volatile uint8_t  hello_frame[2][8];   /* two back-to-back 64-bit frames */
+    volatile bool     hello_ok;            /* sig matched in both + counter +1 + 4/4 */
+#endif
+
 } fpga_state_t;
 
 /* Global FPGA state (defined in fpga.c) */
@@ -673,6 +687,12 @@ uint32_t fpga_cfg_status_word(void);
  * acq_opphase_trusted() (dsp/acq_gate.h) on the post-upload IDCODE and
  * STATUS reads. The acquisition task and the shell's status both ask here. */
 bool fpga_opphase_trusted(void);
+
+/* FPGA hello-world check (FPGA_CONFIG_B && FPGA_HELLO). Run after the bit-bang
+ * config sequence with the hello image loaded; takes PB3/4/5/6 as GPIO, runs
+ * the loopback + two-frame test, restores the loader's post-config pin state.
+ * Returns fpga.hello_ok. */
+bool fpga_hello_test(void);
 
 /* ═══════════════════════════════════════════════════════════════════
  * API

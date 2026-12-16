@@ -1,0 +1,25 @@
+FPGA "hello world" — the first bitstream authored with the open toolchain
+(yosys + nextpnr-himbaechel + apicula with the GW1N-2 patches) for this board.
+Source and build: the fpga-2c53t repo, hello/ (hello_top.v, hello.cst,
+tb_hello.v, build.sh, stockshape.py). NOT the scope design: no capture, no
+meter, no calibration — scope mode shows the demo trace.
+
+Design: uses ONLY the four SSPI pins, in stock's directions, released to user
+logic by the SSPI_AS_GPIO fuse (one fuse bit, frame 3 byte 148 bit 1 — the
+same bit stock sets).
+  pin 16 IOB5A  SCLK <- PB3     pin 23 IOB18A CS_N <- PB6
+  pin 24 IOB18B SI   <- PB5     pin 17 IOB5B  SO   -> PB4   (the ONLY output)
+Contract (SPI mode 3, MSB first, MISO changes on FALLING edges only):
+  CS low, 64 clocks -> 48 45 4C 4F ("HELO") + 32-bit frame counter (+1/frame)
+  CS high           -> MISO = ~MOSI
+Pin numbers are the apicula chipdb's QN48XF numbering (tools/m45_pad_census.py),
+which differs from the numbering in debugclk_hw_top.notes.txt.
+
+Two packings of the SAME design (gowin_unpack gives identical netlists):
+  hello_top_stockshape.fs  722 frames, 0x10 flags 00..00 — stock's exact shape:
+                           466 fabric frames + 256 zero BSRAM-init frames.
+                           PRIMARY (make guest-hello).
+  hello_top_native.fs      466 frames, 0x10 flags ..ae.. — apicula's own output
+                           for a design with no block RAM. (make guest-hello-native)
+stockshape.py was validated by re-emitting the stock bitstream byte-identically
+(all 722 frame CRCs and the 0x0A checksum 0x2377 reproduced).
