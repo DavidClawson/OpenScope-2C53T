@@ -53,11 +53,11 @@ void    scope_key_arrows(void);      /* cycle what the arrows adjust */
 void    scope_key_coupling(void);    /* active channel: DC <-> AC on the relay */
 void    scope_key_probe(void);       /* active channel: 1X <-> 10X */
 void    scope_key_trig_mode(void);   /* Auto -> Normal -> Single */
-void    scope_key_trig_edge(void);   /* Rising <-> Falling */
+void    scope_key_trig_slope(void);  /* CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v (source + edge) */
 void    scope_key_trig_50(void);     /* level to the middle of the CH1 record */
 void    scope_key_cursors(void);     /* Off -> Time -> Volt -> Both */
 void    scope_key_mask(void);        /* teach / cancel / clear */
-void    scope_key_mask_stop(void);   /* stop-on-fail on/off */
+void    scope_key_readout(void);     /* measurement strip preset: Basic -> Levels -> Timing */
 void    scope_key_view(void);        /* next view */
 void    scope_key_fft_window(void);  /* next FFT window */
 uint8_t scope_key_trig_code(void);   /* reg 0x08 code in force (the wire, not the setter) */

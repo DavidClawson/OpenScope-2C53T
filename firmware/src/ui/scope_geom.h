@@ -10,11 +10,12 @@
  * behind.
  *
  * The plot shows 256 ADC counts top to bottom whatever its height ("true
- * volts/div", scope_cal.h). With the softkey bar along the bottom it is
- * 192 px tall: 8 divisions of 24 px, 32 counts per division, the same
- * SCOPE_CAL_COUNTS_PER_DIV as the 206 px plot had (26 px x 256/206 = 32.3).
- * So the volts/div labels did not change meaning. scope_ui.c asserts both
- * facts at compile time.
+ * volts/div", scope_cal.h). Below it sit the measurement strip (two rows,
+ * one per channel, slice 2 of P2, 2026-12-16) and the softkey bar, which
+ * leaves 168 px: 8 divisions of 21 px, 32 counts per division, the same
+ * SCOPE_CAL_COUNTS_PER_DIV as the 206 px plot had (26 px x 256/206 = 32.3)
+ * and slice 1's 192 px (24 px). Any height that is a multiple of 8 keeps
+ * the volts/div labels' meaning; scope_ui.c asserts it at compile time.
  */
 #ifndef SCOPE_GEOM_H
 #define SCOPE_GEOM_H
@@ -22,9 +23,12 @@
 #include "lcd.h"            /* LCD_WIDTH, LCD_HEIGHT */
 
 #define SCOPE_PLOT_TOP      18                          /* below the status bar */
-#define SCOPE_PLOT_BOT      (LCD_HEIGHT - 30)           /* = SOFTKEY_BAR_Y (asserted in scope_ui.c) */
-#define SCOPE_PLOT_H        (SCOPE_PLOT_BOT - SCOPE_PLOT_TOP)   /* 192 */
+#define SCOPE_STRIP_ROW_H   12                          /* font_small's height */
+#define SCOPE_STRIP_H       (2 * SCOPE_STRIP_ROW_H)     /* one row per channel */
+#define SCOPE_STRIP_Y       (LCD_HEIGHT - 30 - SCOPE_STRIP_H)   /* 186; + H = SOFTKEY_BAR_Y (asserted) */
+#define SCOPE_PLOT_BOT      SCOPE_STRIP_Y
+#define SCOPE_PLOT_H        (SCOPE_PLOT_BOT - SCOPE_PLOT_TOP)   /* 168 */
 #define SCOPE_GRID_DIVS     8
-#define SCOPE_GRID_PX       (SCOPE_PLOT_H / SCOPE_GRID_DIVS)    /* 24 */
+#define SCOPE_GRID_PX       (SCOPE_PLOT_H / SCOPE_GRID_DIVS)    /* 21 */
 
 #endif /* SCOPE_GEOM_H */

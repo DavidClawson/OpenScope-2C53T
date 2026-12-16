@@ -24,6 +24,7 @@
 #include "scope_softkey.h"
 #include "scope_state.h"
 #include "scope_mask.h"
+#include "scope_strip.h"
 #include "ui.h"
 #include "font.h"
 #include "theme.h"
@@ -60,11 +61,20 @@ void scope_key_coupling(void)  { actions++; channel_state_t *c = active_channel 
                                  c->coupling = (c->coupling == COUPLING_DC) ? COUPLING_AC : COUPLING_DC; }
 void scope_key_probe(void)     { actions++; scope_cycle_probe(active_channel ? &scope_state_get()->ch2 : &scope_state_get()->ch1); }
 void scope_key_trig_mode(void) { actions++; scope_cycle_trigger_mode(scope_state_get()); }
-void scope_key_trig_edge(void) { actions++; scope_cycle_trigger_edge(scope_state_get()); }
+void scope_key_trig_slope(void){ actions++; scope_cycle_trigger_edge(scope_state_get()); }
 void scope_key_trig_50(void)   { actions++; }
 void scope_key_cursors(void)   { actions++; scope_cursor_cycle_mode(); }
-void scope_key_mask(void)      { actions++; g_mask = (g_mask == MASK_PF_EMPTY) ? MASK_PF_TEACHING : MASK_PF_EMPTY; }
-void scope_key_mask_stop(void) { actions++; g_stop = !g_stop; }
+/* The real Mask key (input_handler.c): Off -> Teach (stop := on) -> Stop
+ * -> On -> Off. */
+void scope_key_mask(void)
+{
+    actions++;
+    if (g_mask == MASK_PF_EMPTY)         { g_mask = MASK_PF_TEACHING; g_stop = true; }
+    else if (g_mask == MASK_PF_TEACHING) { g_mask = MASK_PF_EMPTY; }
+    else if (g_stop)                     { g_stop = false; }
+    else                                 { g_mask = MASK_PF_EMPTY; }
+}
+void scope_key_readout(void)   { actions++; scope_strip_preset_cycle(); }
 void scope_key_view(void)      { actions++; scope_view = (scope_view_t)((scope_view + 1) % SCOPE_VIEW_COUNT); }
 void scope_key_fft_window(void){ actions++; g_fft.window = (fft_window_t)((g_fft.window + 1) % FFT_WINDOW_COUNT); }
 uint8_t scope_key_trig_code(void) { return 254; }   /* the widest code text */
@@ -133,18 +143,26 @@ int main(void)
             scope_state_get()->trigger.mode = (trigger_mode_t)mode;
             for (int cm = 0; cm < CURSOR_MODE_COUNT; cm++) {
                 scope_state_get()->cursor.mode = (cursor_mode_t)cm;
-                for (int ms = 0; ms < 3; ms++) {
+                for (int ms = 0; ms < 4; ms++) {
                     g_mask = ms == 0 ? MASK_PF_EMPTY : ms == 1 ? MASK_PF_TEACHING : MASK_PF_READY;
+                    g_stop = (ms == 3);
                     for (int v = 0; v < SCOPE_VIEW_COUNT; v++) {
                         scope_view = (scope_view_t)v;
                         g_fft.window = (fft_window_t)(v % FFT_WINDOW_COUNT);
-                        check_fits(all[nbars], where);
+                        for (int p = 0; p < SCOPE_STRIP_PRESET_COUNT; p++) {
+                            scope_strip_preset_set((uint8_t)p);
+                            for (int src = 0; src < TRIG_SRC_COUNT; src++) {
+                                scope_state_get()->trigger.source = (trigger_source_t)src;
+                                scope_state_get()->trigger.edge = (trigger_edge_t)(src & 1);
+                                check_fits(all[nbars], where);
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    CHECK(nbars >= 8, "expected at least 8 scope bars, found %d", nbars);
+    CHECK(nbars >= 7, "expected at least 7 scope bars, found %d", nbars);
 
     /* 2 + 3: every labelled key in every reachable bar does something. */
     static const char *const states[] = {
@@ -235,6 +253,61 @@ int main(void)
         scope_view = SCOPE_VIEW_WATERFALL;                    /* changed from the shell */
         scope_softkey_press(0);
         CHECK(scope_menu_get() == SCOPE_MENU_MAIN, "Measure menu stayed open over a waterfall");
+    }
+
+    /* 8: the Measure menu's keys stay put whatever the mask is doing (slice 2,
+     * 2026-12-16: "Stop fail" used to appear in slot 2 only with a mask), and
+     * the Mask key's cycle comes back to Off. */
+    {
+        reset_world();
+        softkey_bar_press(scope_softkey_bar(), 1);            /* Measure > */
+        const char *ref[SOFTKEY_N];
+        for (int i = 0; i < SOFTKEY_N; i++) ref[i] = scope_softkey_bar()->key[i].label;
+        CHECK(ref[2] && strcmp(ref[2], "Readout") == 0, "Measure slot 2 is '%s', not Readout", ref[2] ? ref[2] : "(none)");
+        for (int ms = 0; ms < 4; ms++) {
+            g_mask = ms == 0 ? MASK_PF_EMPTY : ms == 1 ? MASK_PF_TEACHING : MASK_PF_READY;
+            g_stop = (ms == 3);
+            for (int i = 0; i < SOFTKEY_N; i++)
+                CHECK(scope_softkey_bar()->key[i].label == ref[i],
+                      "Measure slot %d moves with the mask state (%d)", i, ms);
+        }
+        g_mask = MASK_PF_EMPTY; g_stop = false;
+        char v[SOFTKEY_VALUE_MAX];
+        static const char *const want[] = { "Teach", "Off" };
+        for (int i = 0; i < 2; i++) {
+            softkey_bar_press(scope_softkey_bar(), 1);
+            scope_softkey_bar()->key[1].value(v, sizeof v);
+            CHECK(strcmp(v, want[i]) == 0, "Mask press %d reads '%s', want '%s'", i, v, want[i]);
+        }
+        g_mask = MASK_PF_READY; g_stop = true;                /* a taught mask */
+        scope_softkey_bar()->key[1].value(v, sizeof v);
+        CHECK(strcmp(v, "Stop") == 0, "a taught mask reads '%s', want 'Stop'", v);
+        static const char *const want2[] = { "On", "Off" };
+        for (int i = 0; i < 2; i++) {
+            softkey_bar_press(scope_softkey_bar(), 1);
+            scope_softkey_bar()->key[1].value(v, sizeof v);
+            CHECK(strcmp(v, want2[i]) == 0, "taught Mask press %d reads '%s', want '%s'", i, v, want2[i]);
+        }
+        /* Readout cycles every preset and its value names it. */
+        scope_strip_preset_set(0);
+        for (int i = 0; i < SCOPE_STRIP_PRESET_COUNT; i++) {
+            scope_softkey_bar()->key[2].value(v, sizeof v);
+            CHECK(strcmp(v, scope_strip_preset_name((uint8_t)i)) == 0, "Readout shows '%s' on preset %d", v, i);
+            softkey_bar_press(scope_softkey_bar(), 2);
+        }
+        CHECK(scope_strip_preset_get() == 0, "Readout does not wrap");
+    }
+
+    /* 9: the trigger menu's Slope key names source and edge. */
+    {
+        char v[SOFTKEY_VALUE_MAX];
+        reset_world();
+        softkey_bar_press(scope_softkey_bar(), 2);            /* Trigger > */
+        CHECK(strcmp(scope_softkey_bar()->key[1].label, "Slope") == 0, "trigger slot 1 is not Slope");
+        scope_state_get()->trigger.source = TRIG_SRC_CH2;
+        scope_state_get()->trigger.edge = TRIG_FALLING;
+        scope_softkey_bar()->key[1].value(v, sizeof v);
+        CHECK(strcmp(v, "CH2 v") == 0, "Slope reads '%s' for CH2 falling", v);
     }
 
     /* Negative controls: the checks must be able to fail. */

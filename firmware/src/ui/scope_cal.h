@@ -101,10 +101,10 @@ extern "C" {
  *
  * scope_ui.c maps a sample to y as SCOPE_MID_Y - (sample-128)*SCOPE_H/256 and
  * rules a horizontal grid line every SCOPE_GRID_PX (scope_geom.h). Since the
- * softkey bar (2026-12-15) that is 24 px of a 192 px plot: 24 * 256/192 = 32
- * counts exactly, 256/8 -- a full ADC span across eight divisions. Before it,
- * 26 px of 206 gave 32.3, rounded to the same 32, so the labels kept their
- * meaning across the change.
+ * measurement strip (2026-12-16) that is 21 px of a 168 px plot: 21 * 256/168
+ * = 32 counts exactly, 256/8 -- a full ADC span across eight divisions (24 of
+ * 192 with the softkey bar alone, likewise). Before them, 26 px of 206 gave
+ * 32.3, rounded to the same 32, so the labels kept their meaning throughout.
  *
  * scope_ui.c carries a compile-time assertion that its geometry still agrees
  * with this constant, so changing the grid without changing this is a build

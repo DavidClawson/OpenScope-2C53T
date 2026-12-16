@@ -78,7 +78,7 @@ typedef enum {
 #else
 #define SHMEM_NEED_FFT          (FFT_SIZE * 18 + FFT_BINS * 12)   /* 96 KB */
 #endif
-#define SHMEM_NEED_PERSISTENCE  61440   /* 320 * 192 (PERSIST_HEIGHT) = 60 KB */
+#define SHMEM_NEED_PERSISTENCE  53760   /* 320 * 168 (PERSIST_HEIGHT) = 52.5 KB */
 #define SHMEM_NEED_SCREENSHOT   153600  /* legacy RGB565 screenshot */
 #define SHMEM_NEED_DECODE       32768   /* 32 KB */
 #define SHMEM_NEED_COMPONENT    8192    /* 8 KB */
@@ -112,12 +112,12 @@ typedef enum {
  *     shared_mem_transition_count() and reset their own indices.
  */
 #define SHMEM_FFT_WATERFALL_OFFSET  SHMEM_NEED_FFT
-#define SHMEM_FFT_WATERFALL_ROWS    64
+#define SHMEM_FFT_WATERFALL_ROWS    56   /* 168 px plot / 3 px rows, no residue (2026-12-16; was 64 over 192) */
 #define SHMEM_FFT_WATERFALL_COLS    320
 #define SHMEM_FFT_WATERFALL_SIZE    (SHMEM_FFT_WATERFALL_ROWS * SHMEM_FFT_WATERFALL_COLS)
 
 /* Total pool FOOTPRINT of the FFT owner, including the waterfall sub-tenant:
- * 102400 under CMSIS, 118784 radix-2. This is the figure the About/health
+ * 99840 under CMSIS, 116224 radix-2 (56 waterfall rows since 2026-12-16). This is the figure the About/health
  * screens report. */
 #define SHMEM_NEED_FFT_TOTAL \
     (SHMEM_FFT_WATERFALL_OFFSET + SHMEM_FFT_WATERFALL_SIZE)

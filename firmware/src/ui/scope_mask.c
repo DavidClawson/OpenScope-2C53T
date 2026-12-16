@@ -112,7 +112,15 @@ void scope_mask_service(void)
     taskEXIT_CRITICAL();
 
     switch ((scope_mask_req_t)kind) {
-    case SCOPE_MASK_REQ_TEACH:    start_teach(a, n); break;
+    case SCOPE_MASK_REQ_TEACH:
+        /* b = 1: a teach from the buttons starts at the default, stop on a
+         * fail (the Mask key cycle, 2026-12-16). Part of the TEACH request
+         * because the mailbox keeps only the newest post: a separate
+         * STOPFAIL posted just before was overwritten when its ack came late
+         * (mask_bench H, 2026-12-16). The shell's `mask teach` sends 0. */
+        if (b) g_stop_on_fail = true;
+        start_teach(a, n);
+        break;
     case SCOPE_MASK_REQ_TOL:
         g_tol_v = a;
         g_tol_h = (b > MASK_PF_HMAX) ? (uint8_t)MASK_PF_HMAX : b;

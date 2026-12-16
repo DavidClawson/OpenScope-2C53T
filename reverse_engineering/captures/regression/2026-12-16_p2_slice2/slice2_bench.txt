@@ -1,0 +1,10 @@
+PASS AUTO, no signal -> auto auto
+PASS AUTO, CH1 sine, level 0 -> trigd trigd
+PASS NORMAL, level above -> wait wait
+PASS NORMAL, Level 50% -> trigd trigd
+PASS STOP freezes captures (F06) stopped 7498->7498, running 7510->7530
+PASS SINGLE: ready -> done, held; OK re-arms without the stale record armed ready 7720 | signal done 7722 held 7722 | OK ready 7722 | signal done 7724 held 7724
+PASS source CH2: CH1-only waits, CH2-only triggers reg src 2; CH1 only wait, CH2 only trigd
+PASS control: source CH1 with only CH2 driven -> wait wait
+PASS Level 50% on CH2 source above wait; CH2 span 55..158 want ~134 got 134; then trigd
+9/9

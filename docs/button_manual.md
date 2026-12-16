@@ -28,15 +28,36 @@ current value. Inside a menu the rightmost key is always **< Back**. Softkeys
 reached the scope on 2026-12-15 (softkey UI P2, spec
 `docs/specs/platform/softkey-ui.md`). The top bar shows CH1 and CH2 volts/div
 and coupling (the selected channel is highlighted), the timebase (`H:`), and
-the trigger mode and edge (`^` rising, `v` falling), or `STOP`.
+what the trigger is doing: **Auto** (free-running, no trigger lately),
+**Trig'd** (a triggered capture just now), **Wait** (NORMAL, nothing has
+triggered), **Ready** (SINGLE armed), **Done** (SINGLE captured and holding)
+or **STOP**. Next to it, the trigger source and edge in the source channel's
+colour: `1^` = CH1 rising, `2v` = CH2 falling.
+
+Between the trace and the softkeys, the **measurement strip** has one row per
+channel (`off` when the channel is off), refreshed about four times a second.
+Measure -> **Readout** picks what it shows:
+
+| Readout | Values |
+|---------|--------|
+| **Basic** | Freq, Vpp, Vrms, Duty |
+| **Levels** | +Pk, -Pk (the peaks measured from the signal's mean), Vpp, Vrms |
+| **Timing** | Freq, Per (period), Rise, Fall (10-90 %) |
+
+`--` means "no reading" (a flat signal, no full cycle, no timebase
+measurement). `clip` means the signal is outside the ADC's range: change V/div.
+A value in counts (`cnt`) or samples (`smp`) means the range or timebase has
+not been calibrated, so there is no volt or second to show. There is no
+absolute 0 V reference yet, so the strip has no Max/Min/Mean in volts.
+(Added 2026-12-16, softkey UI P2 slice 2.)
 
 ### Softkeys
 
 | Button | Time view | Trigger menu | Measure menu | CH1 / CH2 menu |
 |--------|-----------|--------------|--------------|----------------|
 | **MOVE** | **Arrows**: what the arrow keys adjust (table below) | **Mode**: Auto -> Normal -> Single | **Cursors**: Off -> Time -> Volt -> Both | **Coupling**: DC <-> AC (the relay, read back) |
-| **SELECT** | **Measure >**: open the Measure menu | **Edge**: Rising <-> Falling | **Mask**: teach / cancel / clear | **Probe**: 1X <-> 10X |
-| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open; press = 50% (the middle of the CH1 signal) | **Stop fail** on/off (only while a mask exists) | — |
+| **SELECT** | **Measure >**: open the Measure menu | **Slope**: CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v (source and edge; a channel that is off is skipped) | **Mask**: Off -> Teach -> Stop (hold on a fail) -> On (keep testing) -> Off; pressed while teaching, cancels | **Probe**: 1X <-> 10X |
+| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open; press = 50% (the middle of the trigger source's signal) | **Readout**: Basic -> Levels -> Timing | — |
 | **PRM** | **View**: Time -> FFT -> Split -> Waterfall -> X-Y | **< Back** | **< Back** | **< Back** |
 
 FFT, Split and Waterfall views show **Window** (FFT window function) on SELECT,
@@ -46,7 +67,7 @@ FFT, Split and Waterfall views show **Window** (FFT window function) on SELECT,
 
 | Button | Action |
 |--------|--------|
-| **CH1 / CH2** | Channel off: turn it on, select it and open its menu. Channel on: select it and open its menu. Pressed again with its menu open: turn it off |
+| **CH1 / CH2** | Channel off: turn it on, select it and open its menu. Channel on: select it and open its menu. Pressed again with its menu open: turn it off (if it was the trigger source, the trigger moves to the other channel) |
 
 The selected channel is the one the arrows' V/div and its menu act on.
 (Until 2026-12-15 CH1/CH2 cycled the coupling directly and there was no way to
@@ -72,7 +93,7 @@ turns them off and gives the arrows back to V/div.
 
 | Button | Action |
 |--------|--------|
-| **OK** | Toggle Run / Stop (or, while a mask failure is held, resume testing) |
+| **OK** | Toggle Run / Stop. In SINGLE after it has captured (**Done**): arm it again. While a mask failure is held: resume testing |
 | **AUTO** | Time view: the mask key (teach / cancel / clear, same as Measure -> Mask) until Autoset lands. FFT views: auto-configure the spectrum |
 | **UP/DOWN** | FFT views: reference level ±5 dB |
 | **LEFT/RIGHT** | FFT views: zoom the frequency range |
@@ -85,14 +106,19 @@ provisional one carries `~`.
 
 Teach a mask with **Measure -> Mask** (or **AUTO**): the next 8 good captures
 become the mask. Press it again while teaching to cancel, or once a mask exists
-to turn it off. Tolerances are on **Arrows -> Mask tol**, stop-on-fail on
-**Measure -> Stop fail**, and **OK** resumes after a held failure.
+to turn it off. A mask taught from the buttons starts at **Stop** (hold the
+capture on a failure); one press on **Measure -> Mask** changes it to **On**
+(keep testing through failures) and the next turns the mask off (until
+2026-12-16 stop-on-fail had its own key). **AUTO** still goes straight from a
+mask to off.
+Tolerances are on **Arrows -> Mask tol**, and **OK** resumes after a held
+failure.
 
 Every capture is then judged PASS / FAIL, or skipped with a reason (for example,
 a setting changed since teaching). Dotted lines show the mask. Columns that
-broke it turn red, and a strip along the bottom shows the verdict. The badge
-row shows `P<n> F<n>`, `MASK skip: <why>`, or `FAIL ... HOLD-OK` while a
-failure is held. Full design: `docs/specs/scope/mask-pass-fail.md`.
+broke it turn red, and a strip along the bottom shows the verdict. The right
+half of the measurement strip's CH2 row shows `P<n> F<n>`, `MASK skip: <why>`,
+or `FAIL ... HOLD-OK` while a failure is held. Full design: `docs/specs/scope/mask-pass-fail.md`.
 
 The cursor readout shows delta-time (dt), frequency (1/dt), and delta-voltage (dV).
 

@@ -17,6 +17,7 @@
 #include "ui.h"
 #include "softkey.h"
 #include "scope_softkey.h"
+#include "scope_strip.h"
 #include "lcd.h"
 #include "font.h"
 #include "scope_state.h"
@@ -223,8 +224,9 @@ static void send_cmd(QueueHandle_t q, uint8_t cmd)
 
 volatile bool scope_trig_level_focus = false;
 volatile bool scope_hpos_focus = false;
-/* MOVE's fourth stage, offered only while a mask exists: UP/DOWN = vertical
- * tolerance, LEFT/RIGHT = horizontal, SELECT = stop-on-fail. */
+/* The Arrows key's "Mask tol" stage, offered only while a mask exists:
+ * UP/DOWN = vertical tolerance, LEFT/RIGHT = horizontal. (Stop-on-fail is
+ * a step of Measure > Mask since 2026-12-16.) */
 volatile bool scope_mask_focus = false;
 
 /* Helper: show popup and send redraw */
@@ -260,10 +262,16 @@ static void channel_cycle_coupling(uint8_t ch, channel_state_t *c, const char *n
  * (the inert-controls lesson: report the wire, not the setter's intent).
  * The wait is bounded at ~100 ms; the acquisition loop services requests
  * every poll (~30 ms). */
+/* Teach, clear and stop-on-fail only: rare presses, whose popup and next
+ * state depend on the request having been applied. The acquisition task can
+ * sleep fill + 100 ms after a handover (~180 ms at 12.5 kS/s), longer than
+ * the 100 ms this used to wait, so a late ack read as "NOT SET" and the next
+ * press decided from the old state; 600 ms covers the calibrated timebases
+ * (2026-12-16). The tolerance keys post without blocking (mask_adjust_tol). */
 static bool mask_req(scope_mask_req_t k, uint8_t a, uint8_t b, uint16_t n)
 {
     uint32_t seq = scope_mask_post(k, a, b, n);
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 120; i++) {
         if (scope_mask_acked(seq)) return true;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
@@ -323,7 +331,11 @@ static void mask_auto_key(char *pb, size_t n)
 {
     mask_pf_state_t st = scope_mask_state();
     if (st == MASK_PF_EMPTY) {
-        if (!mask_req(SCOPE_MASK_REQ_TEACH, 0, 0, 0)) {
+        /* A taught mask starts at the default, stop on a fail, whatever an
+         * earlier mask was left at (b = 1, applied with the teach itself):
+         * the Mask key's cycle (scope_key_mask) then always runs
+         * Teach -> Stop -> On -> Off (2026-12-16). */
+        if (!mask_req(SCOPE_MASK_REQ_TEACH, 0, 1u, 0)) {
             snprintf(pb, n, "MASK: NOT SET");
         } else if (scope_mask_teach_refusal() != NULL) {
             /* The refusals a user can cause, in words that fit 24 chars. */
@@ -423,28 +435,72 @@ void scope_key_trig_mode(void)
     scope_show_popup(pb);
 }
 
-/* The FPGA fires on either edge (EXP-55); the edge is the MCU-side filter in
- * src/dsp/trig_edge.c, which reads this field. Until 2026-12-15 it was
- * reachable only from Settings -> Trigger Edge. */
-void scope_key_trig_edge(void)
+/* Move the trigger source to `src` (0 CH1, 1 CH2): reg 0x06 first, the
+ * setting only if the register took it, so the label never claims a source
+ * the hardware is not using (the inert-controls lesson). */
+static bool trig_source_to(uint8_t src)
+{
+    scope_state_t *ss = scope_state_get();
+    if (fpga_acq_trig_source_get() == src &&
+        ss->trigger.source == (src ? TRIG_SRC_CH2 : TRIG_SRC_CH1))
+        return true;
+    if (!fpga_apply_trigger_source(src))
+        return false;
+    ss->trigger.source = src ? TRIG_SRC_CH2 : TRIG_SRC_CH1;
+    return true;
+}
+
+/* "Slope": source and edge on one key -- CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v.
+ * A channel that is off is skipped (it has nothing to trigger on). The
+ * FPGA fires on either edge of the source (EXP-55); the edge is the MCU-side
+ * filter in src/dsp/trig_edge.c; the source is reg 0x06 (since 2026-12-16). */
+void scope_key_trig_slope(void)
 {
     scope_state_t *ss = scope_state_get();
     char pb[24];
-    scope_cycle_trigger_edge(ss);
-    snprintf(pb, sizeof(pb), "Edge: %s", trigger_edge_labels[ss->trigger.edge]);
+    uint8_t src = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    trigger_edge_t edge = ss->trigger.edge;
+    const bool on[2] = { ss->ch1.enabled, ss->ch2.enabled };
+
+    if (edge == TRIG_RISING) {
+        edge = TRIG_FALLING;
+    } else {
+        edge = TRIG_RISING;
+        if (on[1u - src] || !on[src])
+            src = (uint8_t)(1u - src);
+        if (!on[src] && on[1u - src])
+            src = (uint8_t)(1u - src);
+    }
+    ss->trigger.edge = edge;
+    if (!trig_source_to(src)) {
+        scope_show_popup("Trig source NOT SET");
+        return;
+    }
+    snprintf(pb, sizeof(pb), "Trigger CH%u %s", (unsigned)src + 1u,
+             edge == TRIG_RISING ? "rising" : "falling");
     scope_show_popup(pb);
 }
 
-/* Level -> 50%: the middle of the CH1 record's span. The comparator fires
- * at (reg 0x08 - 28) in record units (EXP-53/56), so the code asked for is
- * mid + 28; the level chosen is the one whose code lands nearest it, found
- * through the same map the register writer uses, so no inverse formula can
- * drift from it. CH1 because that is the channel the hardware trigger
- * watches in this firmware (the mask refuses CH2 for the same reason). */
+/* A channel switched off cannot stay the trigger source: move it to the
+ * other channel if that one is on (U01). */
+static void trig_source_follow_channels(void)
+{
+    scope_state_t *ss = scope_state_get();
+    const bool src2 = (ss->trigger.source == TRIG_SRC_CH2);
+    if (src2 && !ss->ch2.enabled && ss->ch1.enabled)      (void)trig_source_to(0);
+    else if (!src2 && !ss->ch1.enabled && ss->ch2.enabled) (void)trig_source_to(1);
+}
+
+/* Level -> 50%: the middle of the trigger SOURCE's record span (reg 0x06,
+ * the channel the comparator watches). The comparator fires at (reg 0x08 -
+ * 28) in record units (EXP-53/56), so the code asked for is mid + 28; the
+ * level chosen is the one whose code lands nearest it, found through the
+ * same map the register writer uses, so no inverse formula can drift. */
 void scope_key_trig_50(void)
 {
     scope_state_t *ss = scope_state_get();
-    const volatile uint8_t *b = fpga_get_ch1_buf();
+    const volatile uint8_t *b = fpga_acq_trig_source_get() ? fpga_get_ch2_buf()
+                                                           : fpga_get_ch1_buf();
     char pb[24];
     if (!fpga_data_ready() || b == NULL) {
         scope_show_popup("Level 50%: no signal");
@@ -486,22 +542,33 @@ void scope_key_cursors(void)
     scope_show_popup(pb);
 }
 
+/* Mask: Off -> Teach -> Stop (stop on a fail, the default a teach starts
+ * at) -> On (keep testing) -> Off. Teaching, a press cancels. The Stop -> On
+ * step is what the "Stop fail" key did until 2026-12-16; AUTO
+ * (mask_auto_key) still goes straight from a mask to Off. */
 void scope_key_mask(void)
 {
     char pb[24];
+    mask_pf_state_t st = scope_mask_state();
+    if (st != MASK_PF_EMPTY && st != MASK_PF_TEACHING) {
+        scope_mask_summary_t m;
+        scope_mask_summary(&m);
+        if (m.stop_on_fail) {
+            bool ok = mask_req(SCOPE_MASK_REQ_STOPFAIL, 0u, 0, 0);
+            scope_mask_summary(&m);
+            scope_show_popup(ok && !m.stop_on_fail ? "MASK: no stop on fail" : "Mask stop NOT SET");
+            return;
+        }
+    }
     mask_auto_key(pb, sizeof(pb));
     scope_show_popup(pb);
 }
 
-void scope_key_mask_stop(void)
+/* Readout: the measurement strip's preset (scope_strip.h). */
+void scope_key_readout(void)
 {
     char pb[24];
-    scope_mask_summary_t m;
-    scope_mask_summary(&m);
-    bool ok = mask_req(SCOPE_MASK_REQ_STOPFAIL, m.stop_on_fail ? 0u : 1u, 0, 0);
-    scope_mask_summary(&m);
-    snprintf(pb, sizeof(pb), ok ? "Mask stop-on-fail %s" : "Mask stop NOT SET",
-             m.stop_on_fail ? "ON" : "OFF");
+    snprintf(pb, sizeof(pb), "Readout: %s", scope_strip_preset_name(scope_strip_preset_cycle()));
     scope_show_popup(pb);
 }
 
@@ -633,6 +700,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     case BTN_CH1:
         if (current_mode == MODE_OSCILLOSCOPE) {
             scope_channel_key(0, pb, sizeof(pb));
+            trig_source_follow_channels();
             popup_and_redraw(dq, pb);
         } else {
             send_cmd(dq, cmd);
@@ -642,6 +710,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     case BTN_CH2:
         if (current_mode == MODE_OSCILLOSCOPE) {
             scope_channel_key(1, pb, sizeof(pb));
+            trig_source_follow_channels();
             popup_and_redraw(dq, pb);
         } else {
             send_cmd(dq, cmd);
@@ -1170,8 +1239,18 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
                  * the acquisition frozen behind a STOP the user never set. */
                 (void)scope_mask_post(SCOPE_MASK_REQ_RELEASE, 0, 0, 0);
                 scope_show_popup("MASK: RESUME");
+            } else if (ss->running && ss->trigger.mode == TRIG_SINGLE &&
+                       fpga_acq_trigger_state() == FPGA_TRIG_ST_DONE) {
+                /* SINGLE has its record: OK takes another, as on most
+                 * scopes (F32: until 2026-12-16 only re-selecting the mode
+                 * re-armed it). A second OK while armed is STOP, below. */
+                fpga_acq_single_rearm();
+                scope_show_popup("SINGLE: armed");
             } else {
                 scope_toggle_running(ss);
+                /* RUN into SINGLE is a fresh shot, not the old record. */
+                if (ss->running && ss->trigger.mode == TRIG_SINGLE)
+                    fpga_acq_single_rearm();
                 scope_show_popup(ss->running ? "RUN" : "STOP");
             }
             send_cmd(dq, cmd);
