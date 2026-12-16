@@ -2589,7 +2589,7 @@ void draw_scope_live_frame(void)
             else if (y == SCOPE_MID_Y || x == LCD_WIDTH / 2)
                 c = th->grid_center;
             else if (((x & 31u) == 0 && (y & 1u) == 0) ||
-                     (((y - SCOPE_TOP) % 26u) == 0 && (x & 1u) == 0))
+                     (((y - SCOPE_TOP) % SCOPE_GRID_PX) == 0 && (x & 1u) == 0))
                 c = th->grid;
             else
                 c = th->background;
