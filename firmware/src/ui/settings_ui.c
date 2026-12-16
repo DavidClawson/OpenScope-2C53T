@@ -16,6 +16,7 @@
 #include "math_channel.h"
 #include "component_test.h"
 #include "shared_mem.h"
+#include "auto_off.h"
 #include <stdio.h>
 
 /* Top-level menu items */
@@ -136,6 +137,7 @@ static void draw_settings_top(void)
 
         /* Dynamic values for certain items */
         if (i == 0) value = ">";        /* Has sub-menu */
+        if (i == 2) value = auto_off_label();  /* Auto Shutdown */
         if (i == 3) value = th->name;   /* Display Mode: theme name */
         if (i == 4) value = ">";        /* Math/Persist: sub-menu */
         if (i == 5) value = ">";        /* Component Tester */

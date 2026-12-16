@@ -228,7 +228,7 @@ Sine -> Square -> Triangle -> Sawtooth -> Full-Rect Sine -> Half-Rect Sine -> Pu
 ```
 > Oscilloscope Settings    [sub-menu]
   Sound and Light
-  Auto Shutdown
+  Auto Shutdown            [Off / 5 / 10 / 15 / 30 / 60 min]
   Display Mode             [cycles theme]
   Math / Persist           [sub-menu]
   Component Tester         [sub-menu]
@@ -247,7 +247,24 @@ Sine -> Square -> Triangle -> Sawtooth -> Full-Rect Sine -> Half-Rect Sine -> Pu
 | **UP** | Move selection up |
 | **DOWN** | Move selection down |
 | **OK** | Enter sub-menu or toggle selected option |
+| **LEFT / RIGHT** | Change the value (Auto Shutdown, Display Mode, Startup on Boot) |
 | **MENU** | Back to top-level (from sub-menu) or cycle to Oscilloscope mode |
+
+### Auto Shutdown (OK/LEFT/RIGHT to cycle)
+
+```
+Off -> 5 min -> 10 min -> 15 min -> 30 min -> 60 min -> Off
+```
+
+Default `30 min`. After that long without a key press the unit counts down
+from 30 in a box (`Auto power-off`, `Press any key to stay on`) and then
+powers off the same way as a POWER hold: `Goodbye!`, settings saved, then off
+on battery, or the charge screen when USB power is attached. A key pressed
+during the countdown only cancels it; it does not also do its usual job.
+While USB is connected to a computer (enumerated) the timer is paused, so a
+bench session never times out; unplugging starts a fresh interval. A USB
+charger alone does not pause it, so on a charger the unit times out to the
+charge screen.
 
 ### Display Mode (OK to cycle)
 

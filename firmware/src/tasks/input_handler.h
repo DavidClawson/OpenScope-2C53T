@@ -30,4 +30,14 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t display_queue);
  */
 void input_handle_settings_ok(void);
 
+/* Auto power-off (util/auto_off.h), input task only.
+ * input_auto_off_activity(): call for everything taken off the input queue.
+ * Restarts the idle timer; returns true if a countdown was on screen and this
+ * cancelled it, in which case the key is swallowed rather than acted on.
+ * input_auto_off_service(): call every pass of the input loop. Shows the
+ * countdown for the last 30 s and powers off at the end. Paused while USB is
+ * enumerated by a host. */
+bool input_auto_off_activity(QueueHandle_t display_queue);
+void input_auto_off_service(QueueHandle_t display_queue);
+
 #endif /* INPUT_HANDLER_H */

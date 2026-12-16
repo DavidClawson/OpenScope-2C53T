@@ -17,6 +17,7 @@
 #include "scope_state.h"
 #include "math_channel.h"
 #include "ui.h"
+#include "auto_off.h"
 
 #include <string.h>
 
@@ -62,7 +63,7 @@ static void stamp(device_config_t *cfg)
  * The two functions must stay symmetric: a field captured but not applied is a
  * setting that silently does not restore, which is the exact failure this
  * whole task was fixing. Fields NOT listed here (fft_*, siggen_*, brightness,
- * language, auto-shutdown, sound) are carried through untouched — they are
+ * language, sound) are carried through untouched — they are
  * stored and round-tripped but nothing in the firmware owns them yet, and
  * config.h says so.
  * ═══════════════════════════════════════════════════════════════════ */
@@ -97,6 +98,8 @@ void settings_store_capture(device_config_t *cfg)
 
     cfg->meter_submode = meter_submode;
     cfg->meter_layout  = meter_layout;
+
+    cfg->auto_shutdown_mins = auto_off_mins();
 
     stamp(cfg);
 }
@@ -134,6 +137,9 @@ void settings_store_apply(const device_config_t *cfg)
 
     meter_submode = clamp_idx(cfg->meter_submode, METER_SUBMODE_COUNT, 0);
     meter_layout  = clamp_idx(cfg->meter_layout, METER_LAYOUT_COUNT, METER_LAYOUT_FULL);
+
+    /* Snaps anything off the option list to the default, never to Off. */
+    auto_off_set_mins(cfg->auto_shutdown_mins);
 
     /* Deliberately NOT restored: ss->running (a scope always boots running),
      * the cursor state, and channel position — session state, not settings.
