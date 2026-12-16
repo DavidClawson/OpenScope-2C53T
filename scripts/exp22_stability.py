@@ -926,6 +926,13 @@ def main():
     sc.vdiv(2, 6)
     sc.timebase(0x10)
     sc.cmd("fpga scope softtrig on")
+    # Centering needs fresh records, and the trigger mode is PERSISTED: a
+    # previous run (or a user) can leave NORMAL saved with a level this sine
+    # never crosses, and then nothing commits and `fpga scope center` waits
+    # out its whole budget. 2026-12-15: the v0.5.0 -meter release image went
+    # RED on exactly that (inherited NORMAL; AUTO centred in 6.9 s on the same
+    # unit and signal). Set the mode the setup needs instead of inheriting it.
+    sc.trigger_mode("auto")
 
     sg.waveform("sine", 1); sg.waveform("sine", 2)
     sg.freq(500, 1);        sg.freq(500, 2)
