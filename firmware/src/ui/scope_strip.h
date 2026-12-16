@@ -49,6 +49,8 @@ typedef enum {
     SCOPE_STRIP_TONE_VALUE = 0,   /* the channel's colour: a measurement */
     SCOPE_STRIP_TONE_NA,          /* dim: nothing to report ("--") */
     SCOPE_STRIP_TONE_CLIP,        /* warning colour: the record touches a rail */
+    SCOPE_STRIP_TONE_FS_LOW,      /* warning colour: too few samples per period
+                                   * for Freq (#120); a faster timebase answers */
 } scope_strip_tone_t;
 
 typedef struct {
@@ -65,6 +67,7 @@ typedef struct {
     float k;                      /* volts per count; 0 = show ADC counts */
     float hz;                     /* spectral estimate (held); 0 = none */
     float fs;                     /* sample rate of the code in force; 0 = unmeasured */
+    bool  fs_low;                 /* hz == 0 because the estimator refused FS_LOW */
 } scope_strip_input_t;
 
 uint8_t     scope_strip_preset_get(void);

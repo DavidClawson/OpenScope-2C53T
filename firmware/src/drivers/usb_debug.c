@@ -3391,7 +3391,10 @@ static void cmd_fpga_scope_freq(const char *args)
         usb_debug_printf("  %2lu  %-8s  %6lu.%03lu Hz  bin %4lu.%02lu  "
                          "sharp %lu.%02lu  win %u\r\n",
                          (unsigned long)i,
-                         ok ? "ANSWER" : "refuse",
+                         ok ? "ANSWER" :
+                         r.why == SCOPE_FREQ_WHY_FS_LOW  ? "fs-low" :
+                         r.why == SCOPE_FREQ_WHY_TORN    ? "torn" :
+                         r.why == SCOPE_FREQ_WHY_LOW_BIN ? "low-bin" : "refuse",
                          (unsigned long)(mhz / 1000u), (unsigned long)(mhz % 1000u),
                          (unsigned long)r.bin,
                          (unsigned long)((r.bin - (float)(uint32_t)r.bin) * 100.0f),

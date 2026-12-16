@@ -491,13 +491,19 @@ static void draw_mask_slot(const theme_t *th)
  * number with no expiry is a wrong number that used to be right. */
 static float    g_freq_hz[2];
 static uint16_t g_freq_stale[2];
+static bool     g_freq_fs_low[2];
 
-static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, float fs)
+/* An FS_LOW refusal (#120) is not held: it is not a torn record between
+ * good ones but a reading the estimator says may be a fold, and holding the
+ * last number would show exactly that. It blanks at once and sets
+ * `*fs_low`, which the cell shows as "fs low". */
+static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, float fs,
+                        bool *fs_low)
 {
     _Static_assert(FPGA_ADC_BUF_SIZE == SCOPE_FREQ_MAX_N,
                    "estimator window must match the capture buffer");
     bool fe = false;
-    scope_freq_t fr;
+    scope_freq_t fr = { 0 };
     if (have && fs > 0.0f) {
         /* Generation retry (P0.2): a commit landing mid-estimate re-runs the
          * estimate on the settled frame instead of burning a hold frame. */
@@ -511,13 +517,22 @@ static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, floa
     if (fe) {
         g_freq_hz[ch] = fr.hz;
         g_freq_stale[ch] = 0u;
+        g_freq_fs_low[ch] = false;
     } else if (!have || fs <= 0.0f) {
         g_freq_hz[ch] = 0.0f;               /* no record or no rate: nothing to hold */
+        g_freq_fs_low[ch] = false;
+    } else if (fr.why == SCOPE_FREQ_WHY_FS_LOW) {
+        g_freq_hz[ch] = 0.0f;
+        g_freq_stale[ch] = FREQ_HOLD_FRAMES;
+        g_freq_fs_low[ch] = true;
     } else if (g_freq_stale[ch] < FREQ_HOLD_FRAMES) {
         g_freq_stale[ch]++;
+        g_freq_fs_low[ch] = false;          /* a torn or too-slow record: not fs low */
     } else {
         g_freq_hz[ch] = 0.0f;
+        g_freq_fs_low[ch] = false;
     }
+    *fs_low = g_freq_fs_low[ch] && g_freq_hz[ch] <= 0.0f;
     return g_freq_hz[ch];
 }
 
@@ -533,7 +548,7 @@ static void strip_gather(const scope_state_t *ss, uint8_t ch, scope_strip_input_
     in->k  = scope_cal_volts_per_count((uint8_t)(ch + 1u), c->vdiv_idx);
     /* timebase_idx IS the reg-0x01 code; status_bar.c reads it the same way. */
     in->fs = scope_timebase_sample_rate(ss->timebase_idx);
-    in->hz = strip_freq(ch, in->have, buf, in->fs);
+    in->hz = strip_freq(ch, in->have, buf, in->fs, &in->fs_low);
 }
 
 static void draw_strip(const scope_state_t *ss, const theme_t *th)

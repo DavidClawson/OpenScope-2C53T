@@ -179,7 +179,7 @@ static void test_flat_inputs_terminate(void)
     while ((c = fgetc(fh)) == '#')
         while ((c = fgetc(fh)) != '\n' && c != EOF) { }
     ungetc(c, fh);
-    int count = 0, refused = 0;
+    int count = 0, refused = 0, fs_low = 0;
     CHECK(fscanf(fh, "%d", &count) == 1 && count == 40, "flat fixture count %d", count);
     for (int rec = 0; rec < count; rec++) {
         for (int i = 0; i < MAXN; i++) {
@@ -196,10 +196,15 @@ static void test_flat_inputs_terminate(void)
         else
             CHECK(0, "flat record %d answered %.1f Hz; nothing was connected",
                   rec, (double)r.hz);
+        /* "fs low" means a clear signal with too few samples per period: it
+         * must never be the reason for an unconnected input (#120 bench: an
+         * idle CH2 showed "fs low" under the first ordering of the checks). */
+        if (r.why == SCOPE_FREQ_WHY_FS_LOW) fs_low++;
         alarm(0);
     }
     fclose(fh);
-    printf("  flat records: %d of %d refused, none hung\n", refused, count);
+    printf("  flat records: %d of %d refused, none hung, %d as fs low\n", refused, count, fs_low);
+    CHECK(fs_low == 0, "%d flat record(s) refused as FS_LOW; nothing was connected", fs_low);
 }
 
 /* ── the real records ─────────────────────────────────────────────────── */
@@ -230,6 +235,7 @@ static void test_bench_records(const char *path)
     uint8_t s[MAXN];
     int answered = 0, refused = 0, wrong = 0;
     int hi_bin = 0, hi_bin_bad = 0;
+    int eligible = 0, fs_low = 0, fs_low_answered = 0;
     float worst = 0.0f, worst_hi = 0.0f;
 
     for (int rec = 0; rec < count; rec++) {
@@ -246,8 +252,20 @@ static void test_bench_records(const char *path)
             s[i] = (uint8_t)v;
         }
 
+        /* #120: below SCOPE_FREQ_MIN_SPP samples per period the module must
+         * refuse, whatever the record looks like. The drive is known here, so
+         * this is checked on real records, not only synthetic ones. */
+        const bool few_spp = (float)drive * SCOPE_FREQ_MIN_SPP >= fs;
+        if (few_spp) fs_low++; else eligible++;
+
         scope_freq_t r;
-        if (!scope_freq_estimate(s, MAXN, fs, &r)) {
+        const bool ok = scope_freq_estimate(s, MAXN, fs, &r);
+        if (few_spp && ok) {
+            fs_low_answered++;
+            printf("  FS-LOW ANSWERED: code 0x%02X, %d Hz at %.0f S/s -> %.1f Hz\n",
+                   code, drive, (double)fs, (double)r.hz);
+        }
+        if (!ok) {
             refused++;
             CHECK(r.hz == 0.0f,
                   "record %d refused but hz = %.1f — a refusal must be silent, "
@@ -287,8 +305,9 @@ static void test_bench_records(const char *path)
     }
     fclose(fh);
 
-    printf("  bench records: %d answered, %d refused, %d wrong, worst %.1f%%\n",
-           answered, refused, wrong, (double)worst);
+    printf("  bench records: %d answered, %d refused, %d wrong, worst %.1f%%"
+           " (%d under %.0f samples per period)\n",
+           answered, refused, wrong, (double)worst, fs_low, (double)SCOPE_FREQ_MIN_SPP);
     printf("  of those, %d at bin >= 13: worst %.2f%%\n", hi_bin, (double)worst_hi);
 
     /* THE contract. The previous badge was reverted for producing confident
@@ -317,10 +336,14 @@ static void test_bench_records(const char *path)
     /* Coverage is a quality target, not a correctness one — but a collapse to
      * near-zero answers would mean a regression that the `wrong == 0` check
      * alone would happily pass. Measured coverage was 39/72; allow slack. */
-    CHECK(answered * 100 >= count * 80,
-          "only %d of %d records answered — coverage regressed (both fixture "
-          "sets measured 87-88%%)",
-          answered, count);
+    CHECK(fs_low_answered == 0,
+          "%d record(s) with fewer than %.0f samples per period answered (#120)",
+          fs_low_answered, (double)SCOPE_FREQ_MIN_SPP);
+    CHECK(answered * 100 >= eligible * 80,
+          "only %d of %d eligible records answered — coverage regressed (both "
+          "fixture sets measured 87-88%%; records under %.0f samples per period "
+          "are not eligible since #120, %d here)",
+          answered, eligible, (double)SCOPE_FREQ_MIN_SPP, fs_low);
 }
 
 /*
@@ -345,11 +368,82 @@ static void test_bin1_record_does_not_hang(void)
     printf("  PASS: ramp record returns\n");
 }
 
+/*
+ * Issue #120 (sparsematrix, 2026-12-08): a 1 kHz square from a Siglent probe
+ * output, stepped through the timebases. Rebuilt here as ideal squares at the
+ * sample rates in the report:
+ *
+ *   49,930 S/s  read 998 Hz, correct          -> must still answer ~1000
+ *    4,991 S/s  read 998.6 Hz, correct        -> now refuses FS_LOW (5.0
+ *               samples per period: the price of the bound, scope_freq.h)
+ *    2,495 S/s  read 499, then 998, then --   -> must not answer
+ *    1,250 S/s  read a steady 250 Hz, WRONG   -> must refuse FS_LOW
+ *
+ * Control: the 1,250 S/s record's diagnostics must show the fold the old
+ * code reported, a sharp peak at 250 Hz, so this test reproduces the bug
+ * rather than passing on a record the old rules already refused. And sines
+ * either side of the bound show it is the bound that decides, not the shape.
+ */
+static void square(uint8_t *s, float f, float fs, float phase)
+{
+    for (int i = 0; i < MAXN; i++)
+        s[i] = (sin(2.0 * M_PI * f * i / fs + phase) >= 0.0) ? 188 : 68;
+}
+
+static void test_issue120_fs_low(void)
+{
+    uint8_t s[MAXN];
+    scope_freq_t r;
+
+    square(s, 1000.0f, 49930.0f, 0.3f);
+    CHECK(scope_freq_estimate(s, MAXN, 49930.0f, &r) && fabsf(r.hz - 1000.0f) < 10.0f,
+          "#120: 1 kHz square at 49,930 S/s should read ~1000 Hz, got %.1f (why %u)",
+          (double)r.hz, r.why);
+
+    square(s, 1000.0f, 4991.0f, 0.3f);
+    CHECK(!scope_freq_estimate(s, MAXN, 4991.0f, &r) && r.why == SCOPE_FREQ_WHY_FS_LOW,
+          "#120: 1 kHz square at 4,991 S/s (5 samples/period) should refuse FS_LOW, "
+          "got %.1f Hz why %u", (double)r.hz, r.why);
+
+    for (int ph = 0; ph < 8; ph++) {
+        square(s, 1000.0f, 2495.0f, 0.4f * (float)ph);
+        const bool ok = scope_freq_estimate(s, MAXN, 2495.0f, &r);
+        CHECK(!ok && r.hz == 0.0f,
+              "#120: 1 kHz square at 2,495 S/s answered %.1f Hz (phase %d)",
+              (double)r.hz, ph);
+    }
+
+    square(s, 1000.0f, 1250.4f, 0.3f);
+    const bool ok = scope_freq_estimate(s, MAXN, 1250.4f, &r);
+    CHECK(!ok && r.why == SCOPE_FREQ_WHY_FS_LOW && r.hz == 0.0f,
+          "#120: 1 kHz square at 1,250 S/s answered %.1f Hz (why %u); the report's "
+          "steady 250 Hz", (double)r.hz, r.why);
+    const float fold = r.bin * 1250.4f / (float)MAXN;
+    CHECK(fabsf(fold - 250.4f) < 3.0f && r.sharpness >= SCOPE_FREQ_MIN_SHARP,
+          "#120 control: the record should carry the sharp 250 Hz fold the old code "
+          "answered (peak %.1f Hz, sharpness %.2f)", (double)fold, (double)r.sharpness);
+
+    /* The bound, not the waveform: a clean sine just above 6 samples per
+     * period answers, just below refuses. */
+    for (int i = 0; i < MAXN; i++)
+        s[i] = (uint8_t)(128.0 + 90.0 * sin(2.0 * M_PI * i / 6.5));
+    CHECK(scope_freq_estimate(s, MAXN, 12490.0f, &r) &&
+          fabsf(r.hz - 12490.0f / 6.5f) < 12490.0f / 6.5f * 0.01f,
+          "a sine at 6.5 samples/period should answer, got %.1f Hz why %u",
+          (double)r.hz, r.why);
+    for (int i = 0; i < MAXN; i++)
+        s[i] = (uint8_t)(128.0 + 90.0 * sin(2.0 * M_PI * i / 5.5));
+    CHECK(!scope_freq_estimate(s, MAXN, 12490.0f, &r) && r.why == SCOPE_FREQ_WHY_FS_LOW,
+          "a sine at 5.5 samples/period should refuse FS_LOW, got %.1f Hz why %u",
+          (double)r.hz, r.why);
+}
+
 int main(int argc, char **argv)
 {
     const char *path = (argc > 1) ? argv[1]
                                   : "tests/fixtures/scope_records.txt";
     test_synthetic();
+    test_issue120_fs_low();
     test_bin1_record_does_not_hang();
     test_flat_inputs_terminate();
     test_bench_records(path);

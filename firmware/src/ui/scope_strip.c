@@ -137,9 +137,18 @@ static void amplitude(scope_strip_cell_t *c, const char *label,
     else              snprintf(c->value, sizeof c->value, "%ucnt", (unsigned)(counts + 0.5f));
 }
 
-/* Spectral, held by the caller; "--" when it declined (scope_freq.h). */
+/* Spectral, held by the caller; "--" when it declined (scope_freq.h), and
+ * "fs low" when it declined because the record has too few samples per
+ * period to tell a fundamental from a fold (#120): the one refusal the user
+ * can fix, with a faster timebase. */
 static void freq(scope_strip_cell_t *c, const scope_strip_input_t *in)
 {
+    if (in->have && in->hz <= 0.0f && in->fs_low) {
+        c->label = "Freq";
+        snprintf(c->value, sizeof c->value, "fs low");
+        c->tone = SCOPE_STRIP_TONE_FS_LOW;
+        return;
+    }
     if (!in->have || in->hz <= 0.0f) { na(c, "Freq"); return; }
     val(c, "Freq");
     scope_fmt_hz(c->value, sizeof c->value, in->hz);
@@ -152,7 +161,8 @@ static void period(scope_strip_cell_t *c, const scope_strip_input_t *in)
     if (in->have && in->hz > 0.0f) {
         val(c, "Per");
         scope_fmt_seconds(c->value, sizeof c->value, 1.0f / in->hz);
-    } else if (in->have && in->m.period_valid) {
+    } else if (in->have && in->m.period_valid && !in->fs_low) {
+        /* Not under "fs low": the crossings are the fold's (#120). */
         val(c, "Per");
         snprintf(c->value, sizeof c->value, "%usmp", (unsigned)(in->m.period_samples + 0.5f));
     } else {
@@ -162,8 +172,13 @@ static void period(scope_strip_cell_t *c, const scope_strip_input_t *in)
 
 static void duty(scope_strip_cell_t *c, const scope_strip_input_t *in)
 {
-    /* A flat record's mid-level sits in the noise: duty would measure dither. */
-    if (!in->have || !in->m.level_valid) { na(c, "Duty"); return; }
+    /* A flat record's mid-level sits in the noise: duty would measure dither.
+     * Under "fs low" the record is a fold, and so is its duty: a 50% square
+     * at 1,250 S/s read 60.1% (#120 bench, 2026-12-16). */
+    if (!in->have || !in->m.level_valid || (in->fs_low && in->hz <= 0.0f)) {
+        na(c, "Duty");
+        return;
+    }
     val(c, "Duty");
     float d = in->m.duty_pct;
     if (d < 0.0f) d = 0.0f;
@@ -263,7 +278,8 @@ void scope_strip_draw_row(uint8_t ch, const scope_strip_input_t *in,
     scope_strip_cells(g_preset, in, c);
     for (uint8_t i = 0; i < cells; i++) {
         const uint16_t x = (uint16_t)(SCOPE_STRIP_CELL_X0 + i * SCOPE_STRIP_CELL_W);
-        const uint16_t vc = (c[i].tone == SCOPE_STRIP_TONE_CLIP) ? th->warning
+        const uint16_t vc = (c[i].tone == SCOPE_STRIP_TONE_CLIP ||
+                             c[i].tone == SCOPE_STRIP_TONE_FS_LOW) ? th->warning
                           : (c[i].tone == SCOPE_STRIP_TONE_NA)   ? th->text_secondary : cc;
         const uint16_t lw = (uint16_t)font_string_width(c[i].label, &font_small);
         /* Opaque boxes edge to edge, so a shorter value never leaves the tail

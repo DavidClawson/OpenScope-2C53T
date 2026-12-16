@@ -186,6 +186,7 @@ bool scope_freq_estimate(const uint8_t *samples, uint16_t n,
         return false;
 
     memset(out, 0, sizeof(*out));
+    out->why = SCOPE_FREQ_WHY_NO_PEAK;
 
     if (samples == NULL || n < 64u || n > SCOPE_FREQ_MAX_N ||
         (n & (uint16_t)(n - 1u)) != 0u)
@@ -227,9 +228,28 @@ bool scope_freq_estimate(const uint8_t *samples, uint16_t n,
     out->sharpness = sharp;
     out->window = win;
 
-    if (sharp < SCOPE_FREQ_MIN_SHARP || bin < SCOPE_FREQ_MIN_BIN)
+    /* Sharpness first. FS_LOW tells the user a faster timebase would give an
+     * answer, which is only true when there IS a clear periodic signal. The
+     * first ordering (samples per period first) put "fs low" on an
+     * unconnected CH2 at 50 kS/s: noise peaks at a random bin, often a high
+     * one (bench, 2026-12-16). A smeared record is refused as TORN wherever
+     * its peak is. */
+    if (sharp < SCOPE_FREQ_MIN_SHARP) {
+        out->why = SCOPE_FREQ_WHY_TORN;
         return false;                        /* hz stays 0.0f */
+    }
+    /* A sharp peak at a high bin is the dangerous case: #120's folded 250 Hz
+     * scored as a clean square. */
+    if (bin * SCOPE_FREQ_MIN_SPP >= (float)n) {
+        out->why = SCOPE_FREQ_WHY_FS_LOW;
+        return false;
+    }
+    if (bin < SCOPE_FREQ_MIN_BIN) {
+        out->why = SCOPE_FREQ_WHY_LOW_BIN;
+        return false;
+    }
 
     out->hz = bin * sample_rate_hz / (float)n;
+    out->why = SCOPE_FREQ_WHY_OK;
     return true;
 }

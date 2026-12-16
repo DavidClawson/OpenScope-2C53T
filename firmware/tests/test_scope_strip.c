@@ -10,6 +10,8 @@
  *   3. +Pk + -Pk == Vpp in counts, for every record (Levels preset);
  *   4. the formatters' rounding edges ("1.00V", not "1000mV");
  *   5. a clipped record never shows an amplitude, only "clip";
+ *   5b. Freq shows "fs low" exactly when the estimator refused for too few
+ *       samples per period (#120);
  *   6. negative control: a value too wide for a cell IS reported as not fitting.
  *
  * Build: make test-scope-strip
@@ -91,11 +93,13 @@ int main(void)
     for (unsigned si = 0; si < sizeof smps / sizeof smps[0]; si++)
     for (unsigned pi = 0; pi < sizeof pps / sizeof pps[0]; pi++)
     for (int have = 0; have < 2; have++)
-    for (int clip = 0; clip < 2; clip++) {
+    for (int clip = 0; clip < 2; clip++)
+    for (int fsl = 0; fsl < 2; fsl++) {
         scope_strip_input_t in;
         memset(&in, 0, sizeof in);
         in.enabled = true;
         in.have = have;
+        in.fs_low = fsl;
         in.k = ks[ki]; in.hz = hzs[hi]; in.fs = fss[fi];
         uint8_t lo = pps[pi][0], hiv = pps[pi][1];
         in.m.valid = have;
@@ -127,8 +131,21 @@ int main(void)
             if (amp && have && clip)
                 CHECK(!strcmp(c[i].value, "clip") && c[i].tone == SCOPE_STRIP_TONE_CLIP,
                       "clipped record shows an amplitude: %s %s", c[i].label, c[i].value);
-            if (!amp && have && clip && strcmp(c[i].value, "--"))
+            if (!amp && have && clip && strcmp(c[i].value, "--") && strcmp(c[i].value, "fs low"))
                 CHECK(c[i].tone == SCOPE_STRIP_TONE_VALUE, "timing cell marked clip");
+            /* #120: Freq says "fs low", in the warning tone, exactly when the
+             * estimator refused for too few samples per period. */
+            if ((!strcmp(c[i].label, "Duty") || !strcmp(c[i].label, "Per")) &&
+                have && fsl && in.hz <= 0.0f)
+                CHECK(!strcmp(c[i].value, "--"),
+                      "%s \"%s\" under fs low: the record is a fold", c[i].label, c[i].value);
+            if (!strcmp(c[i].label, "Freq")) {
+                const bool want = have && fsl && in.hz <= 0.0f;
+                CHECK(want == !strcmp(c[i].value, "fs low") &&
+                      want == (c[i].tone == SCOPE_STRIP_TONE_FS_LOW),
+                      "Freq cell \"%s\" (have %d fs_low %d hz %g)", c[i].value, have, fsl,
+                      (double)in.hz);
+            }
         }
         /* 3. +Pk + -Pk == Vpp, in counts (k == 0 prints counts exactly) */
         if (p == SCOPE_STRIP_LEVELS && have && !clip) {
