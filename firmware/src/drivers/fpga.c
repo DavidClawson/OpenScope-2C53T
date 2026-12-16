@@ -3998,6 +3998,9 @@ static void fpga_warmtest_acq_task(void *pv)
     uint32_t last_commit_tick = 0;
     uint32_t polls_since_handover = 0;
     trigger_mode_t last_mode = TRIG_AUTO;
+    /* Set while a hold below reads nothing (STOP, SINGLE done, a mask
+     * failure held); the first read after it drops a handover as stale. */
+    bool held = false;
     for (;;) {
         if (!fpga.initialized || fpga.bus_released) {
             vTaskDelay(pdMS_TO_TICKS(100));
@@ -4018,6 +4021,7 @@ static void fpga_warmtest_acq_task(void *pv)
          * record stays in the buffers -- the same hold SINGLE uses. */
         scope_mask_service();
         if (scope_mask_hold_active()) {
+            held = true;
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
@@ -4078,6 +4082,7 @@ static void fpga_warmtest_acq_task(void *pv)
             capture_in_flight = false;
         }
         if (mode_now == TRIG_SINGLE && single_done) {
+            held = true;
             vTaskDelay(pdMS_TO_TICKS(10));     /* hold the one record */
             continue;
         }
@@ -4093,6 +4098,7 @@ static void fpga_warmtest_acq_task(void *pv)
          * `running` before it waits for records; `fpga scope center`
          * refuses while stopped. */
         if (ss_acq != NULL && !ss_acq->running) {
+            held = true;
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
@@ -4143,6 +4149,25 @@ static void fpga_warmtest_acq_task(void *pv)
             triggered = (fpga.pc0_edges != edges_before);
         }
         edges_consumed = fpga.pc0_edges;
+        /* The FPGA does not stop with us. A record it completed during a
+         * hold is HELD until a read (EXP-53/54), so the first read after
+         * RUN, a SINGLE re-arm or a mask resume hands over a record from
+         * inside the hold, however long ago. Unit #1, review of #118
+         * (2026-12-15): NORMAL, sine triggering -> STOP -> unplug CH1 ->
+         * 30 s -> RUN showed the sine, with one PC0 strobe, then held. Drop
+         * that handover: it restarts the FPGA's cycle, and the next one is
+         * captured after the hold. A first read that finds no completed
+         * record proves nothing was held, and the loop goes on as usual. */
+        if (held) {
+            held = false;
+            if (triggered) {
+                fpga.acq_held_dropped++;
+                last_handover_tick = last_read_tick;
+                polls_since_handover = 0;
+                capture_in_flight = true;
+                continue;
+            }
+        }
         bool first_read = !capture_in_flight;
         capture_in_flight = true;
         if (triggered || first_read) {
