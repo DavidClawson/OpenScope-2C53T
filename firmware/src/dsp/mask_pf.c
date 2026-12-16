@@ -2,6 +2,7 @@
  * per masked channel, each deriving its bound from a (2*tol_h+1)-wide window
  * of the envelope. */
 #include "mask_pf.h"
+#include "adc_rail.h"
 #include <string.h>
 
 #define ENV_LO(m, c) ((m)->env + (2u * (c)) * MASK_PF_ENV)
@@ -101,7 +102,9 @@ static void bound_at(const mask_pf_t *m, unsigned c, int i, int *lo_out, int *hi
 }
 
 /* A bound at or past a rail means excursions beyond that rail cannot be
- * seen; recorded so the UI can say so instead of implying full coverage. */
+ * seen; recorded so the UI can say so instead of implying full coverage.
+ * The rails are the stored record's (adc_rail.h), not 0 / 255: no sample
+ * can pass 227, so a bound at 227 already lets every excursion through. */
 static void update_rail_limited(mask_pf_t *m)
 {
     m->rail_limited = false;
@@ -110,7 +113,7 @@ static void update_rail_limited(mask_pf_t *m)
         for (int i = 0; i < (int)MASK_PF_SPAN; i++) {
             int lo, hi;
             bound_at(m, c, i, &lo, &hi);
-            if (hi >= 255 || lo <= 0) { m->rail_limited = true; return; }
+            if (hi >= (int)ADC_RAIL_HI || lo <= (int)ADC_RAIL_LO) { m->rail_limited = true; return; }
         }
     }
 }
@@ -192,7 +195,7 @@ static mask_pf_result_t teach(mask_pf_t *m, const mask_pf_frame_t *f)
             if (!(m->chans & (1u << c))) continue;
             for (unsigned i = 0; i < MASK_PF_ENV; i++) {
                 uint8_t v = f->rec[c][s - H + (int32_t)i];
-                if (v == 0u || v == 255u) { why = MASK_PF_R_CLIPPED; break; }
+                if (adc_on_rail(v)) { why = MASK_PF_R_CLIPPED; break; }
             }
         }
     }

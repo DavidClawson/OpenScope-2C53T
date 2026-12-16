@@ -517,37 +517,69 @@ static int test_soft_trigger(void)
 /* A record on an ADC rail (review of #112): its extremes are the rail's, so
  * any voltage from it must be refused. The flag must be set by one sample at
  * either rail and must stay clear for a record that only comes close. */
+/* The rails as a record stores them (adc_rail.h): the acquisition keeps
+ * raw - 28, so the top is 227 and the bottom flattens at 1..3. Samples above
+ * 227 cannot occur on hardware and are not used here. */
+static void clamp_to_adc(uint8_t *b, uint16_t n, uint8_t floor)
+{
+    for (uint16_t i = 0; i < n; i++) {
+        if (b[i] > 227u) b[i] = 227u;
+        if (b[i] < floor) b[i] = floor;
+    }
+}
+
 static int test_clip(void)
 {
     static uint8_t b[1024];
     scope_measure_t m;
     int bad = 0;
 
-    gen_sine(b, 1024, 64, 120.0f, 128.0f, 0.0f);          /* 8..248 */
+    gen_sine(b, 1024, 64, 100.0f, 115.0f, 0.0f);          /* 15..215 */
     scope_measure_record(b, 1024, &m);
     bad += chk("sine inside the ADC: not clipped", m.valid && !m.clipped);
 
-    gen_sine(b, 1024, 64, 200.0f, 128.0f, 0.0f);          /* overdriven, flat tops */
+    /* Unit #1, review of #112 (2026-12-15): overdriven range 4, 1 kHz 2 Vpp,
+     * 204 of 1024 samples flat at 227, Vpp printed 1.767 V. A sine whose
+     * top is cut at 227 over about a fifth of the record; the bottom stays
+     * clear of the floor, so only the top rail can flag it. */
+    gen_sine(b, 1024, 64, 115.0f, 134.0f, 0.0f);          /* 19..249, cut */
+    clamp_to_adc(b, 1024, 0u);
+    unsigned flat = 0;
+    for (int i = 0; i < 1024; i++) flat += (b[i] == 227u);
     scope_measure_record(b, 1024, &m);
-    bad += chk("overdriven sine: clipped", m.valid && m.clipped);
+    bad += chk("unit #1 r4 record: a fifth flat at 227", flat > 180u && flat < 230u);
+    bad += chk("unit #1 r4 record: clipped", m.valid && m.clipped);
+    /* Negative control: the rule this replaces could not see it. */
+    bad += chk("old 0/255 rule misses it", !(m.min == 0u || m.max == 255u));
 
-    gen_square(b, 1024, 64, 50.0f, 1u, 254u);
+    gen_sine(b, 1024, 64, 130.0f, 100.0f, 0.0f);          /* bottom cut */
+    clamp_to_adc(b, 1024, 2u);
     scope_measure_record(b, 1024, &m);
-    bad += chk("square at 1 / 254: not clipped", !m.clipped);
+    bad += chk("bottom flat at 2: clipped", m.clipped);
+    bad += chk("old 0/255 rule misses it too", !(m.min == 0u || m.max == 255u));
 
-    gen_square(b, 1024, 64, 50.0f, 1u, 254u);
-    b[700] = 255u;
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
     scope_measure_record(b, 1024, &m);
-    bad += chk("one sample at 255: clipped", m.clipped);
+    bad += chk("square at 4 / 226: not clipped", !m.clipped);
 
-    gen_square(b, 1024, 64, 50.0f, 1u, 254u);
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
+    b[700] = 227u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 227: clipped", m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
+    b[3] = 3u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 3: clipped", m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
     b[3] = 0u;
     scope_measure_record(b, 1024, &m);
     bad += chk("one sample at 0: clipped", m.clipped);
 
-    gen_const(b, 1024, 255u);                              /* range 0-3 in August */
+    gen_const(b, 1024, 227u);                              /* railed flat */
     scope_measure_record(b, 1024, &m);
-    bad += chk("railed flat at 255: clipped", m.clipped);
+    bad += chk("railed flat at 227: clipped", m.clipped);
 
     scope_measure_record(NULL, 0, &m);
     bad += chk("no record: not clipped", !m.valid && !m.clipped);

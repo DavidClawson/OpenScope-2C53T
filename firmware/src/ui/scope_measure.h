@@ -82,8 +82,9 @@ typedef struct {
      * shown beside them, by construction. */
     uint8_t  lo_robust;
     uint8_t  hi_robust;
-    /* A sample sits on an ADC rail (0 or 255), the same test the mask uses
-     * (mask_pf.c, MASK_PF_R_CLIPPED). The extremes are then the rail's, not
+    /* A sample sits on an ADC rail as stored (adc_rail.h: at or above 227,
+     * at or below 3; never 0 / 255), the same test the mask uses (mask_pf.c,
+     * MASK_PF_R_CLIPPED). The extremes are then the rail's, not
      * the signal's, so pp, pp_robust, ac_rms and mean understate it, and on
      * the sensitive ranges (range 0 spans about 100 mV over the whole ADC)
      * an overdriven input still yields a confident, plausible number. A
