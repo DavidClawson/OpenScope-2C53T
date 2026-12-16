@@ -68,13 +68,14 @@ BENCH_SHELL = (
     # scope settings, through the same entry points the UI uses
     "fpga scope timebase", "fpga scope range", "fpga scope center", "fpga scope vdiv",
     "fpga scope trigmode", "fpga scope level", "fpga scope edge", "fpga scope hpos",
-    "fpga scope softtrig", "fpga scope graticule", "trig", "trig2", "mode",
+    "fpga scope softtrig", "fpga scope graticule", "fpga scope source", "trig", "trig2",
+    "mode",
     # waveform pass/fail (EXP-69): teach/tol/clear/run/stop change RAM state only
     "mask",
     # acquisition knobs of the seam/poll experiments (EXP-29..54)
     "fpga postedge", "fpga pollgap", "fpga autowait", "fpga rearmwait", "fpga rearm",
     "fpga acqgate", "fpga acqbr", "fpga pairgap", "fpga unrotate", "fpga edgefilter",
-    "fpga holdread", "fpga diag clear",
+    "fpga holdread", "fpga diag clear", "fpga autolive", "fpga holdlog",
     # one FPGA read window, limited to the channel-read opcodes (BENCH_ARG_RULES)
     "spi3 opread",
     # measurements and reads
@@ -82,6 +83,9 @@ BENCH_SHELL = (
     "spi3 read", "spi3 frame", "gpio read", "gpio scan",
     "meter dump", "meter trace", "meter frontend", "meter adc-snapshot",
     "cal status", "settings", "ui dump", "flash jedec", "flash read", "flash dump",
+    # display timing (2026-12-16): read, or reset RAM counters / time a short
+    # LCD burst with the scheduler suspended
+    "ui drawstat", "ui lcdbench",
 )
 
 # At --level bench these commands also need their arguments (everything
