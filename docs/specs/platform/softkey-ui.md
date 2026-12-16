@@ -170,7 +170,7 @@ round. Moved items keep their row, with the date and the reason.
 
 | Round | Issue | Image | Closes |
 |---|---|---|---|
-| 1 | (to be opened) | (pre-release, to be built) | (date) |
+| 1 | #146 | [v0.6.0-rc1](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc1) (`308446b`) | 2027-01-06 |
 
 ## Stage ladder
 
