@@ -108,12 +108,51 @@ int main(void)
         printf("FAIL: control passed: scenarios do not catch the open config port\n");
     }
 
-    /* The trust decision: only a read that ran and found no IDCODE. */
-    CHECK(acq_opphase_trusted(true, -1),   "anchor read, silent: trusted (configured, cold or warm)");
-    CHECK(!acq_opphase_trusted(true, 0),   "anchor read, IDCODE at bit 0: open port, not trusted");
-    CHECK(!acq_opphase_trusted(true, 17),  "anchor read, IDCODE at bit 17: open port, not trusted");
-    CHECK(!acq_opphase_trusted(false, -1), "no anchor read (preset -1): not trusted");
-    CHECK(!acq_opphase_trusted(false, 0),  "no anchor read, zeroed field: not trusted");
+    /* The trust decision (review of #109): the readings boots have actually
+     * produced, plus the edges. want = the opcode-phase term may be used. */
+    static const struct {
+        const char *what;
+        bool read; int id_bit; uint32_t status; bool want;
+    } trust[] = {
+        /* After a CDC flash / pinhole reset: configured earlier, port closed,
+         * our STATUS read 00000000 (my unit 2026-11-27, unit #1 2026-12-15). */
+        { "reset: silent, STATUS 00000000",         true,  -1, 0x00000000u, true  },
+        /* Cold boot on unit #1, and my unit after a CDC flash reset
+         * (2026-12-16): our upload set DONE_FINAL, the port still answers. */
+        { "configured: answers, STATUS 0003F460",   true,   0, 0x0003F460u, true  },
+        { "configured, IDCODE at bit 17",           true,  17, 0x0003F460u, true  },
+        /* Failed config (Exp M, EXP-31): DONE_FINAL clear, port answers. */
+        { "failed: answers, STATUS 00039020",       true,   0, 0x00039020u, false },
+        { "failed, IDCODE at bit 17",               true,  17, 0x00039020u, false },
+        /* A bus reading all 1s has bit 13 set: refused. */
+        { "answers, STATUS all-FF",                 true,   0, 0xFFFFFFFFu, false },
+        { "answers, STATUS 00000000",               true,   0, 0x00000000u, false },
+        /* No read this boot (faithful variant, non-config builds). */
+        { "no read, preset -1",                     false, -1, 0x0003F460u, false },
+        { "no read, zeroed field",                  false,  0, 0x0003F460u, false },
+    };
+    const int n_trust = (int)(sizeof(trust) / sizeof(trust[0]));
+    int old_wrong = 0;
+    for (int i = 0; i < n_trust; i++) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "trust: %s", trust[i].what);
+        CHECK(acq_opphase_trusted(trust[i].read, trust[i].id_bit, trust[i].status)
+              == trust[i].want, msg);
+        /* The rule before 2026-12-16: a read ran and found no IDCODE. */
+        const bool old_rule = trust[i].read && trust[i].id_bit < 0;
+        if (old_rule != trust[i].want)
+            old_wrong++;
+    }
+    /* Negative control: the old rule must get the configured-but-answering
+     * rows wrong, or the table does not discriminate. */
+    checks++;
+    if (old_wrong == 0) {
+        fails++;
+        printf("FAIL: control passed: the trust table does not catch the cold-boot case\n");
+    } else {
+        printf("%-26s %d/%d trust rows wrong (expected)\n",
+               "control: IDCODE-only rule", old_wrong, n_trust);
+    }
 
     /* acq_samples_vary looks at the whole record, last sample included. */
     fill(ch1, 5); ch1[N - 1] = 6;

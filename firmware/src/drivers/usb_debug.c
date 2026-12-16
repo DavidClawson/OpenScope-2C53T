@@ -973,25 +973,44 @@ static void cmd_status(void)
              * like a bare fact. Exp L: a part that configured successfully STOPS
              * answering SSPI, so id_bit_close < 0 is the success-shaped reading
              * and id_bit_close >= 0 proves the port never closed. */
+            /* Until 2026-12-16 the two lines below said "SET -- configured" /
+             * "clear -- NOT configured" and "port OPEN => NOT configured",
+             * and each was wrong on one kind of boot (review of #109): after a
+             * reset the part may already be configured and read 00000000 with
+             * the port closed, and our own config can set DONE_FINAL with the
+             * port still answering. So print what was read, then one verdict
+             * from both readings together. */
+            const bool done = ((sr >> 13) & 1u) != 0;
+            const bool answers = fpga.probe_id_bit_close >= 0;
             usb_debug_printf(
-                "STATUS(0x41): %08lX  DONE_FINAL(13): %s\r\n"
-                "IDCODE anchor after close: %s\r\n",
-                (unsigned long)sr,
-                ((sr >> 13) & 1u) ? "SET — configured" : "clear — NOT configured",
-                (fpga.probe_id_bit_close < 0)
-                    ? "silent (config port closed — consistent with configured;"
-                      " a dead bus reads the same)"
-                    : "still answering 0x0120681B => port OPEN => NOT configured");
+                "STATUS(0x41): %08lX  DONE_FINAL(13): %s\r\n",
+                (unsigned long)sr, done ? "set" : "clear");
+            if (!fpga.probe_close_read)
+                usb_debug_printf("IDCODE after close: not read this boot\r\n");
+            else if (answers)
+                usb_debug_printf("IDCODE after close: answers 0x0120681B at bit %d\r\n",
+                                 (int)fpga.probe_id_bit_close);
+            else
+                usb_debug_printf("IDCODE after close: silent\r\n");
+            usb_debug_printf("config verdict: %s\r\n",
+                !fpga.probe_close_read
+                    ? "unknown (no IDCODE read after the upload)"
+                : !answers
+                    ? "port closed: configured, usually from an earlier boot"
+                      " (a dead bus reads the same)"
+                : (done && sr != 0xFFFFFFFFu)
+                    ? "configured by this upload (DONE_FINAL set, port still answers)"
+                    : "NOT configured (port still answers, no DONE_FINAL)");
 
             /* Whether the acquisition gate's third term (dsp/acq_gate.h) is in
              * force: the same call fpga.c makes per frame. Its own short print,
              * so it cannot be cut off with a longer one. */
             usb_debug_printf("acq opcode-phase term: %s\r\n",
-                acq_opphase_trusted(fpga.probe_close_read, fpga.probe_id_bit_close)
-                    ? "trusted (IDCODE silent after our upload: port closed)"
+                fpga_opphase_trusted()
+                    ? "trusted"
                     : !fpga.probe_close_read
                         ? "NOT trusted (no IDCODE read after the upload this boot)"
-                        : "NOT trusted (IDCODE still answers: config port open)");
+                        : "NOT trusted (port still answers, no DONE_FINAL)");
 
             usb_debug_printf("\r\n=== H2 Bitstream Upload ===\r\n"
                              "Bytes sent: %lu / 115638\r\n"
@@ -3689,9 +3708,12 @@ static void cmd_fpga_configbb(void)
                      (sr & (1u << 2))  ? " ID_FAIL" : "",
                      (sr & (1u << 12)) ? " GWVLD"   : "",
                      (sr & (1u << 15)) ? " READY"   : "");
-    usb_debug_printf("  close IDCODE(0x11)=%s (silent=port CLOSED=configured)\r\n",
-                     fpga.probe_id_bit_close == 0 ? "0x0120681B ANSWERS (still open)"
-                                                  : "silent/unanchored");
+    /* Our config can set DONE_FINAL and leave the port answering (review
+     * of #109), so an answering IDCODE alone is not a failure. */
+    usb_debug_printf("  close IDCODE(0x11)=%s  opcode-phase term: %s\r\n",
+                     fpga.probe_id_bit_close >= 0 ? "0x0120681B answers"
+                                                  : "silent",
+                     fpga_opphase_trusted() ? "trusted" : "NOT trusted");
 #else
     usb_send_str("configbb: not compiled — rebuild with FPGA_CONFIG_B "
                  "(make guest-bringup-bb)\r\n");

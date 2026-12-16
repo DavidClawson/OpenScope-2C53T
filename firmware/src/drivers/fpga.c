@@ -4230,12 +4230,10 @@ static void fpga_warmtest_acq_task(void *pv)
          * term is what lets a RAILED input through: its samples are a flat
          * 227 exactly like a dead bus, and until 2026-11-26 such a frame was
          * never committed, so a clipped input froze the last trace. It is
-         * trusted only when this boot's config left the port closed (the
-         * IDCODE after the upload did not answer): a failed config drives
-         * MISO too (EXP-31), see acq_gate.h. */
-        bool live = acq_frame_live(s1, s2, w1, w2, 1024,
-                                   acq_opphase_trusted(fpga.probe_close_read,
-                                                       fpga.probe_id_bit_close));
+         * trusted only when this boot's config either left the port closed
+         * or set DONE_FINAL: a failed config drives MISO too (EXP-31), see
+         * acq_gate.h. */
+        bool live = acq_frame_live(s1, s2, w1, w2, 1024, fpga_opphase_trusted());
         /* The old third gate term tested acq_hdr_ch1[2]==0x01 as a stock
          * "buffer-valid" flag. Refuted 2026-08-15 by stock's own dispatch:
          * stock discards only two bytes, so that byte is sample[0], and on
@@ -4679,9 +4677,9 @@ static uint8_t bb_xfer(uint8_t value)
     return result;
 }
 
-/* 32-bit register read: dummy byte (CS high), CS low, opcode + 3 pad, read 4,
- * CS high. Stores the 4 bytes MSB-first into out4 (out4[0] = first byte). */
-static void bb_read_reg32(uint8_t opcode, uint8_t *out4)
+/* Register read: dummy byte (CS high), CS low, opcode + 3 pad, read n, CS
+ * high. Stores the bytes in wire order (out[0] = first byte). */
+static void bb_read_reg(uint8_t opcode, uint8_t *out, uint8_t n)
 {
     (void)bb_xfer(0);
     GPIOB->clr = BB_CS;
@@ -4689,8 +4687,14 @@ static void bb_read_reg32(uint8_t opcode, uint8_t *out4)
     (void)bb_xfer(0);
     (void)bb_xfer(0);
     (void)bb_xfer(0);
-    for (uint8_t i = 0; i < 4u; ++i) out4[i] = bb_xfer(0);
+    for (uint8_t i = 0; i < n; ++i) out[i] = bb_xfer(0);
     GPIOB->scr = BB_CS;
+}
+
+/* 32-bit register read, MSB first (out4[0] = first byte). */
+static void bb_read_reg32(uint8_t opcode, uint8_t *out4)
+{
+    bb_read_reg(opcode, out4, 4u);
 }
 
 /* 2-byte command: dummy byte (CS high), CS low, 2 bytes, CS high. */
@@ -4781,10 +4785,11 @@ uint8_t fpga_bitbang_config_sequence(void)
     bb_read_reg32(0x41, (uint8_t *)fpga.cfg_status_reg);
     /* Post-config IDCODE anchor (Exp L: a configured part stops answering, so
      * an all-zero / mismatched read here is the SUCCESS signature). */
-    bb_read_reg32(0x11, (uint8_t *)fpga.probe_idcode_close);
-    if (fpga.probe_idcode_close[0] == 0x01 && fpga.probe_idcode_close[1] == 0x20 &&
-        fpga.probe_idcode_close[2] == 0x68 && fpga.probe_idcode_close[3] == 0x1B)
-        fpga.probe_id_bit_close = 0;
+    /* Eight bytes and every alignment, as the hardware path does (review of
+     * #109): a failed config answering a bit out of phase must not read as
+     * a closed port. */
+    bb_read_reg(0x11, (uint8_t *)fpga.probe_idcode_close, 8u);
+    fpga.probe_id_bit_close = spi3_find_idcode(fpga.probe_idcode_close);
     fpga.probe_close_read = true;   /* acq_opphase_trusted(): the read ran */
 
     bb_cmd16(0x3A, 0x00);   /* CONFIG_DISABLE */
@@ -7037,4 +7042,18 @@ void fpga_send_raw_frame(const uint8_t *frame)
 {
     fpga_record_tx_frame(frame);
     usart2_send_frame(frame);
+}
+
+uint32_t fpga_cfg_status_word(void)
+{
+    return ((uint32_t)fpga.cfg_status_reg[0] << 24) |
+           ((uint32_t)fpga.cfg_status_reg[1] << 16) |
+           ((uint32_t)fpga.cfg_status_reg[2] << 8)  |
+            (uint32_t)fpga.cfg_status_reg[3];
+}
+
+bool fpga_opphase_trusted(void)
+{
+    return acq_opphase_trusted(fpga.probe_close_read, fpga.probe_id_bit_close,
+                               fpga_cfg_status_word());
 }

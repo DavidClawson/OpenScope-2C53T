@@ -451,7 +451,12 @@ typedef struct {
      *   probe_id_bit_close == -1 => the port stopped answering. Consistent with
      *                               configuration having completed — but NOT
      *                               proof of it, since a dead bus reads the same.
-     *                               Corroborate with DONE and a live trace. */
+     *                               Corroborate with DONE and a live trace.
+     * CORRECTED 2026-12-16 (review of #109): Exp L was STOCK's config. Ours can
+     * set DONE_FINAL (STATUS 0x0003F460) and still leave the port answering:
+     * unit #1 on every cold boot, my unit after a CDC flash reset. So an
+     * answering IDCODE here means "not configured" only when DONE_FINAL is
+     * clear too; see acq_opphase_trusted(). */
     volatile uint8_t  probe_idcode_close[8];
     volatile int8_t   probe_id_bit_close;
 
@@ -659,6 +664,14 @@ uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt);
  * Returns cfg_status_reg[3]; populates fpga.cfg_status_reg[] (post-upload STATUS)
  * and fpga.probe_id_bit_close. Only defined under FPGA_CONFIG_B. */
 uint8_t fpga_bitbang_config_sequence(void);
+
+/* The post-upload STATUS (0x41) word, cfg_status_reg[] assembled MSB first. */
+uint32_t fpga_cfg_status_word(void);
+
+/* Whether the acquisition gate's opcode-phase term is in force this boot:
+ * acq_opphase_trusted() (dsp/acq_gate.h) on the post-upload IDCODE and
+ * STATUS reads. The acquisition task and the shell's status both ask here. */
+bool fpga_opphase_trusted(void);
 
 /* ═══════════════════════════════════════════════════════════════════
  * API
