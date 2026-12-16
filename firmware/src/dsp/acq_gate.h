@@ -29,16 +29,24 @@
  * register streaming. Trusted alone, the term would commit an unconfigured
  * part's frames and latch off the demo trace (review of #109).
  *
- * The opcode phase is trusted only when this boot's config sequence read the
- * IDCODE after the upload and it did NOT answer. A configured part closes its
- * config port (Exp L), on a cold boot (STATUS 0x0003F460) and on a warm one
- * alike: after a CDC flash or pinhole reset the part is still configured
- * from the previous boot, and our own STATUS read then returns 00000000 (my
- * unit, 2026-11-27), so DONE_FINAL cannot be the test. A failed config
- * leaves the port answering 0x0120681B (Exp M). A silent IDCODE is also what
- * a dead bus gives, but a dead bus reads 0xFF in the opcode phase and fails
- * the term anyway. Builds that run no config sequence, or a variant that
- * skips the IDCODE read, never trust it and keep the pre-EXP-82 gate.
+ * The opcode phase is trusted when this boot's config sequence read the
+ * IDCODE after the upload and either:
+ *   - it did NOT answer: the config port is closed. Seen after a CDC flash
+ *     or pinhole reset, where our STATUS read returns 00000000 (my unit,
+ *     2026-11-27; unit #1, 2026-12-15). A dead bus is silent too, but it
+ *     reads 0xFF in the opcode phase and fails the term anyway; or
+ *   - it answered AND the STATUS read in the same window has DONE_FINAL
+ *     (bit 13) set: our upload configured the part, but the port keeps
+ *     answering. Unit #1 saw this on every genuinely cold boot (STATUS
+ *     0x0003F460, review of #109, 2026-12-15) and my unit after a CDC flash
+ *     reset (2026-12-16), so it is not tied to the boot type. The answering
+ *     IDCODE is what makes that STATUS read believable: an all-FF word (a
+ *     bus that reads 1s) has bit 13 set and is refused.
+ * A failed config (Exp M, EXP-31: STATUS 0x00039020, DONE_FINAL clear) keeps
+ * the port answering and stays untrusted. Until 2026-12-16 only the first
+ * case counted, so the term was off on cold boots, the case it was meant
+ * for. Builds that run no config sequence, or a variant that skips the
+ * IDCODE read, never trust it and keep the pre-EXP-82 gate.
  */
 
 #ifndef ACQ_GATE_H
@@ -47,11 +55,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define ACQ_STATUS_DONE_FINAL (1u << 13)
+
 /* anchor_read: the IDCODE-after-upload read ran this boot.
- * id_bit: where it found 0x0120681B, or -1 if it did not answer. */
-static inline bool acq_opphase_trusted(bool anchor_read, int id_bit)
+ * id_bit: where it found 0x0120681B, or -1 if it did not answer.
+ * status: the STATUS (0x41) word read in the same window, MSB first. */
+static inline bool acq_opphase_trusted(bool anchor_read, int id_bit,
+                                       uint32_t status)
 {
-    return anchor_read && id_bit < 0;
+    if (!anchor_read)
+        return false;
+    if (id_bit < 0)
+        return true;
+    return status != 0xFFFFFFFFu && (status & ACQ_STATUS_DONE_FINAL) != 0;
 }
 
 static inline bool acq_samples_vary(const volatile uint8_t *b, int n)
