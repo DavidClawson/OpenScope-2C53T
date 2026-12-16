@@ -191,6 +191,13 @@ void lcd_resx_hold_high(void);  /* PD6 (RESX) push-pull high, as stock holds it 
 /* Drawing window control */
 void lcd_set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 
+/* Running totals for display measurement (src/ui/drawstat.h): pixels
+ * written through lcd_write_data()/lcd_write_pixels(), and address windows
+ * set. They only ever count up; wrap is harmless for the differences
+ * drawstat takes. */
+extern volatile uint32_t lcd_stat_px;
+extern volatile uint32_t lcd_stat_win;
+
 /* Drawing primitives */
 void lcd_set_pixel(uint16_t x, uint16_t y, uint16_t color);
 void lcd_blit_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pixels);

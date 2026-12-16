@@ -85,6 +85,14 @@ uint16_t font_draw_string_center(uint16_t x_center, uint16_t y, const char *str,
 #include <stdbool.h>
 bool font_has_glyphs(const char *str, const font_t *font);
 
+/* One pixel column of `str` as font_draw_string() would draw it at x = 0:
+ * bit r set means row r is foreground. For compositing text into a RAM
+ * column buffer, so a label is written with its final pixels instead of
+ * being erased and redrawn (the FFT view, 2026-12-16). Fonts up to 32 rows;
+ * a taller font returns 0. Columns past the string, and the gaps between
+ * glyphs, return 0. */
+uint32_t font_string_column(const char *str, uint16_t dx, const font_t *font);
+
 #define FONT_ALIGN_LEFT   0
 #define FONT_ALIGN_CENTER 1
 #define FONT_ALIGN_RIGHT  2

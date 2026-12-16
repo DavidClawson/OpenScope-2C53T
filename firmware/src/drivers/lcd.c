@@ -17,6 +17,22 @@
 
 #include "lcd.h"
 
+/* Every store to the panel goes through these two. On the target they are
+ * the plain EXMC stores; a host build (tests/test_lcd_shadow.c) defines
+ * LCD_HOST_BUS and routes them into an ST7789 model, so the window cache and
+ * the blit paths are checked against what the panel would show. */
+#ifdef LCD_HOST_BUS
+void lcd_host_bus_cmd(uint16_t v);
+void lcd_host_bus_dat(uint16_t v);
+#define LCD_BUS_CMD(v) lcd_host_bus_cmd((uint16_t)(v))
+#define LCD_BUS_DAT(v) lcd_host_bus_dat((uint16_t)(v))
+#define LCD_BUS_READ() ((uint16_t)0u)
+#else
+#define LCD_BUS_CMD(v) (*LCD_CMD_ADDR = (uint16_t)(v))
+#define LCD_BUS_DAT(v) (*LCD_DATA_ADDR = (uint16_t)(v))
+#define LCD_BUS_READ() (*LCD_DATA_ADDR)
+#endif
+
 #include <stdbool.h>
 
 /* ========================================================================
@@ -140,8 +156,6 @@ static uint16_t lcd_shadow_page;
 static uint16_t lcd_shadow_x;
 static uint16_t lcd_shadow_y;
 static uint16_t lcd_shadow_w;
-static uint16_t lcd_shadow_h;
-static uint32_t lcd_shadow_pos;
 static uint16_t lcd_shadow_last_color;
 static uint8_t lcd_shadow_last_index;
 static bool lcd_shadow_last_valid;
@@ -165,11 +179,38 @@ static const uint16_t lcd_shadow_palette[16] = {
     COLOR_UI_BG,
 };
 
+/* Nearest-palette lookups, cached. Text alternates two colours per glyph
+ * row, so a one-entry cache missed on nearly every pixel and paid the
+ * 16-colour search each time (2026-12-16). Direct-mapped by a hash of the
+ * colour; an entry holds the colour + 1 so zero means empty. */
+#define LCD_SHADOW_CACHE 16u
+static uint32_t lcd_shadow_cache_key[LCD_SHADOW_CACHE];
+static uint8_t  lcd_shadow_cache_idx[LCD_SHADOW_CACHE];
+
+static uint8_t lcd_shadow_palette_search(uint16_t color);
+
 static uint8_t lcd_shadow_palette_index(uint16_t color)
 {
     if (lcd_shadow_last_valid && color == lcd_shadow_last_color) {
         return lcd_shadow_last_index;
     }
+    const uint32_t slot = ((uint32_t)color ^ (color >> 5) ^ (color >> 11)) & (LCD_SHADOW_CACHE - 1u);
+    uint8_t idx;
+    if (lcd_shadow_cache_key[slot] == (uint32_t)color + 1u) {
+        idx = lcd_shadow_cache_idx[slot];
+    } else {
+        idx = lcd_shadow_palette_search(color);
+        lcd_shadow_cache_key[slot] = (uint32_t)color + 1u;
+        lcd_shadow_cache_idx[slot] = idx;
+    }
+    lcd_shadow_last_color = color;
+    lcd_shadow_last_index = idx;
+    lcd_shadow_last_valid = true;
+    return idx;
+}
+
+static uint8_t lcd_shadow_palette_search(uint16_t color)
+{
 
     uint8_t best = 0;
     uint32_t best_dist = 0xFFFFFFFFu;
@@ -193,20 +234,26 @@ static uint8_t lcd_shadow_palette_index(uint16_t color)
             if (dist == 0) break;
         }
     }
-    lcd_shadow_last_color = color;
-    lcd_shadow_last_index = best;
-    lcd_shadow_last_valid = true;
     return best;
 }
 
+/* Where the next pixel of the current window lands, and how many are left.
+ * Stepped per pixel, as the panel's own address counter is. */
+static uint16_t lcd_shadow_cx;
+static uint16_t lcd_shadow_cy;
+static uint32_t lcd_shadow_left;
+
 static void lcd_shadow_write_pixel(uint16_t color)
 {
-    if (lcd_shadow_w == 0 || lcd_shadow_h == 0) return;
-    if (lcd_shadow_pos >= (uint32_t)lcd_shadow_w * lcd_shadow_h) return;
+    if (lcd_shadow_left == 0) return;
+    lcd_shadow_left--;
 
-    uint16_t x = lcd_shadow_x + (uint16_t)(lcd_shadow_pos % lcd_shadow_w);
-    uint16_t y = lcd_shadow_y + (uint16_t)(lcd_shadow_pos / lcd_shadow_w);
-    lcd_shadow_pos++;
+    const uint16_t x = lcd_shadow_cx;
+    const uint16_t y = lcd_shadow_cy;
+    if (++lcd_shadow_cx >= (uint16_t)(lcd_shadow_x + lcd_shadow_w)) {
+        lcd_shadow_cx = lcd_shadow_x;
+        lcd_shadow_cy++;
+    }
 
     if (x >= LCD_WIDTH || y < lcd_shadow_page ||
         y >= (uint16_t)(lcd_shadow_page + LCD_SHADOW_HEIGHT)) {
@@ -221,6 +268,71 @@ static void lcd_shadow_write_pixel(uint16_t color)
         *cell = (uint8_t)((*cell & 0x0FU) | (idx << 4));
     } else {
         *cell = (uint8_t)((*cell & 0xF0U) | idx);
+    }
+}
+
+/* The shadow side of lcd_fill_rect(): one palette lookup, then whole bytes
+ * (two pixels each) per row. Same result as w*h lcd_shadow_write_pixel()
+ * calls, which cost ~5x the bus write they shadow. Clipped as that is. */
+static void lcd_shadow_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
+{
+    lcd_shadow_left = 0;            /* the window is used up */
+    if (w == 0 || h == 0) return;
+    uint32_t x1 = (uint32_t)x + w;  /* exclusive */
+    if (x1 > LCD_WIDTH) x1 = LCD_WIDTH;
+    uint32_t y0 = y, y1 = (uint32_t)y + h;
+    if (y0 < lcd_shadow_page) y0 = lcd_shadow_page;
+    if (y1 > (uint32_t)lcd_shadow_page + LCD_SHADOW_HEIGHT) y1 = (uint32_t)lcd_shadow_page + LCD_SHADOW_HEIGHT;
+    if (x >= x1 || y0 >= y1) return;
+
+    const uint8_t idx = lcd_shadow_palette_index(color);
+    const uint8_t both = (uint8_t)((idx << 4) | idx);
+    for (uint32_t yy = y0; yy < y1; yy++) {
+        uint8_t *row = lcd_shadow[yy - lcd_shadow_page];
+        uint32_t xx = x;
+        if (xx & 1u) {              /* odd start: low nibble of its byte */
+            row[xx >> 1] = (uint8_t)((row[xx >> 1] & 0xF0u) | idx);
+            xx++;
+        }
+        for (; xx + 1u < x1; xx += 2u) row[xx >> 1] = both;
+        if (xx < x1) {              /* even end: high nibble */
+            row[xx >> 1] = (uint8_t)((row[xx >> 1] & 0x0Fu) | (uint8_t)(idx << 4));
+        }
+    }
+}
+
+/* The shadow side of lcd_blit_rect(): same result as one
+ * lcd_shadow_write_pixel() per pixel, without the per-pixel cursor, and with
+ * the "same colour as the last pixel" test inline, so a run (a column's
+ * black, then its bar) never calls the palette lookup. Per pixel through
+ * lcd_write_data() this cost ~4x the bus write (2026-12-16, `ui lcdbench`). */
+static void lcd_shadow_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                            const uint16_t *pixels, uint16_t src_w)
+{
+    lcd_shadow_left = 0;            /* the window is used up */
+    uint32_t r0 = 0, r1 = h;
+    if (y < lcd_shadow_page) r0 = (uint32_t)(lcd_shadow_page - y);
+    if ((uint32_t)y + h > (uint32_t)lcd_shadow_page + LCD_SHADOW_HEIGHT)
+        r1 = (uint32_t)lcd_shadow_page + LCD_SHADOW_HEIGHT - y;
+    uint32_t cw = w;
+    if ((uint32_t)x + cw > LCD_WIDTH) cw = LCD_WIDTH - x;
+
+    uint32_t last_c = 0x10000u;     /* no RGB565 value: the first pixel looks up */
+    uint32_t last_i = 0;
+    for (uint32_t r = r0; r < r1; r++) {
+        uint8_t *row = lcd_shadow[(uint32_t)y + r - lcd_shadow_page];
+        const uint16_t *src = pixels + r * src_w;
+        for (uint32_t c = 0; c < cw; c++) {
+            const uint32_t col = src[c];
+            if (col != last_c) {
+                last_c = col;
+                last_i = lcd_shadow_palette_index((uint16_t)col);
+            }
+            const uint32_t xx = x + c;
+            uint8_t *cell = &row[xx >> 1];
+            *cell = (xx & 1u) ? (uint8_t)((*cell & 0xF0u) | last_i)
+                              : (uint8_t)((*cell & 0x0Fu) | (last_i << 4));
+        }
     }
 }
 
@@ -239,6 +351,7 @@ void lcd_shadow_clear(void)
     lcd_shadow_last_color = 0;
     lcd_shadow_last_index = 0;
     lcd_shadow_last_valid = false;
+    for (uint32_t i = 0; i < LCD_SHADOW_CACHE; i++) lcd_shadow_cache_key[i] = 0;
 }
 
 void lcd_shadow_set_page(uint16_t y)
@@ -253,27 +366,38 @@ uint16_t lcd_shadow_page_y(void)
     return lcd_shadow_page;
 }
 
+/* lcd_set_window() skips CASET or RASET when the range has not changed
+ * since the window before. Any command sent from outside it (init, reset,
+ * MADCTL, ...) may have changed the panel's ranges, so forget them. */
+static bool lcd_win_valid;
+static uint16_t lcd_win_x0, lcd_win_x1, lcd_win_y0, lcd_win_y1;
+
 void lcd_write_cmd(uint8_t cmd)
 {
-    *LCD_CMD_ADDR = (uint16_t)cmd;
+    lcd_win_valid = false;
+    LCD_BUS_CMD(cmd);
     lcd_bus_delay();
 }
 
+volatile uint32_t lcd_stat_px;
+volatile uint32_t lcd_stat_win;
+
 void lcd_write_data(uint16_t data)
 {
-    *LCD_DATA_ADDR = data;
+    LCD_BUS_DAT(data);
+    lcd_stat_px++;
     lcd_shadow_write_pixel(data);
 }
 
 void lcd_write_data8(uint8_t data)
 {
-    *LCD_DATA_ADDR = (uint16_t)data;
+    LCD_BUS_DAT(data);
     lcd_bus_delay();
 }
 
 uint16_t lcd_read_data(void)
 {
-    return *LCD_DATA_ADDR;
+    return LCD_BUS_READ();
 }
 
 /* ========================================================================
@@ -553,31 +677,48 @@ void lcd_set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
     uint16_t x_end = x + w - 1;
     uint16_t y_end = y + h - 1;
+    lcd_stat_win++;
+
+    /* Straight bus writes, no lcd_bus_delay(): the EXMC write timing
+     * (LCD_EXMC_WRITE_TIMING, 67 ns a write) already meets the ST7789V's
+     * write cycle for commands as for pixels, and pixels have never had a
+     * delay. The delay cost 32 us a window, most of a full repaint
+     * (2026-12-16, `ui lcdbench`). lcd_write_cmd() keeps it for init. */
 
     /* Column Address Set (0x2A): start_col[15:8], start_col[7:0],
-     *                            end_col[15:8], end_col[7:0] */
-    lcd_write_cmd(ST7789_CASET);
-    lcd_write_data8(x >> 8);
-    lcd_write_data8(x & 0xFF);
-    lcd_write_data8(x_end >> 8);
-    lcd_write_data8(x_end & 0xFF);
+     *                            end_col[15:8], end_col[7:0]
+     * Skipped when unchanged: the panel keeps it, and RAMWR below restarts
+     * at the start column either way. */
+    if (!lcd_win_valid || x != lcd_win_x0 || x_end != lcd_win_x1) {
+        LCD_BUS_CMD(ST7789_CASET);
+        LCD_BUS_DAT((uint16_t)(x >> 8));
+        LCD_BUS_DAT((uint16_t)(x & 0xFF));
+        LCD_BUS_DAT((uint16_t)(x_end >> 8));
+        LCD_BUS_DAT((uint16_t)(x_end & 0xFF));
+    }
 
     /* Row Address Set (0x2B): start_row[15:8], start_row[7:0],
      *                         end_row[15:8], end_row[7:0] */
-    lcd_write_cmd(ST7789_RASET);
-    lcd_write_data8(y >> 8);
-    lcd_write_data8(y & 0xFF);
-    lcd_write_data8(y_end >> 8);
-    lcd_write_data8(y_end & 0xFF);
+    if (!lcd_win_valid || y != lcd_win_y0 || y_end != lcd_win_y1) {
+        LCD_BUS_CMD(ST7789_RASET);
+        LCD_BUS_DAT((uint16_t)(y >> 8));
+        LCD_BUS_DAT((uint16_t)(y & 0xFF));
+        LCD_BUS_DAT((uint16_t)(y_end >> 8));
+        LCD_BUS_DAT((uint16_t)(y_end & 0xFF));
+    }
+    lcd_win_x0 = x; lcd_win_x1 = x_end;
+    lcd_win_y0 = y; lcd_win_y1 = y_end;
+    lcd_win_valid = true;
 
     /* Memory Write (0x2C): subsequent data writes go to framebuffer */
-    lcd_write_cmd(ST7789_RAMWR);
+    LCD_BUS_CMD(ST7789_RAMWR);
 
     lcd_shadow_x = x;
     lcd_shadow_y = y;
     lcd_shadow_w = w;
-    lcd_shadow_h = h;
-    lcd_shadow_pos = 0;
+    lcd_shadow_cx = x;
+    lcd_shadow_cy = y;
+    lcd_shadow_left = (w == 0 || h == 0) ? 0u : (uint32_t)w * h;
 }
 
 /* ========================================================================
@@ -603,12 +744,43 @@ void lcd_blit_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 
     lcd_set_window(x, y, w, h);
 
-    for (uint16_t row = 0; row < h; row++) {
-        const uint16_t *src = pixels + (uint32_t)row * src_w;
-        for (uint16_t col = 0; col < w; col++) {
-            lcd_write_data(src[col]);
+    /* The bus first, in a tight loop, then the shadow in one pass: per
+     * pixel through lcd_write_data() this cost ~3x the bus (2026-12-16). */
+    if (w == 1u && lcd_shadow_page == 0u) {
+        /* One column, the FFT and split views' shape: bus write and shadow
+         * in one loop, stepping down the shadow a row at a time. Same
+         * result as the general path below (tests/test_lcd_shadow.c). */
+        const uint32_t odd = x & 1u;
+        uint8_t *cell = &lcd_shadow[y][x >> 1];
+        uint32_t last_c = 0x10000u, last_i = 0;
+        for (uint16_t r = 0; r < h; r++) {
+            const uint32_t c = pixels[(uint32_t)r * src_w];
+            LCD_BUS_DAT(c);
+            if (c != last_c) {
+                last_c = c;
+                last_i = lcd_shadow_palette_index((uint16_t)c);
+            }
+            *cell = odd ? (uint8_t)((*cell & 0xF0u) | last_i)
+                        : (uint8_t)((*cell & 0x0Fu) | (last_i << 4));
+            cell += LCD_SHADOW_STRIDE;
+        }
+        lcd_stat_px += h;
+        lcd_shadow_left = 0;
+        return;
+    }
+    if (w == src_w) {               /* contiguous: one run, no row loop */
+        const uint16_t *p = pixels;
+        for (uint32_t n = (uint32_t)w * h; n; n--) LCD_BUS_DAT(*p++);
+    } else {
+        for (uint16_t row = 0; row < h; row++) {
+            const uint16_t *src = pixels + (uint32_t)row * src_w;
+            for (uint16_t col = 0; col < w; col++) {
+                LCD_BUS_DAT(src[col]);
+            }
         }
     }
+    lcd_stat_px += (uint32_t)w * h;
+    lcd_shadow_blit(x, y, w, h, pixels, src_w);
 }
 
 void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
@@ -617,12 +789,14 @@ void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t colo
     if (w > LCD_WIDTH - x) w = LCD_WIDTH - x;
     if (h > LCD_HEIGHT - y) h = LCD_HEIGHT - y;
 
+    if (w == 0 || h == 0) return;
+
     lcd_set_window(x, y, w, h);
 
     uint32_t total = (uint32_t)w * h;
-    for (uint32_t i = 0; i < total; i++) {
-        lcd_write_data(color);
-    }
+    lcd_stat_px += total;
+    while (total--) LCD_BUS_DAT(color);
+    lcd_shadow_fill(x, y, w, h, color);
 }
 
 void lcd_write_pixels(const uint16_t *pixels, uint32_t count)
@@ -630,8 +804,9 @@ void lcd_write_pixels(const uint16_t *pixels, uint32_t count)
     /* No window setup here by design — the caller owns the window, which is
      * the entire point (see lcd.h). Writes go straight at the EXMC data
      * address with no bus delay, exactly like the lcd_fill_rect() inner loop. */
+    lcd_stat_px += count;
     while (count--)
-        *LCD_DATA_ADDR = *pixels++;
+        LCD_BUS_DAT(*pixels++);
 }
 
 void lcd_clear(uint16_t color)

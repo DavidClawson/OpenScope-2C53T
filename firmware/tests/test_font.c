@@ -20,7 +20,10 @@ static unsigned short win_x = 0, win_w = 0;
 static unsigned char col_owned[LCD_WIDTH];
 static void cols_mark(unsigned short x, unsigned short w) { for (unsigned i = x; i < (unsigned)x + w && i < LCD_WIDTH; i++) col_owned[i] = 1; }
 static void cols_reset(void) { memset(col_owned, 0, sizeof(col_owned)); }
-void lcd_set_pixel(unsigned short x, unsigned short y, unsigned short c) { (void)y; (void)c; px_writes++; if (x > px_max_x) px_max_x = x; }
+/* Where transparent draws land, for test_string_column(). */
+static unsigned char cap_on;
+static unsigned char cap[LCD_HEIGHT][LCD_WIDTH];
+void lcd_set_pixel(unsigned short x, unsigned short y, unsigned short c) { (void)c; px_writes++; if (x > px_max_x) px_max_x = x; if (cap_on && x < LCD_WIDTH && y < LCD_HEIGHT) cap[y][x] = 1; }
 void lcd_set_window(unsigned short x, unsigned short y, unsigned short w, unsigned short h) { (void)y; (void)h; win_x = x; win_w = w; cols_mark(x, w); if (w && x + w - 1 > px_max_x) px_max_x = x + w - 1; }
 void lcd_write_data(unsigned short d) { (void)d; px_writes++; }
 static void px_reset(void) { px_writes = 0; px_max_x = 0; win_x = win_w = 0; }
@@ -172,6 +175,44 @@ static void test_opaque_owns_gaps(void)
     ASSERT(old_holes > 0, "old rule would not have reproduced the bench defect");
 }
 
+/* font_string_column() must agree with what font_draw_string() actually
+ * draws, pixel for pixel: the FFT view composites labels from it. Rendered
+ * transparent (fg == bg), so only foreground pixels reach the stub. */
+static void test_string_column(void)
+{
+    static const char *const strs[] = {
+        "-20", "-100", "0", "LIVE CH1  pk 1.00kHz", "Hann", "Fund", "H2",
+        "12.5kHz", "--", "MiXeD casE 0123456789", "a\x01b",  /* \x01: no glyph */
+    };
+    const font_t *const fonts[] = { &font_small, &font_medium, &font_large };
+    const char *const fnames[] = { "font_small", "font_medium", "font_large" };
+    char buf[96];
+    for (unsigned f = 0; f < 3; f++) {
+        unsigned bad = 0, cols = 0, fg = 0;
+        for (unsigned i = 0; i < sizeof(strs) / sizeof(strs[0]); i++) {
+            memset(cap, 0, sizeof(cap));
+            cap_on = 1;
+            uint16_t w = font_draw_string(0, 0, strs[i], 0xFFFF, 0xFFFF, fonts[f]);
+            cap_on = 0;
+            for (unsigned dx = 0; dx < (unsigned)w + 4u && dx < LCD_WIDTH; dx++) {
+                uint32_t bits = font_string_column(strs[i], (uint16_t)dx, fonts[f]);
+                cols++;
+                for (unsigned r = 0; r < 32; r++) {
+                    unsigned want = (r < fonts[f]->height) ? cap[r][dx] : 0u;
+                    unsigned got = (bits >> r) & 1u;
+                    fg += want;
+                    if (want != got) bad++;
+                }
+            }
+        }
+        snprintf(buf, sizeof(buf), "%s: column == drawn (%u cols, %u fg px)", fnames[f], cols, fg);
+        TEST(buf);
+        ASSERT(bad == 0 && fg > 0, "font_string_column() disagrees with font_draw_string()");
+    }
+    TEST("font_xlarge (39 rows > 32): column is 0");
+    ASSERT(font_string_column("8", 2, &font_xlarge) == 0u, "tall font should return 0");
+}
+
 int main(void)
 {
     printf("=== Font System Tests ===\n\n");
@@ -193,6 +234,9 @@ int main(void)
 
     printf("\n[Opaque background]\n");
     test_opaque_owns_gaps();
+
+    printf("\n[Column extraction]\n");
+    test_string_column();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

@@ -49,6 +49,7 @@ extern void system_clock_config(void);
 #include "power.h"
 #include "charge_screen.h"
 #include "redraw_gate.h"
+#include "drawstat.h"
 #include "scope_mask.h"
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -431,7 +432,27 @@ static bool scope_incremental_available(const scope_state_t *s)
 
 /* Single scope render entry point, shared by the queue commands and the
  * periodic path so both always pick the same renderer for a given view. */
+static void scope_render_inner(uint32_t frame, redraw_action_t action);
+
+/* Every scope paint, timed by kind (drawstat.h, `ui drawstat`). */
 static void scope_render(uint32_t frame, redraw_action_t action)
+{
+    drawstat_kind_t k = DS_TIME_FULL;
+#ifdef FEATURE_FFT
+    if      (scope_view == SCOPE_VIEW_FFT)       k = DS_FFT;
+    else if (scope_view == SCOPE_VIEW_SPLIT)     k = DS_SPLIT;
+    else if (scope_view == SCOPE_VIEW_WATERFALL) k = DS_WATERFALL;
+    else if (scope_view == SCOPE_VIEW_XY)        k = DS_XY;
+    else
+#endif
+    if (action == REDRAW_INCREMENTAL)            k = DS_TIME_LIVE;
+    drawstat_mark_t m;
+    drawstat_begin(&m);
+    scope_render_inner(frame, action);
+    drawstat_end(k, &m);
+}
+
+static void scope_render_inner(uint32_t frame, redraw_action_t action)
 {
     (void)action;
 
@@ -549,6 +570,8 @@ static void vDisplayTask(void *pvParameters)
                  * comparison cannot see that, so gating here would strand
                  * the overlay on screen. Screens that want cheap,
                  * gate-able repaints send their own DCMD_DRAW_* instead. */
+                drawstat_mark_t ra_mark;
+                drawstat_begin(&ra_mark);
                 lcd_clear(COLOR_BLACK);
                 status_bar_invalidate();
                 draw_status_bar();
@@ -560,6 +583,7 @@ static void vDisplayTask(void *pvParameters)
                     redraw_gate_mark(&scope_gate,
                                      scope_ui_epoch(scope_state_get()),
                                      frame, REDRAW_FULL);
+                    drawstat_end(DS_REDRAW_ALL, &ra_mark);   /* scope only */
                 } else if (current_mode == MODE_MULTIMETER) {
                     meter_screen_invalidate();
                     draw_meter_screen();
@@ -703,7 +727,10 @@ static void vDisplayTask(void *pvParameters)
                     && (frame - scope_entered_frame) >= 10
                     && (gen & 1u) == 0u && gen != g_badge_gen
                     && fpga_data_ready() && !scope_popup_active()) {
+                    drawstat_mark_t sm;
+                    drawstat_begin(&sm);
                     scope_ui_strip_refresh();
+                    drawstat_end(DS_STRIP, &sm);
                     g_badge_gen = gen;
                 }
             }
