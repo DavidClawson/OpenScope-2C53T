@@ -1,7 +1,7 @@
 # Spec: Softkey UI
 
 **Track:** platform
-**Stage now:** **S1** (2026-10-06): P0 + P1 (meter) built and shown on unit #1. Scope (P2) not started.
+**Stage now:** **S1** (2026-10-06): P0 + P1 (meter) built and shown on unit #1. Scope (P2) slice 1 built 2026-12-15: bar, Trigger / Measure / channel menus, channel on/off. The S3 host guard exists for the scope tables (`make test-scope-softkey`).
 **Champion:** David (design), Claude (implementation)
 
 ## What it is
@@ -92,6 +92,18 @@ None new. Constraints:
 - **Entering the view switches the meter to DC V,** with a popup.
 - **Logic** is in `src/ui/fuse_model.c`, host-tested by `make test-fuse` (150 checks, including unit #1's shorted and open-lead series).
 - **Bug found on the way:** the current was 1000× low (F46).
+
+**Scope (P2), slice 1 (2026-12-15):**
+- **Layout:** the softkey bar replaces the 16 px info bar, so the plot is 192 px: 8 divisions of 24 px, still 32 counts per division, so calibration and volts/div labels keep their meaning (asserted at compile time). The plot geometry now has one home, `src/ui/scope_geom.h`; the trigger-level map in `fpga.c` and the persistence and cursor clamps used to carry their own copies of `206`. The old bar's readout (CH1/CH2 volts/div and coupling, timebase, trigger mode) moved to the top bar, plus the edge, `STOP` and a highlight on the selected channel.
+- **Time view:** Arrows (the old MOVE cycle) · Measure > · Trigger > · View. FFT views: Window · Trigger > · View. X-Y: Trigger > · View.
+- **Trigger menu:** Mode · Edge · Level (arrows set it while the menu is open; press = 50% of the CH1 span, through the same level->code map the register writer uses) · < Back. Fixes U04 (TRIGGER silently toggled cursors).
+- **Measure menu:** Cursors · Mask (teach / cancel / clear) · Stop fail (only while a mask exists) · < Back.
+- **CH1/CH2:** off -> on + menu; on -> menu; again with its menu open -> off (U01). The menu holds Coupling and Probe.
+- **AUTO** stays the mask key in the time view until Autoset (P3) takes it.
+- **Arrows while cursors are on** turns them off: cursors own the arrows, so cycling the focus underneath them changed a label and nothing else (the inert-controls rule the host test enforces).
+- **Host guard (S3, scope tables):** `make test-scope-softkey` links the real tables, bar, state and fonts with stubbed actions: every label has a handler, every press changes something, every label and value fits its cell, Back returns to the main bar, plus the CH-key and arrow-ownership rules. Four deliberate mutations each fail it.
+- **Bench scripts:** `coupling_bench.py` and `mask_bench.py` now drive the menus; `ui dump` reports `scope_menu=` so scripts can back out before pressing CHn (which turns the channel off when its menu is open).
+- **Not in slice 1:** the measurement strip (U03/F18), real trigger state (F05), Run/Stop that really stops (F06), Source (needs reg 0x06, #136), Invert.
 
 **Open:**
 - **Fuse view:** 0.1 mV resolution (F48); Cal leads is not saved across power-off. The screenshots are palette-quantised, so the fuse colours need a look on the real screen.

@@ -1,0 +1,261 @@
+/*
+ * Scope softkeys (softkey UI P2) -- the label-has-a-handler rule, enforced.
+ *
+ * docs/specs/platform/softkey-ui.md S3: "every softkey label in every table
+ * has a handler, and every handler changes state (no label-only keys: the
+ * inert-controls lesson)". This links the real tables (scope_softkey.c), the
+ * real bar component (softkey.c), the real scope state and the real fonts,
+ * and replaces only the actions that touch hardware with stubs that count.
+ *
+ * Checked, over every bar scope_softkey.c can show:
+ *   1. softkey_bar_valid(): no label without a handler, no hidden control.
+ *   2. Every labelled key does something: an action runs or the menu moves.
+ *   3. Every submenu's rightmost key is "< Back" and returns to the main bar.
+ *   4. Every label and every value the key can show fits its cell in the
+ *      font the bar draws it in (the cell is 80 px; 4 px are padding).
+ *   5. CH1/CH2: off -> on + menu; on -> menu; again -> off.
+ *   6. The trigger menu lends the arrows to the level and Back takes them
+ *      back; a channel menu gives them to V/div.
+ *   7. Bar selection follows the view, and the Measure menu cannot stay open
+ *      over an FFT view.
+ * Negative control: a bar with a label and no handler must be rejected, and
+ * a key whose press changes nothing must be caught by check 2's detector.
+ */
+#include "scope_softkey.h"
+#include "scope_state.h"
+#include "scope_mask.h"
+#include "ui.h"
+#include "font.h"
+#include "theme.h"
+#include <stdio.h>
+#include <string.h>
+
+static int failures, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ── the firmware globals this module reads ────────────────────────── */
+volatile scope_view_t scope_view = SCOPE_VIEW_TIME;
+volatile uint8_t      active_channel = 0;
+volatile bool         scope_trig_level_focus, scope_hpos_focus, scope_mask_focus;
+
+/* ── LCD stubs (softkey.c and font.c draw; nothing is checked here) ── */
+void lcd_set_pixel(uint16_t x, uint16_t y, uint16_t c) { (void)x; (void)y; (void)c; }
+void lcd_set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) { (void)x; (void)y; (void)w; (void)h; }
+void lcd_write_data(uint16_t d) { (void)d; }
+void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t c) { (void)x; (void)y; (void)w; (void)h; (void)c; }
+
+/* ── the mask, as the module sees it ─────────────────────────────── */
+static mask_pf_state_t g_mask = MASK_PF_EMPTY;
+static bool g_stop;
+mask_pf_state_t scope_mask_state(void) { return g_mask; }
+void scope_mask_summary(scope_mask_summary_t *m) { memset(m, 0, sizeof *m); m->state = g_mask; m->stop_on_fail = g_stop; }
+
+static fft_config_t g_fft;
+const fft_config_t *fft_get_config(void) { return &g_fft; }
+
+/* ── action stubs: each counts, and mutates what the real one mutates ── */
+static unsigned actions;
+void scope_key_arrows(void)    { actions++; scope_trig_level_focus = !scope_trig_level_focus; }
+void scope_key_coupling(void)  { actions++; channel_state_t *c = active_channel ? &scope_state_get()->ch2 : &scope_state_get()->ch1;
+                                 c->coupling = (c->coupling == COUPLING_DC) ? COUPLING_AC : COUPLING_DC; }
+void scope_key_probe(void)     { actions++; scope_cycle_probe(active_channel ? &scope_state_get()->ch2 : &scope_state_get()->ch1); }
+void scope_key_trig_mode(void) { actions++; scope_cycle_trigger_mode(scope_state_get()); }
+void scope_key_trig_edge(void) { actions++; scope_cycle_trigger_edge(scope_state_get()); }
+void scope_key_trig_50(void)   { actions++; }
+void scope_key_cursors(void)   { actions++; scope_cursor_cycle_mode(); }
+void scope_key_mask(void)      { actions++; g_mask = (g_mask == MASK_PF_EMPTY) ? MASK_PF_TEACHING : MASK_PF_EMPTY; }
+void scope_key_mask_stop(void) { actions++; g_stop = !g_stop; }
+void scope_key_view(void)      { actions++; scope_view = (scope_view_t)((scope_view + 1) % SCOPE_VIEW_COUNT); }
+void scope_key_fft_window(void){ actions++; g_fft.window = (fft_window_t)((g_fft.window + 1) % FFT_WINDOW_COUNT); }
+uint8_t scope_key_trig_code(void) { return 254; }   /* the widest code text */
+
+/* ── helpers ──────────────────────────────────────────────────────── */
+#define CELL_TEXT_W  (SOFTKEY_CELL_W - 1 - 4)       /* cell, minus divider and left padding */
+
+static void check_fits(const softkey_bar_t *bar, const char *where)
+{
+    for (int i = 0; i < SOFTKEY_N; i++) {
+        const softkey_t *k = &bar->key[i];
+        if (!k->label) continue;
+        uint16_t lw = font_string_width(k->label, &font_small);
+        CHECK(lw <= CELL_TEXT_W, "%s: label '%s' is %u px, cell holds %d", where, k->label, lw, CELL_TEXT_W);
+        if (k->value) {
+            char v[SOFTKEY_VALUE_MAX];
+            v[0] = '\0';
+            k->value(v, sizeof v);
+            uint16_t vw = font_string_width(v, &font_medium);
+            CHECK(vw <= CELL_TEXT_W, "%s: '%s' value '%s' is %u px, cell holds %d", where, k->label, v, vw, CELL_TEXT_W);
+            CHECK(strlen(v) + 1 < SOFTKEY_VALUE_MAX, "%s: '%s' value '%s' was truncated", where, k->label, v);
+        }
+    }
+}
+
+/* Detector for check 2, so the negative control can run it too. */
+static bool press_does_something(const softkey_bar_t *bar, int slot)
+{
+    unsigned a0 = actions;
+    scope_menu_t m0 = scope_menu_get();
+    bool pressed = softkey_bar_press(bar, (int8_t)slot);
+    return pressed && (actions != a0 || scope_menu_get() != m0);
+}
+
+static void reset_world(void)
+{
+    scope_state_init(scope_state_get());
+    scope_view = SCOPE_VIEW_TIME;
+    active_channel = 0;
+    scope_trig_level_focus = scope_hpos_focus = scope_mask_focus = false;
+    g_mask = MASK_PF_EMPTY;
+    g_stop = false;
+    memset(&g_fft, 0, sizeof g_fft);
+    scope_menu_reset();
+}
+
+/* Visit a state, run the per-bar checks on whatever bar it shows. */
+static void visit(const char *where)
+{
+    const softkey_bar_t *bar = scope_softkey_bar();
+    CHECK(softkey_bar_valid(bar), "%s: softkey_bar_valid() rejects the bar", where);
+    check_fits(bar, where);
+}
+
+int main(void)
+{
+    /* 1 + 4: every bar, valid and fitting, in the widest states we can make. */
+    const softkey_bar_t *const *all = scope_softkey_all_bars();
+    int nbars = 0;
+    for (; all[nbars]; nbars++) {
+        char where[24];
+        snprintf(where, sizeof where, "bar %d", nbars);
+        CHECK(softkey_bar_valid(all[nbars]), "%s: softkey_bar_valid() rejects it", where);
+        for (int mode = 0; mode < TRIG_COUNT; mode++) {
+            reset_world();
+            scope_state_get()->trigger.mode = (trigger_mode_t)mode;
+            for (int cm = 0; cm < CURSOR_MODE_COUNT; cm++) {
+                scope_state_get()->cursor.mode = (cursor_mode_t)cm;
+                for (int ms = 0; ms < 3; ms++) {
+                    g_mask = ms == 0 ? MASK_PF_EMPTY : ms == 1 ? MASK_PF_TEACHING : MASK_PF_READY;
+                    for (int v = 0; v < SCOPE_VIEW_COUNT; v++) {
+                        scope_view = (scope_view_t)v;
+                        g_fft.window = (fft_window_t)(v % FFT_WINDOW_COUNT);
+                        check_fits(all[nbars], where);
+                    }
+                }
+            }
+        }
+    }
+    CHECK(nbars >= 8, "expected at least 8 scope bars, found %d", nbars);
+
+    /* 2 + 3: every labelled key in every reachable bar does something. */
+    static const char *const states[] = {
+        "main", "trigger menu", "measure menu", "measure+mask",
+        "ch1 menu", "ch2 menu", "fft view", "xy view",
+    };
+    for (unsigned s = 0; s < sizeof states / sizeof states[0]; s++) {
+        for (int slot = 0; slot < SOFTKEY_N; slot++) {
+            char pb[24];
+            reset_world();
+            switch (s) {
+            case 1: softkey_bar_press(scope_softkey_bar(), 2); break;            /* Trigger > */
+            case 2: softkey_bar_press(scope_softkey_bar(), 1); break;            /* Measure > */
+            case 3: g_mask = MASK_PF_READY; softkey_bar_press(scope_softkey_bar(), 1); break;
+            case 4: scope_channel_key(0, pb, sizeof pb); break;
+            case 5: scope_channel_key(1, pb, sizeof pb); break;
+            case 6: scope_view = SCOPE_VIEW_FFT; break;
+            case 7: scope_view = SCOPE_VIEW_XY; break;
+            default: break;
+            }
+            const softkey_bar_t *bar = scope_softkey_bar();
+            visit(states[s]);
+            if (!bar->key[slot].label) continue;
+            const char *label = bar->key[slot].label;
+            bool sub = scope_menu_get() != SCOPE_MENU_MAIN;
+            CHECK(press_does_something(bar, slot), "%s: '%s' (slot %d) changed nothing", states[s], label, slot);
+            if (sub && slot == SOFTKEY_N - 1) {
+                char v[SOFTKEY_VALUE_MAX];
+                bar->key[slot].value(v, sizeof v);
+                CHECK(strcmp(v, "< Back") == 0, "%s: rightmost key reads '%s', not '< Back'", states[s], v);
+                CHECK(scope_menu_get() == SCOPE_MENU_MAIN, "%s: Back did not return to the main bar", states[s]);
+            }
+        }
+    }
+
+    /* 5: the channel keys. */
+    {
+        char pb[24];
+        reset_world();
+        scope_state_t *ss = scope_state_get();
+        ss->ch2.enabled = false;
+        scope_channel_key(1, pb, sizeof pb);
+        CHECK(ss->ch2.enabled && active_channel == 1 && scope_menu_get() == SCOPE_MENU_CHANNEL,
+              "CH2 off -> press: want on, selected, menu open (popup '%s')", pb);
+        scope_channel_key(0, pb, sizeof pb);
+        CHECK(ss->ch1.enabled && active_channel == 0 && scope_menu_get() == SCOPE_MENU_CHANNEL,
+              "CH1 on, CH2's menu open -> CH1: want CH1 selected and its menu");
+        scope_channel_key(0, pb, sizeof pb);
+        CHECK(!ss->ch1.enabled && scope_menu_get() == SCOPE_MENU_MAIN && active_channel == 1,
+              "CH1 with its menu open -> press: want CH1 off, main bar, CH2 selected (popup '%s')", pb);
+        CHECK(strcmp(pb, "CH1 off") == 0, "popup reads '%s'", pb);
+        scope_menu_reset();
+        scope_channel_key(1, pb, sizeof pb);
+        CHECK(ss->ch2.enabled && scope_menu_get() == SCOPE_MENU_CHANNEL,
+              "CH2 on, menu closed -> press: want its menu, NOT off");
+    }
+
+    /* 6: who owns the arrows. */
+    {
+        char pb[24];
+        reset_world();
+        scope_hpos_focus = true;
+        softkey_bar_press(scope_softkey_bar(), 2);           /* Trigger > */
+        CHECK(scope_trig_level_focus && !scope_hpos_focus, "trigger menu must lend the arrows to the level");
+        softkey_bar_press(scope_softkey_bar(), 3);           /* < Back */
+        CHECK(!scope_trig_level_focus, "Back from the trigger menu must take the arrows back");
+        scope_trig_level_focus = true;
+        scope_channel_key(0, pb, sizeof pb);
+        CHECK(!scope_trig_level_focus && !scope_hpos_focus && !scope_mask_focus,
+              "a channel menu must give the arrows to V/div");
+        /* The Level key is lit only while the arrows really move the level. */
+        reset_world();
+        softkey_bar_press(scope_softkey_bar(), 2);
+        CHECK(scope_softkey_bar()->key[2].active(), "Level not lit with the arrows on it");
+        scope_state_get()->cursor.mode = CURSOR_VERTICAL;
+        CHECK(!scope_softkey_bar()->key[2].active(), "Level lit while the cursors own the arrows");
+    }
+
+    /* 7: bars follow the view. */
+    {
+        reset_world();
+        const softkey_bar_t *time_bar = scope_softkey_bar();
+        scope_view = SCOPE_VIEW_FFT;
+        CHECK(scope_softkey_bar() != time_bar, "FFT view shows the time-view bar");
+        scope_view = SCOPE_VIEW_TIME;
+        softkey_bar_press(scope_softkey_bar(), 1);            /* Measure > */
+        CHECK(scope_menu_get() == SCOPE_MENU_MEASURE, "Measure did not open");
+        scope_view = SCOPE_VIEW_WATERFALL;                    /* changed from the shell */
+        scope_softkey_press(0);
+        CHECK(scope_menu_get() == SCOPE_MENU_MAIN, "Measure menu stayed open over a waterfall");
+    }
+
+    /* Negative controls: the checks must be able to fail. */
+    {
+        softkey_bar_t bad = {{ { "Label", NULL, NULL, NULL }, { NULL, NULL, NULL, NULL },
+                               { NULL, NULL, NULL, NULL }, { NULL, NULL, NULL, NULL } }};
+        CHECK(!softkey_bar_valid(&bad), "negative control: a label with no handler passed");
+        reset_world();
+        /* The detector must report "nothing" for a press that runs nothing,
+         * and "something" for one that runs an action. (Mutating the real
+         * tables -- a Measure key that opens nothing, a "Back" without the
+         * arrow, a label 6 px too wide, a Measure menu left over an FFT --
+         * each fails this test; checked when it was written, 2026-12-15.) */
+        softkey_bar_t none = {{ { NULL, NULL, NULL, NULL }, { NULL, NULL, NULL, NULL },
+                                { NULL, NULL, NULL, NULL }, { NULL, NULL, NULL, NULL } }};
+        softkey_bar_t acts = {{ { "Acts", NULL, scope_key_trig_50, NULL }, { NULL, NULL, NULL, NULL },
+                                { NULL, NULL, NULL, NULL }, { NULL, NULL, NULL, NULL } }};
+        CHECK(!press_does_something(&none, 0), "negative control: an empty slot 'did something'");
+        CHECK(press_does_something(&acts, 0), "control: a key that runs an action was not detected");
+    }
+
+    printf("test_scope_softkey: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

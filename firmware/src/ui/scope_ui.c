@@ -15,6 +15,8 @@
 #include "font.h"
 #include "theme.h"
 #include "scope_state.h"
+#include "scope_geom.h"
+#include "softkey.h"
 #include "scope_measure.h"
 #include "scope_cal.h"
 #include "scope_timebase.h"
@@ -42,12 +44,12 @@
  * Layout constants
  * ═══════════════════════════════════════════════════════════════════ */
 
-#define SCOPE_TOP       18      /* Below status bar */
-#define SCOPE_BOT       (LCD_HEIGHT - 16)  /* Above info bar */
-#define SCOPE_H         (SCOPE_BOT - SCOPE_TOP)
+#define SCOPE_TOP       SCOPE_PLOT_TOP     /* below the status bar (scope_geom.h) */
+#define SCOPE_BOT       SCOPE_PLOT_BOT     /* above the softkey bar */
+#define SCOPE_H         SCOPE_PLOT_H       /* 192 px = 8 x 24 px divisions */
 #define SCOPE_MID_Y     (SCOPE_TOP + SCOPE_H / 2)
 #ifdef SCOPE_DEBUG_OVERLAY
-#define SCOPE_DBG_Y     (LCD_HEIGHT - 60)  /* top of the debug strip */
+#define SCOPE_DBG_Y     (SCOPE_BOT - 44)   /* top of the debug strip */
 #endif
 
 /* Measurement badge layout */
@@ -195,7 +197,7 @@ void draw_scope_grid(void)
             lcd_set_pixel(x, y, th->grid);
     }
     /* Horizontal grid lines (dotted) */
-    for (y = SCOPE_TOP; y < SCOPE_BOT; y += 26) {
+    for (y = SCOPE_TOP; y < SCOPE_BOT; y += SCOPE_GRID_PX) {
         for (x = 0; x < LCD_WIDTH; x += 2)
             lcd_set_pixel(x, y, th->grid);
     }
@@ -494,13 +496,20 @@ static void fmt_volts(char *b, size_t n, float v)
  *
  * The compile-time check below is what keeps the volts/div label honest.
  * SCOPE_CAL_COUNTS_PER_DIV is a claim about THIS renderer's geometry — the
- * 26-pixel grid pitch against a 206-pixel plot showing 256 counts. If either
- * changes, the label silently starts meaning something else, so make that a
- * build failure instead.
+ * grid pitch against a plot showing 256 counts (24 px of 192 since the softkey
+ * bar, 2026-12-15; 26 px of 206 before). If either changes, the label silently
+ * starts meaning something else, so make that a build failure instead.
  */
-_Static_assert((26 * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_COUNTS_PER_DIV,
+_Static_assert((SCOPE_GRID_PX * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_COUNTS_PER_DIV,
                "grid pitch no longer matches SCOPE_CAL_COUNTS_PER_DIV — "
                "the volts/div labels in the status bar would be wrong");
+_Static_assert(SCOPE_GRID_PX * SCOPE_GRID_DIVS == SCOPE_H,
+               "the grid must divide the plot exactly, or the centre line "
+               "falls between two grid lines");
+_Static_assert(SCOPE_BOT == SOFTKEY_BAR_Y,
+               "the plot must end where the softkey bar starts");
+_Static_assert(PERSIST_HEIGHT == SCOPE_H,
+               "persistence rows would draw into the softkey bar");
 
 /* The cal table is indexed by the frontend range index, so its length and
  * the UI's range count are the same quantity counted twice. */
@@ -1152,7 +1161,7 @@ static float draw_channel_autofit(const volatile uint8_t *buf, uint16_t color,
  *
  * Maps sample -> y at a CONSTANT 256/SCOPE_H counts per pixel, the exact
  * inverse of the geometry the grid and the status bar already assume:
- * SCOPE_CAL_COUNTS_PER_DIV counts per 26 px division (the _Static_assert below
+ * SCOPE_CAL_COUNTS_PER_DIV counts per SCOPE_GRID_PX division (the _Static_assert below
  * ties the two together, so they cannot drift). Unlike autofit this does NOT
  * rescale to the band height, so one division on the glass is worth exactly the
  * volts/div scope_cal_volts_per_div() prints — that equality is the entire
@@ -2149,8 +2158,8 @@ void scope_xy_note_view(bool xy)
 void draw_xy_screen(void)
 {
     const theme_t *th = theme_get();
-    const uint16_t side = SCOPE_H;                 /* square side, 206 px */
-    const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 57 */
+    const uint16_t side = SCOPE_H;                 /* square side, 192 px */
+    const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 64 */
     const uint16_t y0   = SCOPE_TOP;               /* 18 */
     const uint16_t cx   = x0 + side / 2;
     const uint16_t cy   = y0 + side / 2;
@@ -3150,8 +3159,8 @@ void draw_waterfall_screen(void)
      *
      * The clear is gone too: the block covers every pixel it draws over, so
      * the only part of the plot that still needs clearing is the residual
-     * strip left when SCOPE_H is not a multiple of WATERFALL_ROWS (14 rows
-     * at the current 206/64). That halves the pixel writes as well.
+     * strip left when SCOPE_H is not a multiple of WATERFALL_ROWS (0 rows
+     * at the current 192/64; 14 at the old 206). That halves the pixel writes as well.
      *
      * Why not scroll-and-append, which would be O(1 row)? The history
      * scrolls by exactly one row per frame, so 63 of 64 rows are unchanged

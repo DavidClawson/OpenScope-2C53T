@@ -3,8 +3,10 @@
 
 Until 2026-10-03 the CH1/CH2 coupling control was INERT: it cycled a DC/AC/GND
 label while the PD12/PD13 relays stayed DC from init. This drives coupling only
-through `btn ch1` / `btn ch2` (the real button handler, injected below the key
-scan) and measures what the input actually does.
+through the real button handler (`btn ...`, injected below the key scan) and
+measures what the input actually does. Since the softkey UI (P2, 2026-12-15)
+that is CHn -> its menu -> MOVE ("Coupling") -> PRM ("< Back"); before it,
+CHn cycled the coupling directly.
 
 Method: JDS sine 201.2 Hz, 0.5 Vpp on both channels, range 5. Step the DC
 offset 0 V -> +1.0 V and take the change in the committed record's mean
@@ -20,7 +22,7 @@ PASS CRITERIA, FIXED BEFORE THE RUN:
   isolation with CH1 in AC, CH2 (DC) still moves >= 30, and vice versa --
             each relay drives its own channel only
   label     the popup path never shows GND (GND left the cycle)
-  probe     SELECT on CH1 (scope time view): `probe1=x10` reported; CH1 Vpp
+  probe     CH1 menu -> SELECT ("Probe"): `probe1=x10` reported; CH1 Vpp
             reads 10x (+/-2%: Vpp is quantised to 1 count in ~100, seen as
             2.008 vs 2.028 V on consecutive frames) the 1X reading of the same input; the cal table
             (`fpga scope cal`) is byte-identical; a second SELECT restores 1x
@@ -57,14 +59,29 @@ def coupling(sc):
     return out
 
 
+def press_coupling(sc, ch):
+    """One press of CHn's Coupling softkey: open its menu, MOVE, back out."""
+    sc.scope_channel_menu(ch)
+    sc.cmd("btn move")
+    time.sleep(0.3)
+    sc.scope_main_bar()
+
+
+def press_probe(sc, ch):
+    """One press of CHn's Probe softkey: open its menu, SELECT, back out."""
+    sc.scope_channel_menu(ch)
+    sc.cmd("btn select")
+    time.sleep(0.5)
+    sc.scope_main_bar()
+
+
 def set_coupling(sc, ch, want):
-    """Press CHn until its label reads `want`; at most 3 presses."""
+    """Press CHn's Coupling softkey until its label reads `want`; at most 3."""
     for _ in range(3):
         c = coupling(sc)[ch]
         if c["label"] == want:
             return c
-        sc.cmd("btn ch%d" % ch)
-        time.sleep(0.3)
+        press_coupling(sc, ch)
     return coupling(sc)[ch]
 
 
@@ -130,8 +147,7 @@ def main():
     check("DC both", abs(d1) >= 30 and abs(d2) >= 30, "d1 %+.1f d2 %+.1f counts" % (d1, d2))
 
     for ch, other in ((1, 2), (2, 1)):
-        sc.cmd("btn ch%d" % ch)                     # DC -> AC
-        time.sleep(0.3)
+        press_coupling(sc, ch)                      # DC -> AC
         c = coupling(sc)
         labels_seen.add(c[ch]["label"])
         check("ch%d readback AC" % ch, c[ch]["label"] == "AC" and c[ch]["agree"]
@@ -141,8 +157,7 @@ def main():
         check("ch%d AC blocks DC" % ch, abs(dc_) <= 6, "delta %+.1f counts" % dc_)
         check("ch%d isolation" % other, abs(dothr) >= 30,
               "CH%d (DC) delta %+.1f while CH%d is AC" % (other, dothr, ch))
-        sc.cmd("btn ch%d" % ch)                     # AC -> DC (GND must not appear)
-        time.sleep(0.3)
+        press_coupling(sc, ch)                      # AC -> DC (GND must not appear)
         c = coupling(sc)
         labels_seen.add(c[ch]["label"])
         check("ch%d restore readback" % ch, c[ch]["label"] == "DC" and c[ch]["agree"], str(c[ch]))
@@ -161,14 +176,12 @@ def main():
         return (float(np.median(v)) if v else None), (int(p.group(1)) if p else None)
 
     sg.offset(0.0, 1); sg.amp(2.0, 1); time.sleep(1.0)
-    for _ in range(2):                       # CH1 active, coupling back where it was
-        sc.cmd("btn ch1"); time.sleep(0.3)
     cal0 = sc.cmd("fpga scope cal")
     v_1x, p_1x = vpp1(sc)
-    sc.cmd("btn select"); time.sleep(0.5)
+    press_probe(sc, 1)
     v_10x, p_10x = vpp1(sc)
     cal1 = sc.cmd("fpga scope cal")
-    sc.cmd("btn select"); time.sleep(0.5)
+    press_probe(sc, 1)
     v_back, p_back = vpp1(sc)
     ratio = (v_10x / v_1x) if v_1x and v_10x else 0.0
     check("probe x10", p_1x == 1 and p_10x == 10 and abs(ratio - 10.0) <= 0.2,

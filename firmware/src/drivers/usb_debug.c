@@ -48,6 +48,7 @@
 #include "meter_autoselect.h"
 #include "meter_data.h"
 #include "ui.h"
+#include "scope_softkey.h"
 #include "../ui/scope_state.h"
 #include "../util/settings_store.h"
 #include "../ui/scope_cal.h"
@@ -5753,6 +5754,16 @@ static void cmd_ui_dump(void)
                      (int)settings_depth,
                      (int)settings_selected,
                      (int)settings_sub_selected);
+    /* Softkey UI P2: which scope bar is up and which channel the arrows and
+     * the CH menu act on. Bench scripts need it: CHn pressed with its own
+     * menu open turns the channel OFF, so they back out to main first. */
+    {
+        static const char *const menu_names[SCOPE_MENU_COUNT] = { "main", "trigger", "measure", "channel" };
+        scope_menu_t m = scope_menu_get();
+        usb_debug_printf("scope_menu=%s active_channel=%u scope_view=%u\r\n",
+                         (m < SCOPE_MENU_COUNT) ? menu_names[m] : "?",
+                         (unsigned)active_channel + 1u, (unsigned)scope_view);
+    }
     usb_debug_printf("meter_ui draws=%lu full_clears=%lu partial_clears=%lu draw_us=%lu max_draw_us=%lu over_budget=%lu rendered_update=%lu last_full=%u live=%u continuity_flash=%u reading_valid=%u "
                      "reading_submode=%u updates=%lu display_updates=%lu\r\n",
                      meter_screen_draw_count,

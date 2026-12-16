@@ -22,6 +22,7 @@ extern void system_clock_config(void);
 /* Include our drivers and UI */
 #include "lcd.h"
 #include "ui.h"
+#include "scope_softkey.h"
 #include "signal_gen.h"
 #include "watchdog.h"
 #include "scope_state.h"
@@ -310,6 +311,12 @@ static uint32_t info_bar_epoch(void)
                                 | ((uint32_t)s->ch1.coupling << 8));
         h = redraw_epoch_mix(h, (uint32_t)s->ch2.enabled | ((uint32_t)s->ch2.vdiv_idx << 1)
                                 | ((uint32_t)s->ch2.coupling << 8));
+        /* Softkey UI P2: the top-bar readout also shows the edge, the
+         * selected channel and STOP, and the bottom bar is the softkey bar,
+         * whose epoch covers its labels, values and highlights. */
+        h = redraw_epoch_mix(h, (uint32_t)s->trigger.edge | ((uint32_t)active_channel << 4)
+                                | ((uint32_t)s->running << 8));
+        h = redraw_epoch_mix(h, scope_softkeys_epoch());
 #ifdef FEATURE_FFT
         const fft_config_t *cfg = fft_get_config();
         if (cfg)

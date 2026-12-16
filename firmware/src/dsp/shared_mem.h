@@ -78,7 +78,7 @@ typedef enum {
 #else
 #define SHMEM_NEED_FFT          (FFT_SIZE * 18 + FFT_BINS * 12)   /* 96 KB */
 #endif
-#define SHMEM_NEED_PERSISTENCE  65920   /* 320 * 206 = 64.4 KB */
+#define SHMEM_NEED_PERSISTENCE  61440   /* 320 * 192 (PERSIST_HEIGHT) = 60 KB */
 #define SHMEM_NEED_SCREENSHOT   153600  /* legacy RGB565 screenshot */
 #define SHMEM_NEED_DECODE       32768   /* 32 KB */
 #define SHMEM_NEED_COMPONENT    8192    /* 8 KB */
