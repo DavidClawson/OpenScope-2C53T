@@ -551,8 +551,8 @@ test-meter-word-map: $(BUILD_DIR)/test_meter_word_map
 	@echo "note: this target is EXPECTED to fail until the issue #15 word-table correction lands"
 	$<
 
-$(BUILD_DIR)/test_scope_measure: tests/test_scope_measure.c src/ui/scope_measure.c src/ui/scope_measure.h | $(BUILD_DIR)
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_measure.c -lm -o $@
+$(BUILD_DIR)/test_scope_measure: tests/test_scope_measure.c src/ui/scope_measure.c src/ui/scope_measure.h src/dsp/adc_rail.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui -Isrc/dsp $< src/ui/scope_measure.c -lm -o $@
 
 # Measurements the scope badges are allowed to print. Includes two negative
 # controls (broken implementations that MUST be caught) — see the file header.
@@ -775,7 +775,7 @@ test-acq-gate: $(BUILD_DIR)/test_acq_gate
 # unit #1, aligned with the firmware's own trig_edge_anchor(); every acceptance
 # has a negative control that must come out the other way.
 $(BUILD_DIR)/test_mask_pf: tests/test_mask_pf.c src/dsp/mask_pf.c src/dsp/mask_pf.h \
-                           src/dsp/trig_edge.c src/dsp/trig_edge.h \
+                           src/dsp/trig_edge.c src/dsp/trig_edge.h src/dsp/adc_rail.h \
                            tests/fixtures/mask_pf_records.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/dsp -Itests \
 		$< src/dsp/mask_pf.c src/dsp/trig_edge.c -lm -o $@

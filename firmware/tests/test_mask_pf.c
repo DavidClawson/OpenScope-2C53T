@@ -334,6 +334,16 @@ int main(void)
     fr = frame_of(clip, 1);
     rr = mask_pf_frame(&M, &fr);
     CHECK(rr.reason == MASK_PF_R_CLIPPED && M.teach_got == 0, "clipped teach rejected");
+    /* The stored top rail is 227 (raw 255 - 28, adc_rail.h), the bottom 1..3:
+     * a record never holds 255, so those are the values that must refuse. */
+    clip[ca - PRE + 10] = 227;
+    fr = frame_of(clip, 1);
+    rr = mask_pf_frame(&M, &fr);
+    CHECK(rr.reason == MASK_PF_R_CLIPPED && M.teach_got == 0, "teach at the 227 top rail rejected");
+    clip[ca - PRE + 10] = 2;
+    fr = frame_of(clip, 1);
+    rr = mask_pf_frame(&M, &fr);
+    CHECK(rr.reason == MASK_PF_R_CLIPPED && M.teach_got == 0, "teach at a 2 bottom rail rejected");
     fr = frame_of(good, good_gen);
     mask_pf_frame(&M, &fr);
     fr.cond.range[0] = 6;

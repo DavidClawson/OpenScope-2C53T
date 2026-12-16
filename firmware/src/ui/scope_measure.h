@@ -74,8 +74,9 @@ typedef struct {
      * nothing; a pure triangle loses ~1% by construction. Use THIS for any
      * voltage the user reads; keep `pp` for validity thresholds. */
     uint8_t  pp_robust;
-    /* A sample sits on an ADC rail (0 or 255), the same test the mask uses
-     * (mask_pf.c, MASK_PF_R_CLIPPED). The extremes are then the rail's, not
+    /* A sample sits on an ADC rail as stored (adc_rail.h: at or above 227,
+     * at or below 3; never 0 / 255), the same test the mask uses (mask_pf.c,
+     * MASK_PF_R_CLIPPED). The extremes are then the rail's, not
      * the signal's, so pp, pp_robust, ac_rms and mean understate it, and on
      * the sensitive ranges (range 0 spans about 100 mV over the whole ADC)
      * an overdriven input still yields a confident, plausible number. A
