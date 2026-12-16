@@ -26,15 +26,19 @@ split view draws from the left edge.
 
 Earlier today `ui lcdbench` found the same pixel loop running 2.5x slower in one file than in
 another. The only difference was where the code was linked. A new shell command, `ui
-flashbench`, reads flash at every 16 KB step from a loop that runs in RAM:
+flashbench`, reads flash at every 16 KB step from a loop that is itself pinned in fast
+flash:
 
 | address | cycles per 32-bit read |
 |---|---|
-| below 0x08020000 | 10.24 |
-| 0x08020000 and up | 107 – 145 |
+| below 0x08020000 | 5.34 |
+| 0x08020000 and up | 100 – 151 |
 
 The step is exactly at 128 KB. The app starts at 0x08007000, so about 100 KB of it runs at full
-speed and the rest pays roughly eleven times as much per data read. Everything in `.rodata`
+speed and the rest pays twenty times as much or more per data read. (The first run had the
+loop in RAM and read 10.24 below the line. Part of that was the loop paying for its own
+instruction fetches, since code in SRAM shares its data bus. Moving the loop also kept RAM
+code the installer's alone, which a gate test requires.) Everything in `.rodata`
 (fonts, FFT tables) and every object that links late is on the slow side.
 
 The text renderer was the worst case. Its inner loop read the glyph byte on every pixel, not

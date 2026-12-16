@@ -5805,13 +5805,18 @@ static void cmd_meter_adc_snapshot(void)
  * The same pixel loop measured 11 cycles/px in lcd.c (0x0800CC44) and 28 in
  * this file (0x080222E8): code high in flash runs ~2.5x slower. The AT32F403A
  * serves its first N KB of flash with zero wait states and the rest through
- * the flash controller; N is not measured. This reads 512 words at each
- * 16 KB step, twice: sequentially (what the prefetch buffer helps) and at a
- * 32-byte stride (each read a new line). The loop runs from RAM, so its own
- * instruction fetches cost the same at every address and only the DATA read
- * is being timed; the scheduler is suspended around each pair. */
-__attribute__((section(".data.ramfunc"), noinline, used,
-               optimize("no-tree-loop-distribute-patterns")))
+ * the flash controller. This reads 512 words at each 16 KB step, twice:
+ * sequentially and at a 32-byte stride (each read a new line); the
+ * scheduler is suspended around each pair. EXP-95 measured the window's end
+ * at 0x08020000 with this.
+ *
+ * The loop's own instruction fetches must cost the same at every address,
+ * so only the DATA read is timed. The guest linker script puts .text.fast*
+ * in the zero-wait window (served from the SRAM mirror EOPB0 trades for);
+ * in other layouts the loop links wherever .text does. Not .data.ramfunc:
+ * RAM code on this target is the installer's, and test_ramfunc_isolated.py
+ * requires the raw-.bin walk from the installer to reach all of it. */
+__attribute__((section(".text.fast.flashbench"), noinline, used))
 static uint32_t flashbench_read(const volatile uint32_t *p, uint32_t words,
                                 uint32_t step)
 {
