@@ -30,7 +30,12 @@ negative control that must come out the other way:
                 column and does NOT touch the mask (control); one more MOVE
                 reaches Mask, where UP x2 makes tol_v 12, RIGHT makes tol_h 3
                 and the trigger column does NOT move; SELECT toggles stop-on-
-                fail; a held fail is released by OK; AUTO clears to EMPTY
+                fail; a held fail is released by OK; the Mask key clears to EMPTY
+                (softkey UI P2, 2026-12-15: MOVE is the "Arrows" softkey and
+                behaves as before; stop-on-fail is now SELECT "Measure" ->
+                TRIGGER "Stop fail" -> PRM "< Back", and the clear goes through
+                Measure -> SELECT "Mask" so both mask keys are exercised. The
+                pass conditions are unchanged.)
 
 Usage:  python3 scripts/mask_bench.py [--scope /dev/ttyACM0] [--jds /dev/ttyUSB0]
 Writes a log next to the other EXP captures when --log is given.
@@ -210,6 +215,7 @@ def main():
 
     # H -- the same controls from the buttons
     sc.cmd("mask clear"); sc.cmd("mask stop off"); sc.cmd("mask tol 8 2")
+    sc.scope_main_bar()                              # MOVE is "Arrows" only there
     for _ in range(4):                               # normalise the MOVE stage
         if status(sc)["focus"] == "vdiv":
             break
@@ -235,9 +241,12 @@ def main():
     s2 = status(sc); x2 = hpos(sc)
     msk = s["focus"] == "mask" and s2["tol"] == (12, 3) and x2 == x0
     msg.append("mask focus: tol %s col %s" % (s2["tol"], x2))
-    sc.cmd("btn select")
+    sc.cmd("btn select"); time.sleep(0.3)           # Measure >
+    menu = sc.scope_menu()
+    sc.cmd("btn trigger")                            # Stop fail
     stop_on = status(sc)["stop"]
-    msg.append("select->stop %s" % stop_on)
+    sc.scope_main_bar()
+    msg.append("measure(%s)->stop %s" % (menu, stop_on))
     sg.amp(AMP * 1.3, 1)
     t0 = time.time()
     while not status(sc)["hold"] and time.time() - t0 < 3.0:
@@ -247,9 +256,11 @@ def main():
     sc.cmd("btn ok"); time.sleep(0.5)
     released = not status(sc)["hold"]
     msg.append("ok: held %s released %s" % (held, released))
-    sc.cmd("btn auto")
+    sc.cmd("btn select"); time.sleep(0.3)           # Measure >
+    sc.cmd("btn select")                             # Mask: clear
+    sc.scope_main_bar()
     s = status(sc)
-    msg.append("auto->%s focus %s" % (s["state"], s["focus"]))
+    msg.append("measure/mask->%s focus %s" % (s["state"], s["focus"]))
     h_ok = h_ok and ctl and msk and stop_on and held and released and \
         s["state"] == "EMPTY" and s["focus"] != "mask"
     sc.cmd("mask stop off"); sc.cmd("mask tol 8 2")

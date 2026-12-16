@@ -130,17 +130,17 @@ User feedback, not code predictions. Each is a design change to agree, not a bug
 
 | # | Kind | Observation | Proposal | Status |
 |---|---|---|---|---|
-| U01 | control | CH1/CH2 only toggle DC ↔ AC; a channel can't be switched off | Cycle **DC → AC → OFF** (maybe Invert). One channel off: the other gets full height and the trigger source follows (reg 0x06 = trigger source, EXP-72). A press on an unselected channel first selects it. | to design |
+| U01 | control | CH1/CH2 only toggle DC ↔ AC; a channel can't be switched off | Cycle **DC → AC → OFF** (maybe Invert). One channel off: the other gets full height and the trigger source follows (reg 0x06 = trigger source, EXP-72). A press on an unselected channel first selects it. | **Built 2026-12-15 (P2 slice 1), not yet re-run:** CH1/CH2 off → on + menu; on → menu; again with the menu open → off. Coupling and probe live in the channel menu. Full height for the remaining channel and trigger-source follow are not done (source needs reg 0x06). |
 | U02 | layout | `SPI3:OK n` debug counter shown on the release screen (so F17 doesn't hold for this label) | Remove from the default screen; keep it behind a debug switch | to do |
 | U03 | layout | CH2's trace runs under the two measurement rows | A dedicated strip at the bottom, one row per channel, channel-coloured `CH1`/`CH2` on the left, user-chosen measurements. Outside the trace area, so it can refresh every capture (fixes F18). | to design |
-| U04 | control | In Time view TRIGGER silently cycles **cursors**. It looked like "a trigger mode with an orange line" and made the stats refresh at ~2 Hz (cursors force full repaints). In FFT views the same button cycles the trigger mode, with a popup. | TRIGGER = trigger mode everywhere, with a popup. Cursors move (long-press TRIGGER suggested). Every mode change gets a popup. | to design |
+| U04 | control | In Time view TRIGGER silently cycles **cursors**. It looked like "a trigger mode with an orange line" and made the stats refresh at ~2 Hz (cursors force full repaints). In FFT views the same button cycles the trigger mode, with a popup. | TRIGGER = trigger mode everywhere, with a popup. Cursors move (long-press TRIGGER suggested). Every mode change gets a popup. | **Built 2026-12-15 (P2 slice 1), not yet re-run:** TRIGGER opens the trigger menu (Mode, Edge, Level/50%) in every view; cursors moved to Measure → Cursors; every change has a popup. |
 
 ## F. `button_manual.md` corrections
 
 - Button list omits POWER, TRIGGER and MENU+POWER.
 - Coupling is DC ↔ AC, no GND (lines 29-30, 215, 218).
 - V/div and timebase step lists are nominal, not the measured labels (lines 42, 44).
-- PRM cycle omits X-Y (line 93); TRIGGER in FFT views is undocumented.
+- PRM cycle omits X-Y (line 93); TRIGGER in FFT views is undocumented. (The scope section was rewritten for softkeys on 2026-12-15.)
 - Meter has 4 layouts (Fuse); AUTO is function pick, not REL (lines 117-118, 133).
 - SigGen amplitude steps are 0.1/0.2/0.5/1/2/3.3 Vpp, not ±0.1; duty is ±10 %, not ±5 %; OK is inert in release.
 - 20M Limit is `n/a` (lines 217, 220); the math list is wrong (line 230).

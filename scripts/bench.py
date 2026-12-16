@@ -583,10 +583,40 @@ class Scope:
 
         `fpga scope level <n>` is the one writer of SPI3 reg 0x08 (EXP-43,
         `3ec8fd9`); it records what is in force for the UI and re-primes the
-        capture. `n` is the UI unit (code = 128 + 1.2 n by readback, EXP-56).
+        capture. `n` is the UI unit: code = 128 + n*256/192 (1.33 n) since the softkey bar
+        shrank the plot to 192 px on 2026-12-15; 1.2 n before (EXP-56).
         The reply carries `code 0x..`, which is the number to trust.
         """
         return self.cmd(f"fpga scope level {int(level)}")
+
+    # -- softkey UI P2 (2026-12-15) -------------------------------------
+    # The scope's MOVE/SELECT/TRIGGER/PRM are softkeys and CH1/CH2 open a
+    # channel menu, so a script that drives the real buttons has to know
+    # which bar is up: CHn pressed while its own menu is open turns the
+    # channel OFF.
+
+    def scope_menu(self) -> str:
+        """Which scope bar is up: main, trigger, measure or channel."""
+        m = re.search(r"scope_menu=(\w+)", self.cmd("ui dump"))
+        return m.group(1) if m else "?"
+
+    def scope_main_bar(self) -> bool:
+        """Back out to the main bar. PRM is '< Back' in every menu but View
+        on the main bar, so it is pressed only while a menu is open."""
+        for _ in range(3):
+            if self.scope_menu() == "main":
+                return True
+            self.cmd("btn prm")
+            time.sleep(0.3)
+        return self.scope_menu() == "main"
+
+    def scope_channel_menu(self, ch: int) -> bool:
+        """Open CHn's menu (Coupling / Probe) from the main bar, turning the
+        channel on if it was off. Never toggles it off."""
+        self.scope_main_bar()
+        self.cmd(f"btn ch{ch}")
+        time.sleep(0.3)
+        return self.scope_menu() == "channel"
 
     def trigger_level_raw(self, code: int) -> str:
         """Write reg 0x08 directly, leaving the UI's idea of the level stale.

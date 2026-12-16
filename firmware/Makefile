@@ -36,6 +36,7 @@ C_SOURCES += src/ui/status_bar.c
 C_SOURCES += src/ui/scope_ui.c
 C_SOURCES += src/ui/meter_ui.c
 C_SOURCES += src/ui/softkey.c
+C_SOURCES += src/ui/scope_softkey.c
 C_SOURCES += src/ui/fuse_model.c
 C_SOURCES += src/ui/siggen_ui.c
 C_SOURCES += src/ui/settings_ui.c
@@ -813,6 +814,20 @@ $(BUILD_DIR)/test_shmem_layout: tests/test_shmem_layout.c src/dsp/shared_mem.c s
 	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/shared_mem.c -o $@
 $(BUILD_DIR)/test_shmem_layout_cmsis: tests/test_shmem_layout.c src/dsp/shared_mem.c src/dsp/shared_mem.h src/dsp/fft.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DUSE_CMSIS_DSP -Isrc/dsp $< src/dsp/shared_mem.c -o $@
+
+# Scope softkeys (softkey UI P2): every label has a handler, every press does
+# something, every label/value fits its cell, CH-key and arrow-ownership rules.
+# Real tables, bar component, scope state and fonts; hardware actions stubbed.
+$(BUILD_DIR)/test_scope_softkey: tests/test_scope_softkey.c src/ui/scope_softkey.c src/ui/scope_softkey.h \
+                                 src/ui/softkey.c src/ui/softkey.h src/ui/scope_state.c src/ui/theme.c \
+                                 src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DFEATURE_FFT -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp \
+		$< src/ui/scope_softkey.c src/ui/softkey.c src/ui/scope_state.c src/ui/theme.c \
+		src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c -lm -o $@
+
+.PHONY: test-scope-softkey
+test-scope-softkey: $(BUILD_DIR)/test_scope_softkey
+	$<
 
 .PHONY: test-shmem-layout
 test-shmem-layout: $(BUILD_DIR)/test_shmem_layout $(BUILD_DIR)/test_shmem_layout_cmsis

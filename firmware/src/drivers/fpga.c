@@ -3738,13 +3738,15 @@ uint16_t fpga_acq_pair_gap_get(void)    { return acq_pair_gap_ms; }
 uint8_t fpga_acq_trig_code_get(void)      { return acq_trig_code; }
 
 /* UI trigger level (-100..100, screen pixels about mid-scale, the renderer's
- * own convention: SCOPE_H px == 256 counts, SCOPE_H = LCD_HEIGHT-16-18 = 206
- * in scope_ui.c) -> reg 0x08 code. Keep the 206 in step with scope_ui.c. */
+ * own convention: SCOPE_PLOT_H px == 256 counts) -> reg 0x08 code. The height
+ * comes from scope_geom.h, the renderer's own definition: until 2026-12-15 it
+ * was a literal 206 here that had to be kept in step by hand, and the softkey
+ * bar changed it to 192. */
 uint8_t fpga_trigger_code_from_level(int level)
 {
     if (level < -100) level = -100;
     if (level >  100) level =  100;
-    int code = 128 + (level * 256) / 206;
+    int code = 128 + (level * 256) / SCOPE_PLOT_H;
     if (code < 1)   code = 1;
     if (code > 254) code = 254;
     return (uint8_t)code;

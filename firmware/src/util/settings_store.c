@@ -20,9 +20,12 @@
 
 #include <string.h>
 
-/* Trigger level is a pixel offset from the centre of a 206 px plot area, so
- * anything beyond ±103 is off-screen. Clamped rather than rejected: an
- * out-of-range level is a nuisance, not a reason to drop the whole config. */
+/* Trigger level is a pixel offset from the centre of the plot. The UI and the
+ * shell keep it within ±100 (scope_state.c, usb_debug.c); 103 was half the
+ * 206 px plot before the softkey bar (2026-12-15) and is kept as the load
+ * bound, since tests/test_config_persist.c pins the stored range to it and
+ * nothing can store more than ±100 either way. Clamped rather than rejected:
+ * an out-of-range level is a nuisance, not a reason to drop the config. */
 #define TRIGGER_LEVEL_LIMIT  103
 
 static device_config_t         g_live;    /* current settings image           */

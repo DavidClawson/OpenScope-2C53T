@@ -100,10 +100,11 @@ extern "C" {
  * Counts per screen division, fixed by the renderer, NOT by the hardware.
  *
  * scope_ui.c maps a sample to y as SCOPE_MID_Y - (sample-128)*SCOPE_H/256 and
- * rules a horizontal grid line every 26 px, with SCOPE_H = 206. So one
- * division is 26 * 256/206 = 32.3 counts. 32 is that rounded, and it is also
- * 256/8 — a full ADC span across eight divisions, which is the convention the
- * grid spacing was chosen to produce.
+ * rules a horizontal grid line every SCOPE_GRID_PX (scope_geom.h). Since the
+ * softkey bar (2026-12-15) that is 24 px of a 192 px plot: 24 * 256/192 = 32
+ * counts exactly, 256/8 -- a full ADC span across eight divisions. Before it,
+ * 26 px of 206 gave 32.3, rounded to the same 32, so the labels kept their
+ * meaning across the change.
  *
  * scope_ui.c carries a compile-time assertion that its geometry still agrees
  * with this constant, so changing the grid without changing this is a build

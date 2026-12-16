@@ -22,53 +22,71 @@ If you're inside a Settings sub-menu, **MENU** goes back to the top-level Settin
 
 ## Oscilloscope Mode
 
-### Channel Controls
+The four buttons directly under the screen are **softkeys**, as in the meter:
+the bar along the bottom edge says what each one does, right above it, and its
+current value. Inside a menu the rightmost key is always **< Back**. Softkeys
+reached the scope on 2026-12-15 (softkey UI P2, spec
+`docs/specs/platform/softkey-ui.md`). The top bar shows CH1 and CH2 volts/div
+and coupling (the selected channel is highlighted), the timebase (`H:`), and
+the trigger mode and edge (`^` rising, `v` falling), or `STOP`.
+
+### Softkeys
+
+| Button | Time view | Trigger menu | Measure menu | CH1 / CH2 menu |
+|--------|-----------|--------------|--------------|----------------|
+| **MOVE** | **Arrows**: what the arrow keys adjust (table below) | **Mode**: Auto -> Normal -> Single | **Cursors**: Off -> Time -> Volt -> Both | **Coupling**: DC <-> AC (the relay, read back) |
+| **SELECT** | **Measure >**: open the Measure menu | **Edge**: Rising <-> Falling | **Mask**: teach / cancel / clear | **Probe**: 1X <-> 10X |
+| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open; press = 50% (the middle of the CH1 signal) | **Stop fail** on/off (only while a mask exists) | — |
+| **PRM** | **View**: Time -> FFT -> Split -> Waterfall -> X-Y | **< Back** | **< Back** | **< Back** |
+
+FFT, Split and Waterfall views show **Window** (FFT window function) on SELECT,
+**Trigger >** and **View**. X-Y shows **Trigger >** and **View**.
+
+### Channels
 
 | Button | Action |
 |--------|--------|
-| **CH1** | Select CH1 as active channel + cycle coupling (DC -> AC -> GND) |
-| **CH2** | Select CH2 as active channel + cycle coupling (DC -> AC -> GND) |
-| **SELECT** | Cycle probe setting (1X -> 10X) for active channel |
+| **CH1 / CH2** | Channel off: turn it on, select it and open its menu. Channel on: select it and open its menu. Pressed again with its menu open: turn it off |
 
-### Vertical / Horizontal
+The selected channel is the one the arrows' V/div and its menu act on.
+(Until 2026-12-15 CH1/CH2 cycled the coupling directly and there was no way to
+turn a channel off.)
 
-| Button | Action |
-|--------|--------|
-| **UP** | Increase V/div for active channel (zoom out vertically) |
-| **DOWN** | Decrease V/div for active channel (zoom in vertically) |
-| **LEFT** | Decrease timebase (faster sweep, zoom in horizontally) |
-| **RIGHT** | Increase timebase (slower sweep, zoom out horizontally) |
+### Arrows
 
-V/div steps: 5mV, 10mV, 20mV, 50mV, 100mV, 200mV, 500mV, 1V, 2V, 5V
+**Arrows** (MOVE) cycles what the arrow keys adjust; the softkey's value names
+the stage and a popup confirms it:
 
-Timebase steps: 5ns, 10ns, 20ns, 50ns, 100ns, 200ns, 500ns, 1us, 2us, 5us, 10us, 20us, 50us, 100us, 200us, 500us, 1ms, 2ms, 5ms, 10ms, 20ms
+| Stage | UP/DOWN | LEFT/RIGHT |
+|-------|---------|------------|
+| V/div (default) | V/div of the selected channel | Timebase |
+| Trig lvl | Trigger level (the dotted line) | Timebase |
+| Position | V/div | Trigger point across the screen |
+| Mask tol (only while a mask exists) | Mask vertical tolerance ±2 counts | Mask horizontal tolerance ±1 sample |
 
-### Trigger and MOVE
+While cursors are on they own the arrow keys (UP/DOWN move the active cursor,
+LEFT/RIGHT switch cursor), the value reads **Cursors**, and pressing **Arrows**
+turns them off and gives the arrows back to V/div.
 
-**MOVE** cycles what the arrow keys adjust (a popup names the stage):
-
-| Stage | UP/DOWN | LEFT/RIGHT | SELECT |
-|-------|---------|------------|--------|
-| V/div (default) | V/div of the active channel | Timebase | Probe 1X/10X |
-| Trig level | Trigger level (the dotted line) | Timebase | Probe 1X/10X |
-| Position | V/div | Trigger point across the screen | Probe 1X/10X |
-| Mask (only while a mask exists) | Mask vertical tolerance ±2 counts | Mask horizontal tolerance ±1 sample | Stop-on-fail on/off |
-
-The trigger edge (Rising/Falling) is in Settings -> Oscilloscope Settings.
-(Until 2026-09-22 this table said MOVE cycled the edge; it has not done so
-since the trigger-level control landed.)
+### Other buttons
 
 | Button | Action |
 |--------|--------|
 | **OK** | Toggle Run / Stop (or, while a mask failure is held, resume testing) |
+| **AUTO** | Time view: the mask key (teach / cancel / clear, same as Measure -> Mask) until Autoset lands. FFT views: auto-configure the spectrum |
+| **UP/DOWN** | FFT views: reference level ±5 dB |
+| **LEFT/RIGHT** | FFT views: zoom the frequency range |
+
+V/div and timebase labels are derived from bench measurements (`scope_cal.h`,
+`scope_timebase.h`); a range or code with no measurement reads `--`, a
+provisional one carries `~`.
 
 ### Mask pass/fail (time view)
 
-| Button | Action |
-|--------|--------|
-| **AUTO** | No mask: teach one from the next 8 good captures. Teaching: cancel. Mask ready: turn it off |
-| **MOVE** -> *Mask* | Adjust tolerances and stop-on-fail (table above) |
-| **OK** | Resume after a held failure |
+Teach a mask with **Measure -> Mask** (or **AUTO**): the next 8 good captures
+become the mask. Press it again while teaching to cancel, or once a mask exists
+to turn it off. Tolerances are on **Arrows -> Mask tol**, stop-on-fail on
+**Measure -> Stop fail**, and **OK** resumes after a held failure.
 
 Every capture is then judged PASS / FAIL, or skipped with a reason (for example,
 a setting changed since teaching). Dotted lines show the mask. Columns that
@@ -76,33 +94,9 @@ broke it turn red, and a strip along the bottom shows the verdict. The badge
 row shows `P<n> F<n>`, `MASK skip: <why>`, or `FAIL ... HOLD-OK` while a
 failure is held. Full design: `docs/specs/scope/mask-pass-fail.md`.
 
-### Cursors
-
-| Button | Action |
-|--------|--------|
-| **TRIGGER** | Cycle cursor mode: Off -> Vertical -> Horizontal -> Both -> Off |
-| **UP/DOWN** | Move active cursor |
-| **LEFT/RIGHT** | Switch between cursor pairs (V1/V2 or H1/H2) |
-
-When cursors are active, UP/DOWN/LEFT/RIGHT control cursors instead of V/div and timebase. The cursor readout shows delta-time (dt), frequency (1/dt), and delta-voltage (dV).
-
-### FFT / Spectrum Views
-
-| Button | Action |
-|--------|--------|
-| **PRM** | Cycle view: Time -> FFT -> Split -> Waterfall -> Time |
-| **SELECT** | Cycle FFT window function (in FFT/Split/Waterfall views) |
-| **UP/DOWN** | Adjust reference level (+/- 5dB, in FFT views) |
-| **LEFT/RIGHT** | Zoom in/out frequency range (in FFT views) |
-| **AUTO** | Auto-configure FFT (in FFT views; in the time view AUTO is the mask key) |
+The cursor readout shows delta-time (dt), frequency (1/dt), and delta-voltage (dV).
 
 Note: Entering an FFT view claims the shared memory pool (88KB). Returning to time view releases it.
-
-### Run Control
-
-| Button | Action |
-|--------|--------|
-| **OK** | Toggle acquisition Run / Stop (shows popup) |
 
 ---
 

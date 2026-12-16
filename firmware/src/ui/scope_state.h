@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "scope_geom.h"     /* plot geometry: the cursor clamp below */
 
 /* ═══════════════════════════════════════════════════════════════════
  * Enums
@@ -84,8 +85,8 @@ typedef struct {
  * ═══════════════════════════════════════════════════════════════════ */
 
 /* Scope waveform area boundaries (for cursor clamping) */
-#define CURSOR_SCOPE_TOP       18
-#define CURSOR_SCOPE_BOT       224
+#define CURSOR_SCOPE_TOP       SCOPE_PLOT_TOP     /* scope_geom.h */
+#define CURSOR_SCOPE_BOT       (SCOPE_PLOT_BOT - 1)
 #define CURSOR_SCOPE_LEFT      0
 #define CURSOR_SCOPE_RIGHT     319
 #define CURSOR_SCOPE_HEIGHT    (CURSOR_SCOPE_BOT - CURSOR_SCOPE_TOP)
