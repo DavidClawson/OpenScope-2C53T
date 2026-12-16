@@ -8690,7 +8690,11 @@ static esp_wave_result_t remote_waveform(uint8_t mask, esp_wave_snapshot_t *w)
         w->ch[c].count      = FPGA_ADC_BUF_SIZE;
         w->ch[c].vdiv_idx   = r;
         w->ch[c].vdiv_tier  = (uint8_t)scope_cal_get_tier(ch, r);
-        w->ch[c].uv_per_div = round_u32(scope_cal_volts_per_div(ch, r) * 1e6f);
+        /* At the BNC, as the header promises: mV/count x counts/div, not
+         * scope_cal_volts_per_div(), which has carried the 1X/10X probe
+         * factor since 043926b (review of #47 by s00500, 2026-12-16). */
+        w->ch[c].uv_per_div = round_u32(scope_cal_mv_per_count(ch, r) *
+                                        SCOPE_CAL_COUNTS_PER_DIV * 1000.0f);
     }
     return ESP_WAVE_OK;
 }
