@@ -194,6 +194,14 @@ def main():
     strip = lambda t: [l for l in t.splitlines() if "probe CH1" not in l]
     check("probe cal unchanged", strip(cal0) == strip(cal1),
           "fpga scope cal table identical at 10x (probe line excluded)")
+    if strip(cal0) != strip(cal1):
+        # 2026-12-16: failed once and passed on rerun with identical dumps,
+        # with nothing recorded about what differed. Print it, so the next
+        # one says whether it is a short read or a real change.
+        import difflib
+        print("\n".join("        " + l for l in difflib.unified_diff(
+            strip(cal0), strip(cal1), "1x", "10x", lineterm="", n=0)))
+        print("        dump lengths: %d / %d lines" % (len(strip(cal0)), len(strip(cal1))))
     check("probe restore", p_back == 1 and v_back and abs(v_back / v_1x - 1.0) <= 0.02,
           "back to x%s, Vpp1 %.3f V" % (p_back, (v_back or 0) / 1e6))
     sg.output(False, False)
