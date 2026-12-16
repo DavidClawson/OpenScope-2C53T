@@ -385,6 +385,7 @@ typedef struct {
     volatile uint32_t acq_edge_dropped;    /* edge filter: strobed records of the other edge, held (not shown) */
     volatile uint32_t acq_edge_unknown;    /* edge filter: not classifiable -> committed unfiltered */
     volatile uint32_t acq_edge_starved;    /* edge filter: other edge, shown as free-run (AUTO, nothing for a budget); not in dropped */
+    volatile uint32_t acq_held_dropped;    /* handovers on the first read after a hold (STOP, SINGLE, mask): stale, not shown */
     volatile uint32_t pc0_edges;           /* PC0 (data-ready) falling edges via EXINT0.
                                             * One per fresh ready event — the instrument
                                             * for engine cycle rate per trigger regime,
