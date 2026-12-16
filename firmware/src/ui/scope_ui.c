@@ -1042,7 +1042,12 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
      * late seams for any signal above ~35 Hz at the slow timebases. The
      * underlying acquisition defect is filed, not fixed, by this.
      * The number itself lives in scope_record.h so the spectrum views skip
-     * the same head (2026-09-15). */
+     * the same head (2026-09-15).
+     * UPDATE 2026-12-16 (EXP-94): this path only runs for records that are
+     * NOT time-ordered (the hardware anchor above takes the rest), and in
+     * those the seam falls anywhere (index 67..1010 measured), not at the
+     * head. Strobed records showed no head defect beyond sample 0, so the
+     * guard is now 1 (scope_record.h); it never kept a free-run seam out. */
     const uint16_t SEAM_GUARD = SCOPE_RECORD_HEAD_SKIP;
     if (max_start <= SEAM_GUARD)
         return 0;
@@ -2416,8 +2421,9 @@ static bool  fft_ref_primed  = false;
  * tear-check as the measurement badges (frame generation counter).
  *
  * 2026-09-15 (FFT-live S1):
- *  - The record's invalid head is skipped (SCOPE_RECORD_HEAD_SKIP, the
- *    trace's SEAM_GUARD): 896 samples of static body go into the transform,
+ *  - Sample 0 is skipped (SCOPE_RECORD_HEAD_SKIP, the
+ *    trace's SEAM_GUARD): 1023 samples go into the transform (896 until
+ *    EXP-94, 2026-12-16, which also raised every bin by 1.15 dB),
  *    windowed over the record rather than over the transform length
  *    (fft.c FFT_WINDOW_AT).
  *  - The frequency axis is REAL on measured timebase codes: the rate comes
@@ -2858,7 +2864,7 @@ void draw_split_screen(uint32_t frame)
 
         int16_t wy = -1;
         if (trace_live) {
-            /* Start past the invalid head (scope_record.h), like the trace. */
+            /* Start past sample 0 (scope_record.h), like the trace. */
             if (x + SCOPE_RECORD_HEAD_SKIP < FPGA_ADC_BUF_SIZE)
                 wy = (int16_t)scope_mid -
                      (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);

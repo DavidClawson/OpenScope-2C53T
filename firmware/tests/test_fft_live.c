@@ -53,7 +53,7 @@ static void make_tone_record(float f_hz, float fs, uint8_t head_fill)
 {
     for (int i = 0; i < REC_N; i++) {
         if (i < (int)SCOPE_RECORD_HEAD_SKIP) {
-            rec[i] = head_fill;                        /* the invalid head */
+            rec[i] = head_fill;                        /* the skipped head */
         } else {
             float v = 128.0f + 100.0f * sinf(2.0f * (float)M_PI * f_hz * (float)i / fs);
             if (v < 0.0f) v = 0.0f;
@@ -169,7 +169,7 @@ static float impulse_mag_db(uint16_t at, uint16_t count, uint16_t bin)
 static void test_window_spans_record(void)
 {
     printf("\n[4] window spans the record, not the transform\n");
-    const uint16_t count = REC_N - SCOPE_RECORD_HEAD_SKIP;   /* 896 */
+    const uint16_t count = REC_N - SCOPE_RECORD_HEAD_SKIP;   /* 1023 */
     const uint16_t k = 40;
     init_fft(FFT_WINDOW_HANNING, FS_0X10);
 
