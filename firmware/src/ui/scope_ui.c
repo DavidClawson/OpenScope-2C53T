@@ -16,6 +16,7 @@
 #include "theme.h"
 #include "scope_state.h"
 #include "scope_geom.h"
+#include "scope_strip.h"
 #include "softkey.h"
 #include "scope_measure.h"
 #include "scope_cal.h"
@@ -45,34 +46,21 @@
  * ═══════════════════════════════════════════════════════════════════ */
 
 #define SCOPE_TOP       SCOPE_PLOT_TOP     /* below the status bar (scope_geom.h) */
-#define SCOPE_BOT       SCOPE_PLOT_BOT     /* above the softkey bar */
-#define SCOPE_H         SCOPE_PLOT_H       /* 192 px = 8 x 24 px divisions */
+#define SCOPE_BOT       SCOPE_PLOT_BOT     /* above the measurement strip */
+#define SCOPE_H         SCOPE_PLOT_H       /* 168 px = 8 x 21 px divisions */
 #define SCOPE_MID_Y     (SCOPE_TOP + SCOPE_H / 2)
 #ifdef SCOPE_DEBUG_OVERLAY
 #define SCOPE_DBG_Y     (SCOPE_BOT - 44)   /* top of the debug strip */
 #endif
 
-/* Measurement badge layout */
-#define BADGE_W         76
-#define BADGE_H         14
-#define BADGE_PAD       2
-/* Badge rows.
- *
- * BENCH 2026-08-14: with SCOPE_DEBUG_OVERLAY the badges were INVISIBLE, and had
- * been in every build — `-DSCOPE_DEBUG_OVERLAY` is unconditional in the
- * Makefile's C_DEFS, so there was no configuration in which they showed. The
- * overlay's four lines start at SCOPE_DBG_Y (=180) and run to ~219, painting
- * straight over rows that sat at 193 and 208.
- *
- * Debug builds therefore stack the badges ABOVE the debug strip. That costs
- * waveform height, which is the right trade: an overlay build is a bench build,
- * and a measurement you cannot see is worth less than the pixels it hides. */
+/* The live band (the compositor's per-column repaint) ends at the plot's
+ * bottom edge: since slice 2 of the softkey UI (2026-12-16) the measurements
+ * live in a strip BELOW the plot (scope_strip.h), so nothing fixed sits
+ * inside the band any more. Debug builds stop it above their debug lines. */
 #ifdef SCOPE_DEBUG_OVERLAY
-#define BADGE_ROW_Y     (SCOPE_DBG_Y - BADGE_H - 2)
-#define BADGE_ROW2_Y    (BADGE_ROW_Y - BADGE_H - 1)
+#define LIVE_BAND_BOT   SCOPE_DBG_Y
 #else
-#define BADGE_ROW_Y     (SCOPE_BOT - BADGE_H - 2)
-#define BADGE_ROW2_Y    (BADGE_ROW_Y - BADGE_H - 1)
+#define LIVE_BAND_BOT   SCOPE_BOT
 #endif
 
 /*
@@ -301,38 +289,6 @@ static void draw_ground_markers(const scope_state_t *ss, const theme_t *th)
 }
 
 /* ═══════════════════════════════════════════════════════════════════
- * Trigger status badge
- * ═══════════════════════════════════════════════════════════════════ */
-
-static void draw_trigger_status(const scope_state_t *ss, const theme_t *th)
-{
-    const char *label;
-    uint16_t color;
-
-    if (!ss->running) {
-        label = "STOP";
-        color = th->warning;
-    } else if (ss->trigger.mode == TRIG_AUTO) {
-        label = "Auto";
-        color = th->success;
-    } else if (ss->trigger.mode == TRIG_SINGLE) {
-        label = "Ready";
-        color = th->highlight;
-    } else {
-        label = "Trig'd";
-        color = th->success;
-    }
-
-    /* Draw badge at top-right of waveform area */
-    uint16_t bw = 44;
-    uint16_t bx = LCD_WIDTH - bw - 2;
-    uint16_t by = SCOPE_TOP + 2;
-    lcd_fill_rect(bx, by, bw, 14, th->background);
-    font_draw_string_right(LCD_WIDTH - 4, by + 1, label,
-                           color, th->background, &font_small);
-}
-
-/* ═══════════════════════════════════════════════════════════════════
  * Run/Stop indicator
  * ═══════════════════════════════════════════════════════════════════ */
 
@@ -349,28 +305,9 @@ static void draw_run_stop(const scope_state_t *ss, const theme_t *th)
 }
 
 /* ═══════════════════════════════════════════════════════════════════
- * Measurement badges
+ * Measurement strip (below the plot; scope_strip.c formats and draws it)
  * ═══════════════════════════════════════════════════════════════════ */
 
-static void draw_one_badge(uint16_t x, uint16_t y, const char *label,
-                           const char *value, uint16_t color, const theme_t *th)
-{
-    /* Semi-transparent background (just use dim background) */
-    lcd_fill_rect(x, y, BADGE_W, BADGE_H, th->background);
-
-    /* Label in dim color, value in bright channel color */
-    font_draw_string(x + BADGE_PAD, y + 1, label,
-                     th->text_secondary, th->background, &font_small);
-    font_draw_string_right(x + BADGE_W - BADGE_PAD, y + 1, value,
-                           color, th->background, &font_small);
-}
-
-/* Shown wherever the instrument cannot measure the quantity today. */
-#define MEAS_NA  "--"
-/* Shown, in the warning colour, instead of an amplitude taken from a record
- * that touches an ADC rail (scope_measure_t.clipped): the number would be
- * the rail's, not the signal's. */
-#define MEAS_CLIP "clip"
 
 /*
  * Measure one channel's live capture record.
@@ -404,82 +341,6 @@ static bool measure_live_channel(const volatile uint8_t *buf,
     return m->valid;
 }
 
-/* No float formatting: the firmware links newlib-nano without
- * -u _printf_float, so "%f" prints nothing. Tenths are assembled by hand
- * here, and in scope_cursor.c for the cursor readout. */
-static void fmt_counts(char *b, size_t n, unsigned v)
-{
-    snprintf(b, n, "%ucnt", v);
-}
-
-static void fmt_tenths(char *b, size_t n, float v, const char *unit)
-{
-    if (v < 0.0f) v = 0.0f;
-    unsigned t = (unsigned)(v * 10.0f + 0.5f);
-    snprintf(b, n, "%u.%u%s", t / 10u, t % 10u, unit);
-}
-
-/*
- * Frequency with automatic Hz/kHz/MHz ranging, integer math only.
- * Same constraint as fmt_volts: newlib-nano's "%f" prints nothing.
- */
-__attribute__((unused))
-static void fmt_hz(char *b, size_t n, float hz)
-{
-    if (hz < 0.0f) hz = 0.0f;
-    if (hz < 1000.0f) {
-        const unsigned tenths = (unsigned)(hz * 10.0f + 0.5f);
-        snprintf(b, n, "%u.%uHz", tenths / 10u, tenths % 10u);
-    } else if (hz < 1000000.0f) {
-        const unsigned hundredths = (unsigned)(hz / 10.0f + 0.5f);
-        snprintf(b, n, "%u.%02ukHz", hundredths / 100u, hundredths % 100u);
-    } else {
-        const unsigned hundredths = (unsigned)(hz / 10000.0f + 0.5f);
-        snprintf(b, n, "%u.%02uMHz", hundredths / 100u, hundredths % 100u);
-    }
-}
-
-/*
- * A duration in seconds, ranged ns/us/ms/s. Integer math, as above.
- */
-static void fmt_seconds(char *b, size_t n, float s)
-{
-    if (s < 0.0f) s = 0.0f;
-    if (s < 1e-6f) {
-        snprintf(b, n, "%uns", (unsigned)(s * 1e9f + 0.5f));
-    } else if (s < 1e-5f) {
-        const unsigned c = (unsigned)(s * 1e8f + 0.5f);
-        snprintf(b, n, "%u.%02uus", c / 100u, c % 100u);
-    } else if (s < 1e-4f) {
-        const unsigned d = (unsigned)(s * 1e7f + 0.5f);
-        snprintf(b, n, "%u.%uus", d / 10u, d % 10u);
-    } else if (s < 1e-3f) {
-        snprintf(b, n, "%uus", (unsigned)(s * 1e6f + 0.5f));
-    } else if (s < 1.0f) {
-        const unsigned hundredths_ms = (unsigned)(s * 1e5f + 0.5f);
-        snprintf(b, n, "%u.%02ums", hundredths_ms / 100u, hundredths_ms % 100u);
-    } else {
-        const unsigned hundredths = (unsigned)(s * 100.0f + 0.5f);
-        snprintf(b, n, "%u.%02us", hundredths / 100u, hundredths % 100u);
-    }
-}
-
-/*
- * Format a voltage with automatic mV/V ranging, integer math only (same
- * reason as fmt_tenths: newlib-nano's "%f" prints nothing). Sub-volt values
- * read as whole millivolts ("154mV"); at/above 1 V, two decimals ("1.66V").
- * Rounding is done once, in millivolts, so 0.9995 V shows "1.00V" rather than
- * the nonsense "1000mV".
- */
-static void fmt_volts(char *b, size_t n, float v)
-{
-    if (v < 0.0f) v = 0.0f;
-    unsigned mv = (unsigned)(v * 1000.0f + 0.5f);   /* millivolts, rounded */
-    if (mv < 1000u)
-        snprintf(b, n, "%umV", mv);
-    else
-        snprintf(b, n, "%u.%02uV", mv / 1000u, (mv % 1000u) / 10u);
-}
 
 /*
  * Vertical calibration now lives in scope_cal.c, per CHANNEL as well as per
@@ -496,8 +357,9 @@ static void fmt_volts(char *b, size_t n, float v)
  *
  * The compile-time check below is what keeps the volts/div label honest.
  * SCOPE_CAL_COUNTS_PER_DIV is a claim about THIS renderer's geometry — the
- * grid pitch against a plot showing 256 counts (24 px of 192 since the softkey
- * bar, 2026-12-15; 26 px of 206 before). If either changes, the label silently
+ * grid pitch against a plot showing 256 counts (21 px of 168 since the
+ * measurement strip, 2026-12-16; 24 of 192 with the softkey bar alone; 26 of
+ * 206 before). If either changes, the label silently
  * starts meaning something else, so make that a build failure instead.
  */
 _Static_assert((SCOPE_GRID_PX * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_COUNTS_PER_DIV,
@@ -506,8 +368,8 @@ _Static_assert((SCOPE_GRID_PX * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_C
 _Static_assert(SCOPE_GRID_PX * SCOPE_GRID_DIVS == SCOPE_H,
                "the grid must divide the plot exactly, or the centre line "
                "falls between two grid lines");
-_Static_assert(SCOPE_BOT == SOFTKEY_BAR_Y,
-               "the plot must end where the softkey bar starts");
+_Static_assert(SCOPE_BOT + SCOPE_STRIP_H == SOFTKEY_BAR_Y,
+               "the plot and the measurement strip must end where the softkey bar starts");
 _Static_assert(PERSIST_HEIGHT == SCOPE_H,
                "persistence rows would draw into the softkey bar");
 
@@ -533,15 +395,16 @@ _Static_assert(SCOPE_CURSOR_SAMPLES_PER_PIXEL == 1.0f,
                "cursor dt and 1/dt would be wrong");
 
 /*
- * Mask readout: the third slot of badge row 2 (where the legend sits when no
- * mask exists). Below the live band, so the compositor never paints over it,
- * and refreshed on its own epoch from main.c (scope_ui_mask_slot_refresh) --
- * the measurement badges' "stale until the next full repaint" is exactly the
- * defect a pass/fail counter must not have. A SKIP is shown as such: a
- * frozen PASS count over records that are no longer being judged would be
- * the project's signature stable-plausible-wrong number.
+ * Mask readout: the right half of the strip's CH2 row while a mask exists.
+ * Below the plot, so the compositor never paints over it, and refreshed on
+ * its own epoch from main.c (scope_ui_mask_slot_refresh) -- a pass/fail
+ * counter must never sit stale waiting for a full repaint. A SKIP is shown
+ * as such: a frozen PASS count over records that are no longer being judged
+ * would be the project's signature stable-plausible-wrong number.
  */
-#define MASK_SLOT_X ((uint16_t)(2u + 2u * (BADGE_W + 2u)))
+#define MASK_SLOT_X ((uint16_t)(SCOPE_STRIP_CELL_X0 + 2u * SCOPE_STRIP_CELL_W))
+#define MASK_SLOT_Y ((uint16_t)(SCOPE_STRIP_Y + SCOPE_STRIP_ROW_H))
+#define MASK_SLOT_W ((uint16_t)(LCD_WIDTH - MASK_SLOT_X))
 
 static const char *mask_skip_short(mask_pf_reason_t r)
 {
@@ -557,23 +420,13 @@ static const char *mask_skip_short(mask_pf_reason_t r)
     }
 }
 
-static void draw_legend_slot(const theme_t *th, bool live)
-{
-    const uint16_t x = MASK_SLOT_X, y = BADGE_ROW2_Y;
-    const char *note = live ? "cnt=ADC raw  --=no tb/cal" : "DEMO trace - no capture";
-    lcd_fill_rect(x, y, (uint16_t)(LCD_WIDTH - x), BADGE_H, th->background);
-    if (font_string_width(note, &font_small) > LCD_WIDTH - x)
-        note = live ? "--=no tb/cal" : "DEMO trace";
-    font_draw_string(x, y + 1, note, th->text_secondary, th->background, &font_small);
-}
-
 static void draw_mask_slot(const theme_t *th)
 {
     scope_mask_summary_t m;
     scope_mask_summary(&m);
     char b[32];
     uint16_t c = th->text_secondary;
-    const uint16_t x = MASK_SLOT_X, y = BADGE_ROW2_Y;
+    const uint16_t x = MASK_SLOT_X, y = MASK_SLOT_Y;
 
     if (m.state == MASK_PF_TEACHING) {
         if (m.teach_last_reject != MASK_PF_R_OK)
@@ -598,223 +451,108 @@ static void draw_mask_slot(const theme_t *th)
                  (unsigned long)m.failed);
         c = (m.last.verdict == MASK_PF_V_FAIL) ? th->warning : th->success;
     }
-    lcd_fill_rect(x, y, (uint16_t)(LCD_WIDTH - x), BADGE_H, th->background);
-    font_draw_string(x, y + 1, b, c, th->background, &font_small);
+    font_draw_string_box(x, y, MASK_SLOT_W, b, c, th->background, &font_small, FONT_ALIGN_LEFT);
+}
+
+/*
+ * The measurement strip.
+ *
+ * Until 2026-08-13 the badges here printed the string literals "1.00kHz",
+ * "707mV", "50.0%" and "1.00ms" -- four numbers that had never touched an
+ * ADC sample. What is shown now is measured from the live record, in the
+ * units this instrument can defend (scope_measure.h, scope_strip.h):
+ *
+ *   amplitudes  VOLTS wherever scope_cal.c has a bench-measured volts per
+ *               count for that CHANNEL on that range; honest ADC counts
+ *               ("Ncnt") where it has none; "clip" from a record on a rail.
+ *   Freq        Hz from the SPECTRAL estimator (scope_freq.c) on measured
+ *               timebase codes; it declines rather than guess, with a short
+ *               hold (below). "--" on unmeasured codes.
+ *   Per         1/Freq while that estimate stands, else SAMPLES between
+ *               mid-level crossings, never converted (EXP-13).
+ *   Rise/Fall   10-90% in samples, times the measured sample interval.
+ *
+ * Since slice 2 of the softkey UI (2026-12-16) both channels get the full
+ * set, in a strip below the plot (U03: CH2's trace used to run under two
+ * rows of badges), refreshed on every new capture at most ~4 Hz from the
+ * display task (main.c; F18: the badges changed only on a button press).
+ */
+
+/* Freq hold, per channel. History, because it is the whole justification:
+ * Freq = fs / period_samples measured +1.6% to +112% against a known drive
+ * (EXP-13). EXP-16 showed that a fifth to a half of capture records are
+ * TORN, with their spectral energy smeared over ~6 bins, and that this
+ * cannot be screened out in advance -- it has to be detected per record,
+ * which scope_freq does: against 72 bench captures it answers 54% of the
+ * time, is within 3.4% when it does, and is never wrong. The reading is
+ * HELD across a short run of refusals so the cell does not strobe at the
+ * tearing rate; after FREQ_HOLD_FRAMES refusals it blanks, because a stale
+ * number with no expiry is a wrong number that used to be right. */
+static float    g_freq_hz[2];
+static uint16_t g_freq_stale[2];
+
+static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, float fs)
+{
+    _Static_assert(FPGA_ADC_BUF_SIZE == SCOPE_FREQ_MAX_N,
+                   "estimator window must match the capture buffer");
+    bool fe = false;
+    scope_freq_t fr;
+    if (have && fs > 0.0f) {
+        /* Generation retry (P0.2): a commit landing mid-estimate re-runs the
+         * estimate on the settled frame instead of burning a hold frame. */
+        for (int attempt = 0; attempt < 3; attempt++) {
+            uint32_t g0 = fpga_acq_frame_generation();
+            fe = scope_freq_estimate((const uint8_t *)buf, FPGA_ADC_BUF_SIZE, fs, &fr);
+            if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
+                break;
+        }
+    }
+    if (fe) {
+        g_freq_hz[ch] = fr.hz;
+        g_freq_stale[ch] = 0u;
+    } else if (!have || fs <= 0.0f) {
+        g_freq_hz[ch] = 0.0f;               /* no record or no rate: nothing to hold */
+    } else if (g_freq_stale[ch] < FREQ_HOLD_FRAMES) {
+        g_freq_stale[ch]++;
+    } else {
+        g_freq_hz[ch] = 0.0f;
+    }
+    return g_freq_hz[ch];
+}
+
+static void strip_gather(const scope_state_t *ss, uint8_t ch, scope_strip_input_t *in)
+{
+    const channel_state_t *c = ch ? &ss->ch2 : &ss->ch1;
+    const volatile uint8_t *buf = ch ? fpga_get_ch2_buf() : fpga_get_ch1_buf();
+    memset(in, 0, sizeof *in);
+    in->enabled = c->enabled;
+    if (!c->enabled)
+        return;
+    in->have = measure_live_channel(buf, &in->m);
+    in->k  = scope_cal_volts_per_count((uint8_t)(ch + 1u), c->vdiv_idx);
+    /* timebase_idx IS the reg-0x01 code; status_bar.c reads it the same way. */
+    in->fs = scope_timebase_sample_rate(ss->timebase_idx);
+    in->hz = strip_freq(ch, in->have, buf, in->fs);
+}
+
+static void draw_strip(const scope_state_t *ss, const theme_t *th)
+{
+    scope_strip_input_t in;
+    const bool mask = (scope_mask_state() != MASK_PF_EMPTY);
+    strip_gather(ss, 0, &in);
+    scope_strip_draw_row(0, &in, SCOPE_STRIP_CELLS, th);
+    strip_gather(ss, 1, &in);
+    scope_strip_draw_row(1, &in, mask ? 2u : SCOPE_STRIP_CELLS, th);
+    if (mask)
+        draw_mask_slot(th);        /* the right half of the CH2 row */
 }
 
 void scope_ui_mask_slot_refresh(void)
 {
     if (scope_mask_state() == MASK_PF_EMPTY)
-        draw_legend_slot(theme_get(), fpga_data_ready());   /* mask just cleared */
+        draw_strip(scope_state_get(), theme_get());   /* mask just cleared: the CH2 row's cells come back */
     else
         draw_mask_slot(theme_get());
-}
-
-/*
- * Measurement badges.
- *
- * Until 2026-08-13 this function printed the string literals "1.00kHz",
- * "707mV", "50.0%" and "1.00ms" — four numbers that had never touched an
- * ADC sample, on a screen a user reads as measurements. They are gone.
- *
- * What is printed now is measured from the live record, in the units this
- * instrument can actually defend (see scope_measure.h):
- *
- *   Vpp / Vrms   VOLTS wherever scope_cal.c has a bench-measured
- *                volts-per-count for that CHANNEL on that range (since
- *                2026-11-27 every range, docs/calibration/scope_gain.md);
- *                honest ADC COUNTS ("Ncnt") where it has none. A record with
- *                a sample on an ADC rail shows "clip" instead, on any range:
- *                its extremes are the rail's, and on range 0 (about 100 mV
- *                over the whole ADC) a railed trace would otherwise print a
- *                confident Vpp.
- *   Duty         a pure ratio; invariant under any affine counts->volts
- *                mapping, so it is already correct and stays correct once
- *                calibration lands. Asserted in tests/test_scope_measure.c.
- *   Freq         Hz from the SPECTRAL estimator (scope_freq.c) on measured
- *                timebase codes; declines rather than guess, with a short
- *                hold (see below). "--" on unmeasured codes.
- *   Per          SECONDS as 1/Freq while the spectral estimate stands;
- *                otherwise SAMPLES between mid-level crossings, never
- *                converted, because that crossing period is 5-50% out
- *                (EXP-13) and a bad number in real units reads as true.
- *
- * The wiring is Vpp = pp * k, Vrms = ac_rms * k, with k from
- * scope_cal_volts_per_count(ch, vdiv_idx), k == 0 meaning "show counts";
- * Hz needs the measured rate table in scope_timebase.c (EXP-17/18) and the
- * reg-0x01 code actually in force. `fpga scope measure` prints these same
- * quantities raw for the bench, from the same sources, so what EXP-19
- * validates is what the screen shows.
- */
-static void draw_measurement_badges(const scope_state_t *ss, const theme_t *th)
-{
-    char buf[16];
-    scope_measure_t m1, m2;
-
-    const bool have1 = ss->ch1.enabled &&
-                       measure_live_channel(fpga_get_ch1_buf(), &m1);
-    const bool have2 = ss->ch2.enabled &&
-                       measure_live_channel(fpga_get_ch2_buf(), &m2);
-    const uint16_t na = th->text_secondary;   /* dim: nothing to report */
-
-    /* ── Row 1 — CH1 ─────────────────────────────────────────────── */
-    uint16_t x = 2;
-    uint16_t y1 = BADGE_ROW_Y;
-
-    /*
-     * Freq — spectral, not edge-counted, and it declines rather than guess.
-     *
-     * History, because it is the whole justification for the shape of this:
-     * Freq = fs / period_samples was wired up on 2026-08-18 and removed the
-     * same evening, measuring +1.6% to +112% against a known drive (EXP-13).
-     * The sample rate was never the problem; the rising-crossing period
-     * estimator found spurious crossings.
-     *
-     * EXP-16 then showed it was not the estimator either. Edge counting,
-     * autocorrelation and a spectral peak all failed on the SAME bench records
-     * and all succeeded on the same others: roughly a fifth to a half of
-     * capture records are TORN, with their spectral energy smeared over ~6
-     * bins. One record scored 0.380 coherence whole and 0.999 over its last
-     * half. Tearing does not track signal amplitude, so it cannot be screened
-     * out in advance — it has to be detected per record, which is exactly what
-     * scope_freq does. Against 72 bench captures it answers 54% of the time,
-     * is within 3.4% when it does, and is never wrong.
-     *
-     * The reading is HELD across a short run of refusals so the badge does not
-     * strobe at the tearing rate; after FREQ_HOLD_FRAMES consecutive refusals
-     * it blanks, because a stale number with no expiry is just a wrong number
-     * that used to be right.
-     */
-    static float    freq_hz;
-    static uint16_t freq_stale;
-    {
-        /* timebase_idx IS the reg-0x01 code — fpga_stock_timebase_byte()
-         * returns it unchanged, and status_bar.c reads it the same way. */
-        const float fs = scope_timebase_sample_rate(ss->timebase_idx);
-        scope_freq_t fr;
-
-        /* The acquisition buffer is `volatile` because the acq task fills it;
-         * the estimator only reads, and its coherence gate refuses torn
-         * records anyway — so an MCU-side tear was never able to produce a
-         * WRONG number here, only a refusal. The generation retry (P0.2)
-         * recovers those refusals: a commit landing mid-estimate re-runs the
-         * estimate on the settled frame instead of burning a hold frame. */
-        _Static_assert(FPGA_ADC_BUF_SIZE == SCOPE_FREQ_MAX_N,
-                       "estimator window must match the capture buffer");
-
-        bool fe = false;
-        if (have1) {
-            for (int attempt = 0; attempt < 3; attempt++) {
-                uint32_t g0 = fpga_acq_frame_generation();
-                fe = scope_freq_estimate((const uint8_t *)fpga_get_ch1_buf(),
-                                         FPGA_ADC_BUF_SIZE, fs, &fr);
-                if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
-                    break;
-            }
-        }
-        if (fe) {
-            freq_hz = fr.hz;
-            freq_stale = 0u;
-        } else if (freq_stale < FREQ_HOLD_FRAMES) {
-            freq_stale++;
-        } else {
-            freq_hz = 0.0f;
-        }
-
-        if (freq_hz > 0.0f) {
-            fmt_hz(buf, sizeof(buf), freq_hz);
-            draw_one_badge(x, y1, "Freq", buf, th->ch1, th);
-        } else {
-            draw_one_badge(x, y1, "Freq", MEAS_NA, na, th);
-        }
-    }
-    x += BADGE_W + 2;
-
-    /* Calibrated ranges show volts; all others fall back to ADC counts. */
-    const float k1 = scope_cal_volts_per_count(1u, ss->ch1.vdiv_idx);
-
-    if (have1 && m1.clipped) {
-        draw_one_badge(x, y1, "Vpp", MEAS_CLIP, th->warning, th);
-    } else if (have1) {
-        /* pp_robust, not pp: raw max-min is noise-inflated by +4..+10% of
-         * the commanded amplitude (EXP-19) — see scope_measure.h. */
-        if (k1 > 0.0f) fmt_volts(buf, sizeof(buf), (float)m1.pp_robust * k1);
-        else           fmt_counts(buf, sizeof(buf), m1.pp_robust);
-        draw_one_badge(x, y1, "Vpp", buf, th->ch1, th);
-    } else {
-        draw_one_badge(x, y1, "Vpp", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
-
-    if (have1 && m1.clipped) {
-        draw_one_badge(x, y1, "Vrms", MEAS_CLIP, th->warning, th);
-    } else if (have1) {
-        if (k1 > 0.0f) fmt_volts(buf, sizeof(buf), m1.ac_rms * k1);
-        else           fmt_counts(buf, sizeof(buf), (unsigned)(m1.ac_rms + 0.5f));
-        draw_one_badge(x, y1, "Vrms", buf, th->ch1, th);
-    } else {
-        draw_one_badge(x, y1, "Vrms", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
-
-    if (have1 && m1.level_valid) {
-        fmt_tenths(buf, sizeof(buf), m1.duty_pct, "%");
-        draw_one_badge(x, y1, "Duty", buf, th->ch1, th);
-    } else {
-        /* Flat/near-flat record: the mid-level threshold would be sitting
-         * inside the noise, so a duty figure would be measuring dither. */
-        draw_one_badge(x, y1, "Duty", MEAS_NA, na, th);
-    }
-
-    /* ── Row 2 — period, CH2, and the legend ─────────────────────── */
-    x = 2;
-    uint16_t y2 = BADGE_ROW2_Y;
-
-    if (freq_hz > 0.0f) {
-        /*
-         * SECONDS, derived as 1/Freq from the SPECTRAL estimate above — the
-         * one estimator this project trusts (S3: held-out fixture, never
-         * wrong on 72 bench records). NOT from period_samples: the
-         * mid-level-crossing period is 5-50% out (EXP-13), which is why it
-         * was never dressed in real units. Same hold/expiry as the Freq
-         * badge, so the two can never disagree on the screen.
-         */
-        fmt_seconds(buf, sizeof(buf), 1.0f / freq_hz);
-        draw_one_badge(x, y2, "Per", buf, th->ch1, th);
-    } else if (have1 && m1.period_valid) {
-        /* No trustworthy Hz (unmeasured code, or the estimator declined and
-         * the hold expired): fall back to the crossing count in honest
-         * SAMPLES, never converted (EXP-13). */
-        snprintf(buf, sizeof(buf), "%usmp",
-                 (unsigned)(m1.period_samples + 0.5f));
-        draw_one_badge(x, y2, "Per", buf, th->ch1, th);
-    } else {
-        draw_one_badge(x, y2, "Per", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
-
-    if (have2 && m2.clipped) {
-        draw_one_badge(x, y2, "CH2pp", MEAS_CLIP, th->warning, th);
-    } else if (have2) {
-        const float k2 = scope_cal_volts_per_count(2u, ss->ch2.vdiv_idx);
-        if (k2 > 0.0f) fmt_volts(buf, sizeof(buf), (float)m2.pp_robust * k2);
-        else           fmt_counts(buf, sizeof(buf), m2.pp_robust);
-        draw_one_badge(x, y2, "CH2pp", buf, th->ch2, th);
-    } else {
-        draw_one_badge(x, y2, "CH2pp", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
-
-    /*
-     * The legend is what makes the "--" and the "cnt" suffix readable
-     * without the source: it says, on the instrument itself, whether the
-     * trace is real and why the missing values are missing.
-     */
-    (void)x; (void)na;
-    if (scope_mask_state() != MASK_PF_EMPTY)
-        draw_mask_slot(th);        /* the mask readout takes the legend's slot */
-    else
-        draw_legend_slot(th, have1 || have2);
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -1270,11 +1008,14 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
 
     /* 1. Hardware anchor (2026-09-22): a time-ordered record carries the
      *    hardware trigger at index 512, and the crossing nearest it IS the
-     *    event that fired. CH1 only -- the level register was measured there.
-     *    Tested on the trigger SOURCE, not the buffer address: `spi3 frame`
-     *    passes a snapshot copy, and an address test made the bench check
-     *    exercise the fallback while the screen used the anchor (v17). */
-    if (ss->trigger.source != TRIG_SRC_CH2 && fpga_acq_record_time_ordered()) {
+     *    event that fired. Tested on the trigger SOURCE, not the buffer
+     *    address: `spi3 frame` passes a snapshot copy, and an address test
+     *    made the bench check exercise the fallback while the screen used the
+     *    anchor (v17). Since 2026-12-16 reg 0x06 follows the source, so the
+     *    anchor holds on CH2 too -- but only while the register in force
+     *    agrees with the setting (a write that failed to park leaves CH1). */
+    const uint8_t src_ui = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    if (src_ui == fpga_acq_trig_source_get() && fpga_acq_record_time_ordered()) {
         int a = hw_trigger_anchor(ss, src_buf);
         if (a >= 0) {
             int start = a - tx;
@@ -2158,8 +1899,8 @@ void scope_xy_note_view(bool xy)
 void draw_xy_screen(void)
 {
     const theme_t *th = theme_get();
-    const uint16_t side = SCOPE_H;                 /* square side, 192 px */
-    const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 64 */
+    const uint16_t side = SCOPE_H;                 /* square side, 168 px */
+    const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 76 */
     const uint16_t y0   = SCOPE_TOP;               /* 18 */
     const uint16_t cx   = x0 + side / 2;
     const uint16_t cy   = y0 + side / 2;
@@ -2341,7 +2082,7 @@ void draw_scope_screen(uint32_t frame)
 
     /* Mask strip at the bottom of the live band (the compositor paints the
      * same rows), only when draw_demo_waveform() armed the overlay. */
-    draw_mask_strip(th, BADGE_ROW2_Y);
+    draw_mask_strip(th, LIVE_BAND_BOT);
 
     /* Trigger-position marker: a small down-pointing triangle at the top of
      * the scope area over the column where the trigger point actually landed
@@ -2361,24 +2102,23 @@ void draw_scope_screen(uint32_t frame)
     /* Layer 7: Cursor lines */
     draw_cursors();
 
-    /* Layer 8: Trigger status badge */
-    draw_trigger_status(ss, th);
+    /* (Layer 8, the trigger status badge, moved to the top bar with the
+     * real trigger state: status_bar.c, 2026-12-16, F05/F17.) */
 
     /* Layer 9: Run/Stop */
     draw_run_stop(ss, th);
 
-    /* Layer 10: Measurement badges */
-    draw_measurement_badges(ss, th);
+    /* Layer 10: Measurement strip, below the plot (U03) */
+    draw_strip(ss, th);
 
     /* Layer 11: Quick-change popup (on top of everything) */
     draw_popup(th);
 
-    /* Active channel indicator (top-left) */
-    const char *ch_label = (active_channel == 0) ? "CH1" : "CH2";
-    uint16_t ch_color = (active_channel == 0) ? th->ch1 : th->ch2;
-    font_draw_string(4, SCOPE_TOP + 2, ch_label, ch_color, ch_color, &font_small);
-
-#ifndef EMULATOR_BUILD
+    /* The active channel ("CH1" top-left) is underlined in the top bar since
+     * the softkey UI, and the SPI3 counter is a bench readout (U02): debug
+     * builds only. Both sat inside the live band, where the next live frame
+     * painted over them (F17). */
+#if !defined(EMULATOR_BUILD) && defined(SCOPE_DEBUG_OVERLAY)
     /* SPI3 acquisition diagnostic — small text overlay top-center.
      * Shows probing status so we can see FPGA data flow without serial. */
     {
@@ -2453,17 +2193,12 @@ void draw_scope_live_frame(void)
     }
     mask_overlay_begin();          /* per-column mask colours, see draw_mask_strip */
 
-    /* The live band stops where fixed furniture begins: the debug strip
-     * (debug builds) or the measurement badge rows. Those regions repaint
-     * themselves; streaming over them would z-fight at frame rate. */
-    /* Always the badge rows: they are the topmost fixed furniture in BOTH
-     * configurations. In overlay builds the badges now sit ABOVE the debug
-     * strip (see BADGE_ROW_Y), so stopping at SCOPE_DBG_Y — as this did until
-     * 2026-08-14 — streamed the waveform straight over them at frame rate.
-     * That was the second occlusion bug in a row here: first the debug strip
-     * painted over the badges, then moving the badges up put them inside the
-     * live band. Anchor to the badges and both cases are covered. */
-    const uint16_t band_bot = BADGE_ROW2_Y;
+    /* The live band stops where fixed furniture begins (LIVE_BAND_BOT): the
+     * plot's bottom edge, or the debug lines in overlay builds. Until
+     * 2026-12-16 the measurement badges sat inside the plot and the band had
+     * to stop above them -- two occlusion bugs in a row came from getting
+     * that wrong (2026-08-14). The strip below the plot removes the case. */
+    const uint16_t band_bot = LIVE_BAND_BOT;
     const uint16_t band_h = band_bot - SCOPE_TOP;
     (void)band_h;
 
@@ -3145,7 +2880,7 @@ void draw_waterfall_screen(void)
      * visibly rastered left-to-right, top-to-bottom over seconds.
      *
      * Now: one window per history row, and each row is converted once into
-     * waterfall_line and streamed row_height times. 65 set_windows and 192
+     * waterfall_line and streamed row_height times. 57 set_windows and 168
      * lcd_write_pixels() calls per frame, with the same pixels at the same
      * coordinates.
      *
@@ -3159,8 +2894,8 @@ void draw_waterfall_screen(void)
      *
      * The clear is gone too: the block covers every pixel it draws over, so
      * the only part of the plot that still needs clearing is the residual
-     * strip left when SCOPE_H is not a multiple of WATERFALL_ROWS (0 rows
-     * at the current 192/64; 14 at the old 206). That halves the pixel writes as well.
+     * strip left when SCOPE_H is not a multiple of WATERFALL_ROWS (0 px
+     * at the current 168/56 and slice 1's 192/64; 14 at the old 206/64). That halves the pixel writes as well.
      *
      * Why not scroll-and-append, which would be O(1 row)? The history
      * scrolls by exactly one row per frame, so 63 of 64 rows are unchanged
@@ -3220,7 +2955,7 @@ void draw_waterfall_screen(void)
  * the badges show what a repaint would; the caller gates on a new committed
  * frame so a settled screen is not re-measured.
  */
-void scope_ui_badges_refresh(void)
+void scope_ui_strip_refresh(void)
 {
-    draw_measurement_badges(scope_state_get(), theme_get());
+    draw_strip(scope_state_get(), theme_get());
 }

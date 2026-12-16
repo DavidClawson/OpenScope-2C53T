@@ -74,6 +74,14 @@ typedef struct {
      * nothing; a pure triangle loses ~1% by construction. Use THIS for any
      * voltage the user reads; keep `pp` for validity thresholds. */
     uint8_t  pp_robust;
+    /* The two ends of that trimmed span (pp_robust == hi_robust - lo_robust).
+     * The measurement strip's +Pk / -Pk are hi_robust - mean and
+     * mean - lo_robust: peaks ABOUT THE MEAN, the only levels this
+     * instrument can put in volts, since its calibration is gain only and
+     * has no 0 V reference (scope_cal.h, finding F44). Their sum is the Vpp
+     * shown beside them, by construction. */
+    uint8_t  lo_robust;
+    uint8_t  hi_robust;
     /* A sample sits on an ADC rail (0 or 255), the same test the mask uses
      * (mask_pf.c, MASK_PF_R_CLIPPED). The extremes are then the rail's, not
      * the signal's, so pp, pp_robust, ac_rms and mean understate it, and on

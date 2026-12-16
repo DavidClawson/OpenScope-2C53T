@@ -10,6 +10,7 @@
 #include "scope_cal.h"
 #include "scope_timebase.h"
 #include "scope_softkey.h"
+#include "fpga.h"
 #include "battery.h"
 #include "power.h"
 #include "at32f403a_407.h"
@@ -38,7 +39,8 @@ static uint8_t status_bar_drawn = 0;
 #define SB_H_X    172
 #define SB_H_W    58        /* "H:64.00ms" is 56 px */
 #define SB_TRIG_X 232
-#define SB_TRIG_W 52        /* "Normal ^" is 48 px; the battery starts at 287 */
+#define SB_TRIG_W 52        /* state + slope; the battery starts at 287 */
+#define SB_SLOPE_W 16       /* "2v" is 14 px */
 
 static void scope_status_draw(void)
 {
@@ -92,14 +94,32 @@ static void scope_status_draw(void)
     font_draw_string_box(SB_H_X, SB_Y, SB_H_W, buf, th->text_primary, bg,
                          &font_small, FONT_ALIGN_LEFT);
 
-    if (!ss->running) {
-        font_draw_string_box(SB_TRIG_X, SB_Y, SB_TRIG_W, "STOP", th->warning, bg,
+    /* Trigger: what it is DOING (F05: this used to be fixed text per mode,
+     * "Trig'd" in NORMAL with nothing connected), then the source and edge
+     * in the source channel's colour. The mode itself is on the softkey bar
+     * ("Trigger Auto >"). */
+    {
+        const char *st;
+        uint16_t sc;
+        if (!ss->running) {
+            st = "STOP";  sc = th->warning;
+        } else {
+            switch (fpga_acq_trigger_state()) {
+            case FPGA_TRIG_ST_TRIGD: st = "Trig'd"; sc = th->success;        break;
+            case FPGA_TRIG_ST_WAIT:  st = "Wait";   sc = th->highlight;      break;
+            case FPGA_TRIG_ST_ARMED: st = "Ready";  sc = th->highlight;      break;
+            case FPGA_TRIG_ST_DONE:  st = "Done";   sc = th->success;        break;
+            case FPGA_TRIG_ST_AUTO:
+            default:                 st = "Auto";   sc = th->text_secondary; break;
+            }
+        }
+        font_draw_string_box(SB_TRIG_X, SB_Y, SB_TRIG_W - SB_SLOPE_W, st, sc, bg,
                              &font_small, FONT_ALIGN_LEFT);
-    } else {
-        snprintf(buf, sizeof(buf), "%s %c", trigger_mode_labels[ss->trigger.mode],
+        const bool src2 = (ss->trigger.source == TRIG_SRC_CH2);
+        snprintf(buf, sizeof(buf), "%c%c", src2 ? '2' : '1',
                  ss->trigger.edge == TRIG_RISING ? '^' : 'v');
-        font_draw_string_box(SB_TRIG_X, SB_Y, SB_TRIG_W, buf, th->success, bg,
-                             &font_small, FONT_ALIGN_LEFT);
+        font_draw_string_box(SB_TRIG_X + SB_TRIG_W - SB_SLOPE_W, SB_Y, SB_SLOPE_W, buf,
+                             src2 ? th->ch2 : th->ch1, bg, &font_small, FONT_ALIGN_RIGHT);
     }
 }
 

@@ -19,9 +19,9 @@ named (F-numbers, [findings.md](../findings.md)). Your result confirms it or ret
 | ID | Do | Expect | Result | Note |
 |---|---|---|---|---|
 | ST-01 | Power on | Splash, then the Scope screen within ~2 s; a brief animated "DEMO" trace that disappears when real data arrives | | |
-| ST-02 | Look at the top bar and the softkey bar (bottom) | Top: badge `1` + `<V/div> DC or AC`, badge `2` + the same, `H:<time/div>`, trigger mode and `^`/`v`, battery; the selected channel underlined. Bottom: `Arrows V/div` · `Measure Pick >` · `Trigger Auto >` · `View Time`. Readable, nothing overlapping | | |
+| ST-02 | Look at the top bar, the measurement strip and the softkey bar (bottom) | Top: badge `1` + `<V/div> DC or AC`, badge `2` + the same, `H:<time/div>`, the trigger state (`Auto`/`Trig'd`/`Wait`/`Ready`/`Done`/`STOP`) and the source + edge (`1^`) in the source channel's colour, battery; the selected channel underlined. Strip: one row per channel, badge + Freq · Vpp · Vrms · Duty. Bottom: `Arrows V/div` · `Measure Pick >` · `Trigger Auto >` · `View Time`. Readable, nothing overlapping | | |
 | ST-03 | On a fresh/erased unit only | Usable V/div and time/div labels, not `--` (**F43** predicts `--` and `H:--`) | | |
-| ST-04 | Look at the top-left | Active channel (`CH1`) and `SPI3:OK n` with n climbing | | |
+| ST-04 | Look at the top-left of the plot | Nothing: the `CH1` label is gone and `SPI3:OK n` is only in debug-overlay builds (U02, slice 2) | | |
 | ST-05 | Watch it for 10 s with nothing connected | The two traces keep moving (noise), clearly more than a few frames per second | | |
 
 ## 2. Each button, once
@@ -41,17 +41,17 @@ named (F-numbers, [findings.md](../findings.md)). Your result confirms it or ret
 | ST-20 | With cursors on: UP, LEFT; then **< Back** and **Arrows** | UP moves the active cursor; LEFT/RIGHT switch cursors; `Arrows` reads `Cursors`, and pressing it turns them off (`Cursors off: V/div`) | | |
 | ST-21 | **View** (PRM) ×5 | FFT → Split → Waterfall → X-Y → back to Time; the bar changes to `Window · Trigger > · View` in the FFT views and `Trigger > · View` in X-Y | | |
 | ST-22 | SAVE | A clear message that saving isn't available, fitting its box (**F20**) | | |
-| ST-23 | AUTO, or **Measure >** → **Mask** (nothing connected) | `MASK: teach 8`, then a refusal or a teach that never finishes. Whatever it does, it says so. Again cancels. **Stop fail** appears in the Measure menu only while a mask exists | | |
+| ST-23 | AUTO, or **Measure >** → **Mask** (nothing connected) | `MASK: teach 8`, then a refusal or a teach that never finishes. Whatever it does, it says so. Again cancels. Once taught the key reads **Stop**, then **On**, then **Off**; the Measure menu's other keys never move | | |
 | ST-24 | MENU (from inside a menu) | Goes to Meter; coming back to Scope shows the main bar | | |
 
 ## 3. Reading the screen
 
 | ID | Look at | Expect | Result | Note |
 |---|---|---|---|---|
-| ST-30 | Top-right badge in NORMAL with nothing connected | Says it's waiting, not `Trig'd` (**F05**) | | |
+| ST-30 | Top bar's trigger state in NORMAL with nothing connected | `Wait`, not `Trig'd` (**F05**, fixed in slice 2) | | |
 | ST-31 | Ground markers `1` and `2` on the left edge | Each at its own channel's 0 V, or absent (**F44**) | | |
-| ST-32 | Labels inside the trace area (`CH1`, `SPI3:`, mode badge) | Still there after 5 s of live trace (**F17**) | | |
-| ST-33 | Measurement badges (Freq, Vpp, Vrms, Duty, Per, CH2pp) | Readable; `--` when unavailable; values change with the signal (**F18**: they may only update on a button press) | | |
+| ST-32 | Labels inside the trace area (trigger arrow, ground markers, MATH) | Still there after 5 s of live trace (**F17**; `CH1`, `SPI3:` and the mode badge left the trace area in slice 2) | | |
+| ST-33 | Measurement strip, each **Measure → Readout** preset (Basic, Levels, Timing) | Readable; `--` when unavailable; values change with the signal several times a second without a button press (**F18**, fixed in slice 2); Levels: +Pk + −Pk = Vpp | | |
 | ST-34 | Fonts | Nothing clipped or overlapping anywhere on the screen | | |
 
 ## 4. FFT views
@@ -68,9 +68,9 @@ named (F-numbers, [findings.md](../findings.md)). Your result confirms it or ret
 
 | ID | Do | Expect | Result | Note |
 |---|---|---|---|---|
-| ST-50 | Set CH1 to `643mV` (range 5), `H=641us` | A still, stable sine. Freq ≈ 1.00kHz, Vpp ≈ 2 V after any button press | | |
+| ST-50 | Set CH1 to `643mV` (range 5), `H=641us` | A still, stable sine. Freq ≈ 1.00kHz, Vpp ≈ 2 V in the strip | | |
 | ST-51 | The ▼ marker at the top | Sits on the trigger crossing | | |
-| ST-52 | Trigger menu → **Mode** → Normal, level above the signal | Trace holds; the badge says it's waiting | | |
+| ST-52 | Trigger menu → **Mode** → Normal, level above the signal | Trace holds; the top bar says `Wait` | | |
 | ST-53 | **Level** (50%) | The level lands mid-signal; trace resumes | | |
 
 **Report:** the issue form ("Test report"), or a comment on the tracking issue. Include the ID of

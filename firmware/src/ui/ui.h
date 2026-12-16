@@ -168,11 +168,12 @@ bool input_inject_button(button_id_t b);
  * run) and how it was found (0 none, 1 soft midline, 2 hardware level
  * crossing of a time-ordered record). */
 int16_t scope_ui_trig_x_actual(void);
-/* Repaint the mask pass/fail readout slot (badge row 2) -- main.c calls it
- * when scope_mask_epoch() moves. */
+/* Repaint the mask pass/fail readout (right half of the strip's CH2 row) --
+ * main.c calls it when scope_mask_epoch() moves. */
 void scope_ui_mask_slot_refresh(void);
-/* Repaint the measurement badges (main.c, throttled, new frames only). */
-void scope_ui_badges_refresh(void);
+/* Repaint the measurement strip below the plot (main.c: after every full
+ * scope render, and throttled on new frames). */
+void scope_ui_strip_refresh(void);
 uint8_t scope_ui_trig_anchor(void);
 extern fft_result_t     fft_result;
 #endif

@@ -317,6 +317,9 @@ static uint32_t info_bar_epoch(void)
         h = redraw_epoch_mix(h, (uint32_t)s->trigger.edge | ((uint32_t)active_channel << 4)
                                 | ((uint32_t)s->running << 8));
         h = redraw_epoch_mix(h, scope_softkeys_epoch());
+        /* The top bar's trigger state (F05) moves without a key press. */
+        h = redraw_epoch_mix(h, (uint32_t)fpga_acq_trigger_state()
+                                | ((uint32_t)s->trigger.source << 4));
 #ifdef FEATURE_FFT
         const fft_config_t *cfg = fft_get_config();
         if (cfg)
@@ -436,14 +439,16 @@ static void scope_render(uint32_t frame, redraw_action_t action)
     /* X-Y borrows the offset references; this restores them when it is
      * left (scope_ui.c, 2026-11-27). */
     scope_xy_note_view(scope_view == SCOPE_VIEW_XY);
+    /* The measurement strip below the plot belongs to every view: it
+     * measures the record, whatever the plot shows of it. */
     if (scope_view == SCOPE_VIEW_FFT)       { ui_scope_full_draws++;
-                                              draw_fft_screen();        return; }
+                                              draw_fft_screen();        scope_ui_strip_refresh(); return; }
     if (scope_view == SCOPE_VIEW_SPLIT)     { ui_scope_full_draws++;
-                                              draw_split_screen(frame); return; }
+                                              draw_split_screen(frame); scope_ui_strip_refresh(); return; }
     if (scope_view == SCOPE_VIEW_WATERFALL) { ui_scope_full_draws++;
-                                              draw_waterfall_screen();  return; }
+                                              draw_waterfall_screen();  scope_ui_strip_refresh(); return; }
     if (scope_view == SCOPE_VIEW_XY)        { ui_scope_full_draws++;
-                                              draw_xy_screen();         return; }
+                                              draw_xy_screen();         scope_ui_strip_refresh(); return; }
 #endif
 #ifndef EMULATOR_BUILD
     if (action == REDRAW_INCREMENTAL) {
@@ -684,25 +689,21 @@ static void vDisplayTask(void *pvParameters)
                 }
             }
 #ifndef EMULATOR_BUILD
-            /* Measurement badges: refresh at most every 250 ms, only when a
+            /* Measurement strip: refresh at most every 250 ms, only when a
              * new capture has been committed, never on a heartbeat frame.
              * The 2026-08-14 attempt ran this at the capture rate from the
              * compositor and stalled acquisition; this is ~4 Hz, and it is
-             * the same work every full repaint already does. */
+             * the same work every full repaint already does. Every view
+             * since the strip moved below the plot (2026-12-16). */
             {
                 static uint32_t g_badge_gen;
                 const uint32_t gen = fpga_acq_frame_generation();
-#ifdef FEATURE_FFT
-                const bool badge_view = (scope_view == SCOPE_VIEW_TIME);
-#else
-                const bool badge_view = true;
-#endif
-                if (badge_view && ss_anim->running
+                if (ss_anim->running
                     && (frame % 5) == 2 && (frame % 7) != 0
                     && (frame - scope_entered_frame) >= 10
                     && (gen & 1u) == 0u && gen != g_badge_gen
                     && fpga_data_ready() && !scope_popup_active()) {
-                    scope_ui_badges_refresh();
+                    scope_ui_strip_refresh();
                     g_badge_gen = gen;
                 }
             }

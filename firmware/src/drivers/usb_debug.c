@@ -49,6 +49,7 @@
 #include "meter_data.h"
 #include "ui.h"
 #include "scope_softkey.h"
+#include "scope_strip.h"
 #include "../ui/scope_state.h"
 #include "../util/settings_store.h"
 #include "../ui/scope_cal.h"
@@ -2691,6 +2692,29 @@ static void cmd_fpga_scope_edge(const char *args)
     }
     usb_debug_printf("trigger edge %s (edge filter %s)\r\n", trigger_edge_labels[ss->trigger.edge],
                      fpga_acq_edge_filter_get() ? "ON" : "OFF");
+}
+
+/* `fpga scope source [1|2]` -- the trigger source, reg 0x06 (2026-12-16).
+ * Same writer as the Slope softkey: the register first, the setting only if
+ * it took. Prints the setting AND what is in force on the wire. */
+static void cmd_fpga_scope_source(const char *args)
+{
+    while (*args == ' ') args++;
+    scope_state_t *ss = scope_state_get();
+    if (*args) {
+        uint8_t src;
+        if      (*args == '1') src = 0u;
+        else if (*args == '2') src = 1u;
+        else { usb_send_str("usage: fpga scope source [1|2]\r\n"); return; }
+        if (!fpga_apply_trigger_source(src)) {
+            usb_send_str("trigger source NOT SET (acq task would not park)\r\n");
+            return;
+        }
+        ss->trigger.source = src ? TRIG_SRC_CH2 : TRIG_SRC_CH1;
+    }
+    usb_debug_printf("trigger source CH%u (reg 0x06 = 0x%02X in force)\r\n",
+                     ss->trigger.source == TRIG_SRC_CH2 ? 2u : 1u,
+                     (unsigned)fpga_acq_trig_source_get());
 }
 
 /* `fpga scope coupling` — READ-ONLY: each channel's coupling label beside the
@@ -5760,9 +5784,18 @@ static void cmd_ui_dump(void)
     {
         static const char *const menu_names[SCOPE_MENU_COUNT] = { "main", "trigger", "measure", "channel" };
         scope_menu_t m = scope_menu_get();
-        usb_debug_printf("scope_menu=%s active_channel=%u scope_view=%u\r\n",
+        static const char *const ts_names[] = { "auto", "trigd", "wait", "ready", "done" };
+        const fpga_trig_state_t ts = fpga_acq_trigger_state();
+        const scope_state_t *ssd = scope_state_get();
+        usb_debug_printf("scope_menu=%s active_channel=%u scope_view=%u readout=%s "
+                         "trig_state=%s trig_src=%u trig_src_reg=%u running=%u\r\n",
                          (m < SCOPE_MENU_COUNT) ? menu_names[m] : "?",
-                         (unsigned)active_channel + 1u, (unsigned)scope_view);
+                         (unsigned)active_channel + 1u, (unsigned)scope_view,
+                         scope_strip_preset_name(scope_strip_preset_get()),
+                         ((unsigned)ts < 5u) ? ts_names[ts] : "?",
+                         ssd->trigger.source == TRIG_SRC_CH2 ? 2u : 1u,
+                         (unsigned)fpga_acq_trig_source_get() + 1u,
+                         (unsigned)ssd->running);
     }
     usb_debug_printf("meter_ui draws=%lu full_clears=%lu partial_clears=%lu draw_us=%lu max_draw_us=%lu over_budget=%lu rendered_update=%lu last_full=%u live=%u continuity_flash=%u reading_valid=%u "
                      "reading_submode=%u updates=%lu display_updates=%lu\r\n",
@@ -8180,6 +8213,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga scope hpos [8..312]        Screen column of the trigger point (default 160)\r\n"),
     CMD_A("fpga scope coupling", cmd_fpga_scope_coupling, 0,
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
+    CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
+          "fpga scope source [1|2]   Trigger source (reg 0x06)\r\n"),
     CMD_A("fpga scope edge", cmd_fpga_scope_edge, 0,
           "fpga scope edge [rising|falling] Trigger edge (display soft trigger + MCU edge filter)\r\n"),
     CMD_A("btn", cmd_btn, SC_NEEDARGS,

@@ -19,11 +19,11 @@ int main(void)
 #ifdef USE_CMSIS_DSP
     const char *name = "cmsis";
     CHECK(SHMEM_NEED_FFT == 81920, "CMSIS FFT layout is 80 KB");
-    CHECK(shared_mem_size() == 102400, "CMSIS pool is 100 KB (was 116 KB)");
+    CHECK(shared_mem_size() == 99840, "CMSIS pool is 97.5 KB (100 KB until the 56-row waterfall, 2026-12-16)");
 #else
     const char *name = "radix2";
     CHECK(SHMEM_NEED_FFT == 98304, "radix-2 FFT layout is 96 KB");
-    CHECK(shared_mem_size() == 118784, "radix-2 pool unchanged at 116 KB");
+    CHECK(shared_mem_size() == 116224, "radix-2 pool is 113.5 KB (116 KB until the 56-row waterfall, 2026-12-16)");
 #endif
     /* The waterfall sits directly above the FFT layout, and ends at the top
      * of the pool: no slack, no overlap. */

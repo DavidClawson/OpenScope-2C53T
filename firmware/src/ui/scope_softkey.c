@@ -5,6 +5,7 @@
 #include "scope_state.h"
 #include "scope_mask.h"
 #include "ui.h"
+#include "scope_strip.h"
 #include <stdio.h>
 
 /* One byte of static RAM: which menu replaces the main bar. */
@@ -104,9 +105,13 @@ static void skv_trig_mode(char *b, uint8_t n)
 {
     snprintf(b, n, "%s", trigger_mode_labels[scope_state_get()->trigger.mode]);
 }
-static void skv_trig_edge(char *b, uint8_t n)
+/* Source and edge on one key (slice 2, 2026-12-16): four keys, and the
+ * rightmost must stay "< Back". */
+static void skv_trig_slope(char *b, uint8_t n)
 {
-    snprintf(b, n, "%s", trigger_edge_labels[scope_state_get()->trigger.edge]);
+    const scope_state_t *ss = scope_state_get();
+    snprintf(b, n, "CH%c %c", ss->trigger.source == TRIG_SRC_CH2 ? '2' : '1',
+             ss->trigger.edge == TRIG_RISING ? '^' : 'v');
 }
 /* The code in force on the wire (reg 0x08), not a recomputation from the
  * level: the inert-controls lesson. */
@@ -126,16 +131,22 @@ static void skv_cursors(char *b, uint8_t n)
 }
 static bool ska_cursors(void) { return scope_state_get()->cursor.mode != CURSOR_OFF; }
 
+/* Off -> Teach -> Stop (testing, stop on a fail; where a teach starts) ->
+ * On (testing, keep going) -> Off. Stop-on-fail had its own key until slice
+ * 2 (2026-12-16), which kept the Measure menu's keys moving: it appeared
+ * only while a mask existed. */
 static void skv_mask(char *b, uint8_t n)
 {
     mask_pf_state_t st = scope_mask_state();
-    snprintf(b, n, "%s", st == MASK_PF_EMPTY ? "Off" : st == MASK_PF_TEACHING ? "Teach" : "On");
-}
-static void skv_mask_stop(char *b, uint8_t n)
-{
     scope_mask_summary_t m;
     scope_mask_summary(&m);
-    snprintf(b, n, "%s", m.stop_on_fail ? "On" : "Off");
+    snprintf(b, n, "%s", st == MASK_PF_EMPTY ? "Off" : st == MASK_PF_TEACHING ? "Teach"
+                       : m.stop_on_fail ? "Stop" : "On");
+}
+
+static void skv_readout(char *b, uint8_t n)
+{
+    snprintf(b, n, "%s", scope_strip_preset_name(scope_strip_preset_get()));
 }
 
 static void skv_coupling(char *b, uint8_t n) { snprintf(b, n, "%s", coupling_labels[active_ch()->coupling]); }
@@ -194,7 +205,7 @@ static const softkey_bar_t bar_xy = {{
 
 static const softkey_bar_t bar_trigger = {{
     { "Mode",  skv_trig_mode,  scope_key_trig_mode, NULL },
-    { "Edge",  skv_trig_edge,  scope_key_trig_edge, NULL },
+    { "Slope", skv_trig_slope, scope_key_trig_slope, NULL },
     { "Level", skv_trig_level, scope_key_trig_50,   ska_trig_level },
     BACK_KEY,
 }};
@@ -202,14 +213,7 @@ static const softkey_bar_t bar_trigger = {{
 static const softkey_bar_t bar_measure = {{
     { "Cursors", skv_cursors, scope_key_cursors, ska_cursors },
     { "Mask",    skv_mask,    scope_key_mask,    NULL },
-    { NULL, NULL, NULL, NULL },             /* stop-on-fail needs a mask */
-    BACK_KEY,
-}};
-
-static const softkey_bar_t bar_measure_mask = {{
-    { "Cursors",   skv_cursors,   scope_key_cursors,   ska_cursors },
-    { "Mask",      skv_mask,      scope_key_mask,      NULL },
-    { "Stop fail", skv_mask_stop, scope_key_mask_stop, NULL },
+    { "Readout", skv_readout, scope_key_readout, NULL },
     BACK_KEY,
 }};
 
@@ -234,7 +238,7 @@ const softkey_bar_t *const *scope_softkey_all_bars(void)
 #ifdef FEATURE_FFT
         &bar_fft,
 #endif
-        &bar_xy, &bar_trigger, &bar_measure, &bar_measure_mask,
+        &bar_xy, &bar_trigger, &bar_measure,
         &bar_ch1, &bar_ch2, NULL
     };
     return all;
@@ -245,7 +249,7 @@ const softkey_bar_t *scope_softkey_bar(void)
     switch (g_menu) {
     case SCOPE_MENU_TRIGGER: return &bar_trigger;
     case SCOPE_MENU_MEASURE:
-        return (scope_mask_state() != MASK_PF_EMPTY) ? &bar_measure_mask : &bar_measure;
+        return &bar_measure;
     case SCOPE_MENU_CHANNEL: return (active_channel == 0) ? &bar_ch1 : &bar_ch2;
     default: break;
     }

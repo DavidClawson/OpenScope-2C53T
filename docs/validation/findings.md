@@ -124,6 +124,27 @@ themselves are still unchecked.
 |---|---|
 | F07 | **Fixed for "always Scope":** the images that configure the FPGA themselves (`guest-coldtrace` and its variants) inherited the scope-only boot of the stock warm-handoff builds through `FPGA_WARM_HANDOFF_TEST`; they now boot into the saved mode, and a meter boot runs the same deferred transition as the mode key. Only `guest-warmtest*` still forces Scope. Seen on my unit with Startup = Meter, after a reset: `guest-coldtrace-meter` (Build Nov 28 2026 12:05:50) booted into Continuity twice, selector `0517` echoed, `OL` on open leads, and after switching over the scope showed the generator's 1 kHz 3 V sine on CH1; `guest-coldtrace` (Build Nov 28 2026 12:06:41) booted into the meter in the same state a scope-to-meter switch gives on that image. With nothing saved, the release image (`guest-coldtrace`) now defaults to Scope, since its meter only does DC V (EXP-23); builds with the complete meter (`guest-coldtrace-meter`, the plain build) keep the Meter default. The flash write is unchanged: one 2 KB sector, rewritten only when the value changes. |
 
+## Status after softkey UI P2 slice 2 (2026-12-16)
+
+Seen on unit #1 (Build Dec 16 2026, `guest-coldtrace`, the image in PR "softkey UI P2
+slice 2") with the JDS6600 on both inputs, driven by a bench script that reads `ui dump`
+and the frame generation. "Seen" below means that run.
+
+| # | Status |
+|---|---|
+| F05 | **Fixed, seen:** the top bar shows what the acquisition did, not the mode: **Auto** (AUTO, no trigger lately), **Trig'd** (a triggered record within ~2 records' time), **Wait** (NORMAL, nothing), **Ready** (SINGLE armed), **Done** (SINGLE held), **STOP**. Seen: AUTO with no signal = Auto, with a sine = Trig'd; NORMAL with the level above the signal = Wait, Level 50% = Trig'd; SINGLE = Ready, then Done on the first edge. |
+| F06 | **Fixed in code by `279b81c` (2026-11-27), now seen:** under STOP the frame generation does not move (3940 → 3940 over 3 s; RUN: 3952 → 3972). |
+| F17 | **Fixed for the labels that were in the live band:** `CH1` is gone, the trigger state moved to the top bar, the measurements moved to the strip, `SPI3:` only exists in `SCOPE_DEBUG_OVERLAY` builds (U02). The trigger arrow, ground markers and MATH label are unchanged. |
+| F18 | **Fixed, seen:** the measurement strip (U03) sits below the live band and refreshes at ~4 Hz on a new capture, in every view. |
+| F32 | **Fixed, seen:** OK in SINGLE re-arms it (popup "SINGLE: armed"), except when SINGLE is armed but has not fired, where OK still toggles RUN/STOP. Seen: Ready → Done → OK with no signal → Ready (the record the FPGA had held from before the arm is discarded, `acq_single_discards`) → signal → Done. |
+| U01 | **Trigger source follows the channels, seen:** turning off the source channel (CH2) moved the trigger to CH1 (reg 0x06 = 0), and with CH2 off four Slope presses stayed on CH1; with both on they went CH1, CH2, CH2, CH1. Full height for the remaining channel is still not done. |
+| U02 | **Fixed:** `SPI3:OK n` is behind `SCOPE_DEBUG_OVERLAY`. |
+| U03 | **Built, seen:** a two-row strip between the plot and the softkey bar, one row per channel with a channel-coloured badge, four values, and a preset chosen with Measure → Readout: **Basic** (Freq, Vpp, Vrms, Duty), **Levels** (+Pk, −Pk, Vpp, Vrms), **Timing** (Freq, Per, Rise, Fall). The plot is 168 px (21 px divisions, still 32 counts each). Levels uses peaks measured from the record's mean, not Max/Min/Mean, because a gain-only calibration has no 0 V reference (F44). |
+| new | **Trigger source:** Trigger → Slope cycles CH1 ↑, CH1 ↓, CH2 ↑, CH2 ↓ (reg 0x06, EXP-72). Seen: with source CH2, CH1 driven alone = Wait, CH2 alone = Trig'd; control, source CH1 with CH2 alone = Wait. Level 50% on CH2 wrote 134 for a 55..158 record (want 134). |
+| new | **Fixed before push:** a period of 999.5 µs or more printed "1000us"; every unit now ends where its rounded value reaches the next one. Host test sweeps 1 ns to 100 s. |
+| new | **Fixed before push:** the Mask key's stop-on-fail step was lost when a separate request was posted just before the teach (the mailbox keeps only the newest; `mask_req` waited 100 ms while the acq task can sleep ~180 ms). `mask_bench` H caught it: no hold, so its OK toggled the scope into STOP, and the coupling suite then measured a frozen record (5 false fails). The reset now rides in the TEACH request itself, and `mask_req` waits up to 600 ms. |
+| new | **Fixed (bench script):** `mask_bench` E depended on running after the trigger suite. CH1's zero on range 5 is wherever DAC1 was left: about code 56 after a boot (a 2 Vpp sine at 0 V spans 7..108, so level 10 never crosses it), higher after `exp22_stability.py` centres range 6. Standalone after a boot, E failed 3/3. `mask_bench` now centres range 5 in its own setup: 10/10 standalone from the boot DAC1 value, and 10/10 in the regression. |
+
 ## G. From the first live run (2026-10-06, David, unit #1, Build Oct 6 10:04:11)
 
 User feedback, not code predictions. Each is a design change to agree, not a bug to confirm.
@@ -131,8 +152,8 @@ User feedback, not code predictions. Each is a design change to agree, not a bug
 | # | Kind | Observation | Proposal | Status |
 |---|---|---|---|---|
 | U01 | control | CH1/CH2 only toggle DC ↔ AC; a channel can't be switched off | Cycle **DC → AC → OFF** (maybe Invert). One channel off: the other gets full height and the trigger source follows (reg 0x06 = trigger source, EXP-72). A press on an unselected channel first selects it. | **Built 2026-12-15 (P2 slice 1), not yet re-run:** CH1/CH2 off → on + menu; on → menu; again with the menu open → off. Coupling and probe live in the channel menu. Full height for the remaining channel and trigger-source follow are not done (source needs reg 0x06). |
-| U02 | layout | `SPI3:OK n` debug counter shown on the release screen (so F17 doesn't hold for this label) | Remove from the default screen; keep it behind a debug switch | to do |
-| U03 | layout | CH2's trace runs under the two measurement rows | A dedicated strip at the bottom, one row per channel, channel-coloured `CH1`/`CH2` on the left, user-chosen measurements. Outside the trace area, so it can refresh every capture (fixes F18). | to design |
+| U02 | layout | `SPI3:OK n` debug counter shown on the release screen (so F17 doesn't hold for this label) | Remove from the default screen; keep it behind a debug switch | **Done 2026-12-16 (P2 slice 2):** only in `SCOPE_DEBUG_OVERLAY` builds. |
+| U03 | layout | CH2's trace runs under the two measurement rows | A dedicated strip at the bottom, one row per channel, channel-coloured `CH1`/`CH2` on the left, user-chosen measurements. Outside the trace area, so it can refresh every capture (fixes F18). | **Built 2026-12-16 (P2 slice 2), seen on unit #1:** see the slice 2 status above. |
 | U04 | control | In Time view TRIGGER silently cycles **cursors**. It looked like "a trigger mode with an orange line" and made the stats refresh at ~2 Hz (cursors force full repaints). In FFT views the same button cycles the trigger mode, with a popup. | TRIGGER = trigger mode everywhere, with a popup. Cursors move (long-press TRIGGER suggested). Every mode change gets a popup. | **Built 2026-12-15 (P2 slice 1), not yet re-run:** TRIGGER opens the trigger menu (Mode, Edge, Level/50%) in every view; cursors moved to Measure → Cursors; every change has a popup. |
 
 ## F. `button_manual.md` corrections

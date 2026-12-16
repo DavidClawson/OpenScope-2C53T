@@ -3,7 +3,8 @@
 
 Drives unit #1 over the CDC shell (`mask ...`) and the JDS6600 as the source.
 Setup mirrors the exp22 trigger block that produced the host-test fixture:
-range 5 CH1, trigger level 0, NORMAL, timebase 0x10, 201.2 Hz sine, 2.0 Vpp.
+range 5 CH1 (centred by the setup since 2026-12-16), trigger level 0, NORMAL,
+timebase 0x10, 201.2 Hz sine, 2.0 Vpp.
 
 PASS CRITERIA ARE FIXED HERE, BEFORE ANY RUN, and each acceptance has a
 negative control that must come out the other way:
@@ -35,7 +36,12 @@ negative control that must come out the other way:
                 behaves as before; stop-on-fail is now SELECT "Measure" ->
                 TRIGGER "Stop fail" -> PRM "< Back", and the clear goes through
                 Measure -> SELECT "Mask" so both mask keys are exercised. The
-                pass conditions are unchanged.)
+                pass conditions are unchanged.) Slice 2 (2026-12-16) folded
+                stop-on-fail into the Mask key (Off -> Teach -> Stop -> On ->
+                Off) and a button teach starts at Stop, so AUTO's teach must
+                turn stop-on-fail ON even though the setup left it off; the
+                clear is Measure -> SELECT twice (Stop -> On, checked to turn
+                it off, then On -> Off).
 
 Usage:  python3 scripts/mask_bench.py [--scope /dev/ttyACM0] [--jds /dev/ttyUSB0]
 Writes a log next to the other EXP captures when --log is given.
@@ -120,15 +126,23 @@ def main():
         print("this image has no `mask` command -- flash the mask build first")
         return 2
 
-    print("setup: range 5 CH1, level 0, NORMAL, timebase 0x10; JDS CH1 %.1f Hz %.1f Vpp"
+    print("setup: range 5 CH1 centred, level 0, NORMAL, timebase 0x10; JDS CH1 %.1f Hz %.1f Vpp"
           % (FREQ, AMP))
-    sc.trigger_mode("normal")
     sc.trigger_level(0)
     sc.timebase(0x10)
     sc.vdiv(1, 5)
     sc.cmd("fpga scope hpos 160")
     sg.waveform("sine", 1); sg.freq(FREQ, 1); sg.amp(AMP, 1); sg.offset(0.0, 1)
     sg.output(True, False)
+    # Centre CH1 on range 5 first (2026-12-16). CH1's zero is wherever DAC1
+    # was left: after a boot a 0 V-centred 2 Vpp sine spans ~7..108, so level
+    # 0 (threshold 100) barely crosses it and E's level 10 (115) never does;
+    # E only passed when the trigger suite had centred range 6 just before.
+    # Centring needs fresh records, so in AUTO (see exp22_stability.py).
+    sc.trigger_mode("auto")
+    r = sc.cmd("fpga scope center 5", timeout=60.0)
+    print("  " + next((l.strip() for l in r.splitlines() if "median=" in l), "center: ?"))
+    sc.trigger_mode("normal")
     time.sleep(1.5)
     results = []
 
@@ -243,8 +257,7 @@ def main():
     msg.append("mask focus: tol %s col %s" % (s2["tol"], x2))
     sc.cmd("btn select"); time.sleep(0.3)           # Measure >
     menu = sc.scope_menu()
-    sc.cmd("btn trigger")                            # Stop fail
-    stop_on = status(sc)["stop"]
+    stop_on = status(sc)["stop"]                     # a button teach starts at Stop
     sc.scope_main_bar()
     msg.append("measure(%s)->stop %s" % (menu, stop_on))
     sg.amp(AMP * 1.3, 1)
@@ -257,11 +270,14 @@ def main():
     released = not status(sc)["hold"]
     msg.append("ok: held %s released %s" % (held, released))
     sc.cmd("btn select"); time.sleep(0.3)           # Measure >
-    sc.cmd("btn select")                             # Mask: clear
+    sc.cmd("btn select")                             # Mask: Stop -> On
+    stop_off = not status(sc)["stop"]
+    msg.append("mask key: stop off %s" % stop_off)
+    sc.cmd("btn select")                             # Mask: On -> Off (clear)
     sc.scope_main_bar()
     s = status(sc)
     msg.append("measure/mask->%s focus %s" % (s["state"], s["focus"]))
-    h_ok = h_ok and ctl and msk and stop_on and held and released and \
+    h_ok = h_ok and ctl and msk and stop_on and held and released and stop_off and \
         s["state"] == "EMPTY" and s["focus"] != "mask"
     sc.cmd("mask stop off"); sc.cmd("mask tol 8 2")
     results.append(line("H buttons", h_ok, "; ".join(msg)))
