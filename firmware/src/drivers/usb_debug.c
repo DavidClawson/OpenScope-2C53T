@@ -5800,6 +5800,48 @@ static void cmd_meter_adc_snapshot(void)
  * Note `raw` runs from this file, which links high in flash, where the same
  * loop measured 2.5x slower than in lcd.c (2026-12-16); it is a floor for
  * this code, not for the bus. */
+/* `ui flashbench` -- read cost of MCU flash by address (2026-12-16).
+ *
+ * The same pixel loop measured 11 cycles/px in lcd.c (0x0800CC44) and 28 in
+ * this file (0x080222E8): code high in flash runs ~2.5x slower. The AT32F403A
+ * serves its first N KB of flash with zero wait states and the rest through
+ * the flash controller; N is not measured. This reads 512 words at each
+ * 16 KB step, twice: sequentially (what the prefetch buffer helps) and at a
+ * 32-byte stride (each read a new line). The loop runs from RAM, so its own
+ * instruction fetches cost the same at every address and only the DATA read
+ * is being timed; the scheduler is suspended around each pair. */
+__attribute__((section(".data.ramfunc"), noinline, used,
+               optimize("no-tree-loop-distribute-patterns")))
+static uint32_t flashbench_read(const volatile uint32_t *p, uint32_t words,
+                                uint32_t step)
+{
+    uint32_t acc = 0;
+    for (uint32_t i = 0; i < words * step; i += 4u * step)
+        acc += p[i] + p[i + step] + p[i + 2u * step] + p[i + 3u * step];
+    return acc;
+}
+
+static void cmd_ui_flashbench(void)
+{
+    volatile uint32_t sink = 0;
+    usb_send_str("addr        seq cyc/word  stride32 cyc/word\r\n");
+    for (uint32_t a = 0x08000000u; a < 0x08100000u; a += 0x4000u) {
+        uint32_t c0, t_seq, t_str;
+        vTaskSuspendAll();
+        c0 = DWT->CYCCNT;
+        sink += flashbench_read((const volatile uint32_t *)a, 512u, 1u);
+        t_seq = DWT->CYCCNT - c0;
+        c0 = DWT->CYCCNT;
+        sink += flashbench_read((const volatile uint32_t *)a, 256u, 8u);
+        t_str = DWT->CYCCNT - c0;
+        xTaskResumeAll();
+        usb_debug_printf("%08lX  %3lu.%02lu      %3lu.%02lu\r\n", (unsigned long)a,
+                         (unsigned long)(t_seq / 512u), (unsigned long)(t_seq % 512u * 100u / 512u),
+                         (unsigned long)(t_str / 256u), (unsigned long)(t_str % 256u * 100u / 256u));
+    }
+    (void)sink;
+}
+
 static void cmd_ui_lcdbench(void)
 {
     const uint16_t y0 = 18u, w = 320u, h = 168u;
@@ -8409,6 +8451,8 @@ static const shell_cmd_t shell_cmds[] = {
           "meter adc-snapshot              Show read-only DMM waveform sampler state\r\n"),
     CMD_V("ui lcdbench", cmd_ui_lcdbench, SC_EXACT,
           "ui lcdbench                     Time LCD primitives (draws over the plot)\r\n"),
+    CMD_V("ui flashbench", cmd_ui_flashbench, SC_EXACT,
+          "ui flashbench                   MCU flash read cost by address (zero-wait boundary)\r\n"),
     CMD_A("ui drawstat", cmd_ui_drawstat, 0,
           "ui drawstat [reset]             Display cost per repaint kind (us, pixels, windows)\r\n"),
     CMD_V("ui dump", cmd_ui_dump, SC_EXACT,
