@@ -204,7 +204,10 @@ static void draw_settings_about(void)
 
     font_draw_string(MENU_LEFT, y, "OpenScope 2C53T", th->text_primary, bg, &font_medium);
     y += 22;
-    font_draw_string(MENU_LEFT, y, "Custom Firmware v0.2", fg, bg, &font_medium);
+    /* The image's build stamp, the same one `version` prints over USB, so a
+     * tester can say which image a report is about without a shell. This
+     * line said "Custom Firmware v0.2" through v0.5.0 (2026-12-16). */
+    font_draw_string(MENU_LEFT, y, "Build " __DATE__ " " __TIME__, fg, bg, &font_medium);
     y += 22;
     font_draw_string(MENU_LEFT, y, "MCU: AT32F403A @240MHz", fg, bg, &font_medium);
     y += 22;

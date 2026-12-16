@@ -123,6 +123,55 @@ None new. Constraints:
 - Graph and Stats keep their old layouts.
 - The `coldtrace` image offers functions it can't measure (only DC V works there); release decision pending.
 
+## Decided / open / parked
+
+UI feedback runs in **rounds**: an issue per round with an image to flash, a few task
+questions and a close date, and the [UI / UX feedback template](../../../.github/ISSUE_TEMPLATE/ux_feedback.yml)
+for anything else. This list is what each round starts from. Disagreeing with a decided
+item is welcome; bring the task it gets in the way of, and it moves to **Open** for the next
+round. Moved items keep their row, with the date and the reason.
+
+**Decided**
+
+| What | Why | Since |
+|---|---|---|
+| The four keys under the screen are softkeys with on-screen labels; the rightmost is always `◂ Back` in a menu | The benchtop and handheld convention; the stock fixed menus hid rows (F14) | 2026-10-06 |
+| CH1/CH2, Arrows, OK, AUTO, SAVE, MENU keep one meaning everywhere (see "What it is") | A key that means different things per screen has to be relearned per screen | 2026-10-06 |
+| No label without a handler: a softkey that's shown always does something visible | Ten inert controls found in 2026 (F41); host-tested | 2026-10-06 |
+| Every state change says what happened in a popup, in every mode | Popups were scope-only (F15) | 2026-10-06 |
+| Every screen defaults to a big reading you can see across the bench | As on a bench DMM (see "Prior art") | 2026-10-06 |
+| Redraws never blank first; they draw over the old content | Blank-then-draw flickers (meter 2026-10-06, FFT 2026-12-16) | 2026-10-06 |
+| Scope plot: 168 px, 8 divisions of 21 px, 32 counts a division | Calibration and volts/div labels keep their meaning on any layout | 2026-12-16 |
+| Measurement strip: two rows below the plot, one per channel, four cells each, from three presets | Stats over the trace hid CH2 (U03); presets beat a 30-item picker on four keys | 2026-12-16 |
+| No Max / Min / Mean until there is a 0 V reference | A gain-only calibration has no zero (F44); +Pk/−Pk from the mean instead | 2026-12-16 |
+| Trigger source and edge share one key (Slope: CH1 ↑ → CH1 ↓ → CH2 ↑ → CH2 ↓) | The Trigger menu has four keys: Mode · Slope · Level · Back | 2026-12-16 |
+| Colours and fonts are chosen through the four themes, not per request | Taste varies; themes let everyone have theirs | 2026-12-16 |
+
+**Open** (asked in the current round)
+
+- Softkey wording: do the labels say what the key does?
+- The three strip presets: are those the right measurements, in the right order?
+- Trigger and Measure menus: what did you reach for and not find?
+- FFT and Split views: readable, steady, fast enough?
+- Single, Stop and Run: is it clear which state the scope is in?
+
+**Parked** (planned, not now)
+
+| What | When |
+|---|---|
+| Autoset on AUTO | P3 |
+| Screenshot to flash on SAVE | P3 |
+| Signal generator and settings on softkeys | P3 |
+| Full height for a lone channel; Invert | After P2 |
+| Saving the Readout preset across power-off | After P2 |
+| Max / Min / Mean | Needs a 0 V reference |
+
+**Rounds**
+
+| Round | Issue | Image | Closes |
+|---|---|---|---|
+| 1 | (to be opened) | (pre-release, to be built) | (date) |
+
 ## Stage ladder
 
 | Next stage | Criterion (checkable) |
