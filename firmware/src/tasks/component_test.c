@@ -231,41 +231,69 @@ static void measure_diode(const int16_t *voltage_samples,
 /* ------------------------------------------------------------------ */
 
 /*
- * Lower bound of each row at 1 mA, and what it comes down for each tenfold
- * of current under 1 mA (volts). A row ends where the next begins.
+ * The one table of the families: for each, the lowest and the highest
+ * forward voltage (volts) that parts of that kind measured at each of
+ * seven currents. {0, 0} where no part of the family was read at that
+ * current. A reading is of a family when it is inside its band at the
+ * current it was taken at, DIODE_BAND_MARGIN allowed, the band's edges
+ * taken on a line in the logarithm of the current between two columns.
+ * Outside every band it is DIODE_FAMILY_UNKNOWN: issue #135 asks for
+ * that, not for the nearest family.
  *
- * The parts behind the rows, each measured on one 2C53T (issue #135 has
- * the table; tests/test_component.c holds every reading), in volts at
- * 1 mA:
+ * How it was measured (issue #135): one FNIRSI 2C53T on stock V1.2.0, its
+ * own generator's sine of 100 Hz and 3 V through a series resistor, CH1
+ * before the resistor and CH2 on the part, against a capture of both
+ * channels on one point. The resistors, each read with a Brymen BM869s:
+ * 330.62 ohm (the Schottkys, the UF4007, the two zeners, the LEDs),
+ * 9.900 kohm (the three LEDs' second reading at 50 uA) and 995.9 ohm (the
+ * 1N4148, 1N4007, 1N5408, 6A6, BC547B and BC517). The records are in
+ * github.com/Metalaria/fnirsi-2c53t-link, sessions/2026-12-01_curve,
+ * 2026-12-02_junctions and 2026-12-14_diodes.
+ *
+ * The parts behind each band, in volts at 1 mA unless said:
  *   Schottky    1N5819 0.215, 1N5817 0.232, BAT85 0.281
- *   silicon     6A6 0.495, UF4007 0.564, 1N5408 0.569, 1N4148 0.623,
- *               BC547B 0.635, 1N4729A 0.692 and 1N4727A 0.721 (zeners,
- *               forward)
- *   double      BC517 with base joined to collector 1.130
- *   LED red     red 1.858, yellow 1.873
- *   LED blue    green 2.481; white 2.817 at 200 uA; blue 2.562 at 500 uA
+ *   silicon     UF4007 0.564, 1N4729A forward 0.692,
+ *               1N4727A forward 0.721, 1N4148 0.623, 1N4007 0.616,
+ *               1N5408 0.569, 6A6 0.495, BC547B with base joined to
+ *               collector 0.635
+ *   double      BC517 (a Darlington) with base joined to collector 1.130
+ *   LED red     red LED 1.858, yellow LED 1.873
+ *   LED blue    green LED 2.481, white LED 2.817 at 200 uA,
+ *               blue LED 2.562 at 500 uA
+ * tests/test_component.c holds every reading and checks that the table is
+ * their envelope.
  *
- * The first four rows come down 0.10 V a tenfold, and with that every
- * reading of those parts from 50 uA to 1 mA is in its row. The last
- * comes down 0.28 V a tenfold: the green LED gains 0.36 V from 50 uA to
- * 1 mA, and with 0.10 V it is in the row under its own at 50, 100 and
- * 200 uA.
- *
- * From 1 to 5 mA the bounds of 1 mA are used. What was measured there
- * stays in its row: four silicon diodes at 2 mA, and at 5 mA the 1N5817
- * (0.324 V), the BAT85 (0.370 V) and the UF4007 (0.647 V). No LED was
- * measured over 1 mA.
- *
- * Not measured, so placed by the row's name only: a germanium diode, an
- * infrared LED, an older (GaP) green LED. A zener of 3 V or 3.6 V read in
- * reverse lands in the LED rows (1N4727A: 2.463 V at 1 mA); it is told
- * from an LED only by reading it the other way too.
+ * What follows from going by what was measured. No germanium diode, no
+ * infrared LED and no orange LED is in the table, so each reads unknown
+ * unless it falls in another's band. One part stands behind "double", and
+ * one LED, the green, was read at 1 mA in the last row. A zener of 3 V or
+ * 3.6 V read in reverse is inside the last row's band at some currents
+ * (1N4727A: 2.463 V at 1 mA); it is told from an LED only by reading it
+ * the other way too.
  */
-static const float diode_row_low[DIODE_FAMILY_COUNT - 1] = {
-    0.12f, 0.42f, 0.85f, 1.45f, 2.30f
+#define DIODE_BAND_CURRENTS   7
+
+static const float diode_band_amps[DIODE_BAND_CURRENTS] = {
+    50e-6f, 100e-6f, 200e-6f, 500e-6f, 1e-3f, 2e-3f, 5e-3f
 };
-static const float diode_row_per_decade[DIODE_FAMILY_COUNT - 1] = {
-    0.10f, 0.10f, 0.10f, 0.10f, 0.28f
+
+/* {lowest, highest} at 50, 100, 200, 500 uA, 1, 2, 5 mA */
+static const float diode_bands[DIODE_FAMILY_COUNT - 1][DIODE_BAND_CURRENTS][2] = {
+    /* schottky */
+    { {0.110f, 0.180f}, {0.129f, 0.204f}, {0.150f, 0.232f}, {0.183f, 0.259f},
+      {0.215f, 0.281f}, {0.263f, 0.308f}, {0.324f, 0.370f} },
+    /* silicon */
+    { {0.373f, 0.596f}, {0.400f, 0.630f}, {0.428f, 0.656f}, {0.464f, 0.695f},
+      {0.495f, 0.721f}, {0.547f, 0.758f}, {0.647f, 0.838f} },
+    /* double */
+    { {0.989f, 0.989f}, {1.024f, 1.024f}, {1.070f, 1.070f}, {1.099f, 1.099f},
+      {1.130f, 1.130f}, {0.000f, 0.000f}, {0.000f, 0.000f} },
+    /* led red */
+    { {1.620f, 1.757f}, {1.703f, 1.793f}, {1.753f, 1.837f}, {1.823f, 1.865f},
+      {1.858f, 1.873f}, {1.910f, 1.928f}, {0.000f, 0.000f} },
+    /* led blue */
+    { {2.126f, 2.572f}, {2.166f, 2.628f}, {2.208f, 2.817f}, {2.417f, 2.562f},
+      {2.481f, 2.481f}, {0.000f, 0.000f}, {0.000f, 0.000f} },
 };
 
 diode_family_t comp_test_diode_family(float vf, float test_amps)
@@ -278,23 +306,38 @@ diode_family_t comp_test_diode_family(float vf, float test_amps)
         return DIODE_FAMILY_UNKNOWN;
     }
 
-    float decades = test_amps < 1e-3f ? log10f(1e-3f / test_amps) : 0.0f;
+    /* A current that is a column of the table is the end of two stretches,
+     * and a family may have been read on one side of it only: try both */
+    for (int k = 0; k < DIODE_BAND_CURRENTS - 1; k++) {
+        float from = diode_band_amps[k];
+        float to = diode_band_amps[k + 1];
+        if (test_amps < from || test_amps > to) {
+            continue;
+        }
+        float along = log10f(test_amps / from) / log10f(to / from);
 
-    diode_family_t family = DIODE_FAMILY_UNKNOWN;
-    for (int row = 0; row < DIODE_FAMILY_COUNT - 1; row++) {
-        if (vf >= diode_row_low[row] - diode_row_per_decade[row] * decades) {
-            family = (diode_family_t)(row + 1);
+        for (int row = 0; row < DIODE_FAMILY_COUNT - 1; row++) {
+            const float *one = diode_bands[row][k];
+            const float *two = diode_bands[row][k + 1];
+            if (one[1] == 0.0f || two[1] == 0.0f) {
+                continue;   /* not read at one end of this stretch */
+            }
+            float low = one[0] + (two[0] - one[0]) * along - DIODE_BAND_MARGIN;
+            float high = one[1] + (two[1] - one[1]) * along + DIODE_BAND_MARGIN;
+            if (vf >= low && vf <= high) {
+                return (diode_family_t)(row + 1);
+            }
         }
     }
-    return family;
+    return DIODE_FAMILY_UNKNOWN;
 }
 
 const char *comp_test_diode_family_name(diode_family_t family)
 {
     switch (family) {
-    case DIODE_FAMILY_SCHOTTKY: return "Schottky/Ge";
+    case DIODE_FAMILY_SCHOTTKY: return "Schottky";
     case DIODE_FAMILY_SILICON:  return "Silicon";
-    case DIODE_FAMILY_DOUBLE:   return "2 junctions/IR";
+    case DIODE_FAMILY_DOUBLE:   return "2 junctions";
     case DIODE_FAMILY_LED_RED:  return "LED red/yellow";
     case DIODE_FAMILY_LED_BLUE: return "LED grn/blu/wht";
     default:                    return "---";

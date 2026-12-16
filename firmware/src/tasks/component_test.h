@@ -43,23 +43,30 @@ typedef struct {
 } comp_test_result_t;
 
 /* Family of a diode or an LED, named from its forward voltage and the
- * current that voltage was read at. Each row has parts behind it, measured
- * on a 2C53T (issue #135); the rows and what was measured for each are in
- * component_test.c. */
+ * current that voltage was read at. A family is the band of voltages that
+ * parts of that kind measured on a 2C53T (issue #135); the table and what
+ * was measured are in component_test.c. A reading outside every band is
+ * DIODE_FAMILY_UNKNOWN: nothing is named by being nearest. */
 typedef enum {
-    DIODE_FAMILY_UNKNOWN = 0,   /* under every row, a short, open, or a current outside the range */
-    DIODE_FAMILY_SCHOTTKY,      /* Schottky or germanium diode */
-    DIODE_FAMILY_SILICON,       /* one silicon junction */
-    DIODE_FAMILY_DOUBLE,        /* two silicon junctions in series, or an infrared LED */
-    DIODE_FAMILY_LED_RED,       /* LED: red, orange, yellow or an older green */
-    DIODE_FAMILY_LED_BLUE,      /* LED: blue, white or a newer green; or a low zener in reverse */
+    DIODE_FAMILY_UNKNOWN = 0,   /* outside every band; a short, open; a current out of range */
+    DIODE_FAMILY_SCHOTTKY,      /* Schottky diode */
+    DIODE_FAMILY_SILICON,       /* one silicon junction: a diode, a zener forward, a transistor's */
+    DIODE_FAMILY_DOUBLE,        /* two silicon junctions in series */
+    DIODE_FAMILY_LED_RED,       /* LED: red or yellow */
+    DIODE_FAMILY_LED_BLUE,      /* LED: green, blue or white (a low zener in reverse reads here too) */
     DIODE_FAMILY_COUNT
 } diode_family_t;
 
-/* Currents the family is told between: the least and the most at which the
- * parts behind the rows were measured. */
+/* Currents the bands were measured between */
 #define DIODE_FAMILY_MIN_AMPS 50e-6f
 #define DIODE_FAMILY_MAX_AMPS 5e-3f
+
+/* Volts a reading may be past a band's edge and still be of the family.
+ * The parts at a band's edges are the parts it is made of, and in the
+ * captures of 2026-12-14 behind the table one sweep going up and coming
+ * down differ by 4 to 8 mV rms: with no margin, the next reading of an
+ * edge part would be unknown as often as not. */
+#define DIODE_BAND_MARGIN     0.02f
 
 /* Initialize component tester */
 void comp_test_init(void);
@@ -85,7 +92,8 @@ const char *comp_test_resistor_bands(float ohms);
 
 /* Family of a diode from its forward voltage (volts, positive) and the
  * current it was read at (amperes). DIODE_FAMILY_UNKNOWN for a voltage
- * measure_diode() calls a short or open, and for a current outside
+ * outside every measured band at that current, for one measure_diode()
+ * calls a short or open, and for a current outside
  * DIODE_FAMILY_MIN_AMPS..DIODE_FAMILY_MAX_AMPS. Pure: no state, no hardware. */
 diode_family_t comp_test_diode_family(float vf, float test_amps);
 

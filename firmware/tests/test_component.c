@@ -332,14 +332,13 @@ static void test_capacitor(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Test 10: every part measured on a 2C53T is in the row of its kind   */
+/* Test 10: every part measured on a 2C53T is in the band of its kind  */
 /* ------------------------------------------------------------------ */
 
-/* Volts across each part at each current, as measured on one unit: the
- * table of issue #135, and the 1N4148, 1N5408, 6A6, BC547B, BC517 and BC516
- * of earlier captures of the same kind (fnirsi-2c53t-link,
- * sessions/2026-12-02_junctions and 2026-12-11_transistors). 0 where there
- * is no reading at that current. */
+/* Volts across each part at each current, read from the records of
+ * github.com/Metalaria/fnirsi-2c53t-link (issue #135): one 2C53T, its
+ * generator through 330.62 ohm, 9.900 kohm or 995.9 ohm, each resistor
+ * read with a Brymen BM869s. 0 where the sweep does not reach the current. */
 typedef struct {
     const char *part;
     diode_family_t family;
@@ -351,35 +350,36 @@ static const float measured_amps[7] = {
 };
 
 static const measured_part_t measured_parts[] = {
-    {"1N5819",           DIODE_FAMILY_SCHOTTKY, {0.110f, 0.129f, 0.150f, 0.183f, 0.215f, 0, 0}},
-    {"1N5817",           DIODE_FAMILY_SCHOTTKY, {0.118f, 0.144f, 0.168f, 0.203f, 0.232f, 0.263f, 0.324f}},
-    {"BAT85",            DIODE_FAMILY_SCHOTTKY, {0.180f, 0.204f, 0.232f, 0.259f, 0.281f, 0.308f, 0.370f}},
-    {"UF4007",           DIODE_FAMILY_SILICON,  {0.406f, 0.432f, 0.469f, 0.527f, 0.564f, 0.596f, 0.647f}},
-    {"1N4729A forward",  DIODE_FAMILY_SILICON,  {0.596f, 0.630f, 0.646f, 0.659f, 0.692f, 0, 0}},
-    {"1N4727A forward",  DIODE_FAMILY_SILICON,  {0.455f, 0.613f, 0.656f, 0.695f, 0.721f, 0, 0}},
-    {"1N4148",           DIODE_FAMILY_SILICON,  {0, 0.469f, 0, 0.575f, 0.623f, 0.637f, 0}},
-    {"1N5408",           DIODE_FAMILY_SILICON,  {0, 0.444f, 0, 0.514f, 0.569f, 0.628f, 0}},
-    {"6A6",              DIODE_FAMILY_SILICON,  {0, 0.400f, 0, 0.464f, 0.495f, 0.547f, 0}},
-    {"BC547B, B to C",   DIODE_FAMILY_SILICON,  {0, 0.609f, 0, 0.631f, 0.635f, 0.650f, 0}},
-    {"BC517, B to C",    DIODE_FAMILY_DOUBLE,   {0, 1.024f, 0, 1.099f, 1.130f, 0, 0}},
-    {"BC517, B-E alone", DIODE_FAMILY_DOUBLE,   {0, 0, 0, 1.273f, 0, 0, 0}},
-    {"BC516, E-B alone", DIODE_FAMILY_DOUBLE,   {0, 0, 0, 1.257f, 0, 0, 0}},
-    {"red LED",          DIODE_FAMILY_LED_RED,  {1.620f, 1.703f, 1.753f, 1.823f, 1.858f, 0, 0}},
-    {"yellow LED",       DIODE_FAMILY_LED_RED,  {1.757f, 1.793f, 1.837f, 1.865f, 1.873f, 0, 0}},
-    {"green LED",        DIODE_FAMILY_LED_BLUE, {2.126f, 2.166f, 2.208f, 2.417f, 2.481f, 0, 0}},
-    {"green LED, 9k9",   DIODE_FAMILY_LED_BLUE, {2.152f, 0, 0, 0, 0, 0, 0}},
-    {"white LED",        DIODE_FAMILY_LED_BLUE, {2.572f, 2.628f, 2.817f, 0, 0, 0, 0}},
-    {"white LED, 9k9",   DIODE_FAMILY_LED_BLUE, {2.504f, 0, 0, 0, 0, 0, 0}},
-    {"blue LED",         DIODE_FAMILY_LED_BLUE, {2.443f, 2.466f, 2.489f, 2.562f, 0, 0, 0}},
-    {"blue LED, 9k9",    DIODE_FAMILY_LED_BLUE, {2.430f, 0, 0, 0, 0, 0, 0}},
+    {"1N5819",                 DIODE_FAMILY_SCHOTTKY,  {0.110f, 0.129f, 0.150f, 0.183f, 0.215f, 0.265f, 0.363f}},
+    {"1N5817",                 DIODE_FAMILY_SCHOTTKY,  {0.118f, 0.144f, 0.168f, 0.203f, 0.232f, 0.263f, 0.324f}},
+    {"BAT85",                  DIODE_FAMILY_SCHOTTKY,  {0.180f, 0.204f, 0.232f, 0.259f, 0.281f, 0.308f, 0.370f}},
+    {"UF4007",                 DIODE_FAMILY_SILICON,   {0.406f, 0.432f, 0.469f, 0.527f, 0.564f, 0.596f, 0.647f}},
+    {"1N4729A forward",        DIODE_FAMILY_SILICON,   {0.596f, 0.630f, 0.646f, 0.659f, 0.692f, 0.726f, 0.786f}},
+    {"1N4727A forward",        DIODE_FAMILY_SILICON,   {0.455f, 0.613f, 0.656f, 0.695f, 0.721f, 0.758f, 0.838f}},
+    {"1N4148",                 DIODE_FAMILY_SILICON,   {0.437f, 0.469f, 0.492f, 0.575f, 0.623f, 0.637f, 0}},
+    {"1N4007",                 DIODE_FAMILY_SILICON,   {0.447f, 0.466f, 0.492f, 0.562f, 0.616f, 0.630f, 0}},
+    {"1N5408",                 DIODE_FAMILY_SILICON,   {0.412f, 0.444f, 0.472f, 0.514f, 0.569f, 0.628f, 0}},
+    {"6A6",                    DIODE_FAMILY_SILICON,   {0.373f, 0.400f, 0.428f, 0.464f, 0.495f, 0.547f, 0}},
+    {"BC547B, B joined to C",  DIODE_FAMILY_SILICON,   {0.579f, 0.609f, 0.620f, 0.631f, 0.635f, 0.650f, 0}},
+    {"BC517, B joined to C",   DIODE_FAMILY_DOUBLE,    {0.989f, 1.024f, 1.070f, 1.099f, 1.130f, 0, 0}},
+    {"red LED",                DIODE_FAMILY_LED_RED,   {1.620f, 1.703f, 1.753f, 1.823f, 1.858f, 1.910f, 0}},
+    {"yellow LED",             DIODE_FAMILY_LED_RED,   {1.757f, 1.793f, 1.837f, 1.865f, 1.873f, 1.928f, 0}},
+    {"green LED",              DIODE_FAMILY_LED_BLUE,  {2.126f, 2.166f, 2.208f, 2.417f, 2.481f, 0, 0}},
+    {"green LED, 9.9 kohm",    DIODE_FAMILY_LED_BLUE,  {2.152f, 0, 0, 0, 0, 0, 0}},
+    {"white LED",              DIODE_FAMILY_LED_BLUE,  {2.572f, 2.628f, 2.817f, 0, 0, 0, 0}},
+    {"white LED, 9.9 kohm",    DIODE_FAMILY_LED_BLUE,  {2.504f, 0, 0, 0, 0, 0, 0}},
+    {"blue LED",               DIODE_FAMILY_LED_BLUE,  {2.443f, 2.466f, 2.489f, 2.562f, 0, 0, 0}},
+    {"blue LED, 9.9 kohm",     DIODE_FAMILY_LED_BLUE,  {2.430f, 0, 0, 0, 0, 0, 0}},
 };
+
+#define MEASURED_PARTS (sizeof(measured_parts) / sizeof(measured_parts[0]))
 
 static void test_diode_family_measured_parts(void)
 {
-    TEST("Diode family: 21 measured parts, each in its row at every current");
+    TEST("Diode family: 20 measured parts, each in its band at every current");
 
     int readings = 0;
-    for (size_t p = 0; p < sizeof(measured_parts) / sizeof(measured_parts[0]); p++) {
+    for (size_t p = 0; p < MEASURED_PARTS; p++) {
         for (int k = 0; k < 7; k++) {
             float vf = measured_parts[p].vf[k];
             if (vf == 0.0f) continue;
@@ -394,51 +394,111 @@ static void test_diode_family_measured_parts(void)
             }
         }
     }
-    ASSERT(readings == 82, "the table should hold 82 readings");
+    ASSERT(readings == 104, "the table should hold 104 readings");
     PASS();
 }
 
 /* ------------------------------------------------------------------ */
-/* Test 11: the bounds, and how they come down with the current        */
+/* Test 11: the bands are the envelope of those readings, no wider     */
 /* ------------------------------------------------------------------ */
-static void test_diode_family_bounds(void)
+static void test_diode_family_bands_are_the_envelope(void)
 {
-    TEST("Diode family: bounds at 1 mA, at 100 uA and from 1 to 5 mA");
+    TEST("Diode family: each band ends where its parts do, margin allowed");
 
-    /* At 1 mA: 0.12, 0.42, 0.85, 1.45 and 2.30 V */
-    ASSERT(comp_test_diode_family(0.11f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "0.11 V at 1 mA is under every row");
-    ASSERT(comp_test_diode_family(0.13f, 1e-3f) == DIODE_FAMILY_SCHOTTKY, "0.13 V at 1 mA");
-    ASSERT(comp_test_diode_family(0.41f, 1e-3f) == DIODE_FAMILY_SCHOTTKY, "0.41 V at 1 mA");
-    ASSERT(comp_test_diode_family(0.43f, 1e-3f) == DIODE_FAMILY_SILICON, "0.43 V at 1 mA");
-    ASSERT(comp_test_diode_family(0.84f, 1e-3f) == DIODE_FAMILY_SILICON, "0.84 V at 1 mA");
-    ASSERT(comp_test_diode_family(0.86f, 1e-3f) == DIODE_FAMILY_DOUBLE, "0.86 V at 1 mA");
-    ASSERT(comp_test_diode_family(1.44f, 1e-3f) == DIODE_FAMILY_DOUBLE, "1.44 V at 1 mA");
-    ASSERT(comp_test_diode_family(1.46f, 1e-3f) == DIODE_FAMILY_LED_RED, "1.46 V at 1 mA");
-    ASSERT(comp_test_diode_family(2.29f, 1e-3f) == DIODE_FAMILY_LED_RED, "2.29 V at 1 mA");
-    ASSERT(comp_test_diode_family(2.31f, 1e-3f) == DIODE_FAMILY_LED_BLUE, "2.31 V at 1 mA");
-
-    /* A tenfold under: 0.02, 0.32, 0.75, 1.35 and, for the last, 2.02 V */
-    ASSERT(comp_test_diode_family(0.015f, 100e-6f) == DIODE_FAMILY_UNKNOWN, "0.015 V at 100 uA is under every row");
-    ASSERT(comp_test_diode_family(0.025f, 100e-6f) == DIODE_FAMILY_SCHOTTKY, "0.025 V at 100 uA");
-    ASSERT(comp_test_diode_family(0.31f, 100e-6f) == DIODE_FAMILY_SCHOTTKY, "0.31 V at 100 uA");
-    ASSERT(comp_test_diode_family(0.33f, 100e-6f) == DIODE_FAMILY_SILICON, "0.33 V at 100 uA");
-    ASSERT(comp_test_diode_family(0.74f, 100e-6f) == DIODE_FAMILY_SILICON, "0.74 V at 100 uA");
-    ASSERT(comp_test_diode_family(0.76f, 100e-6f) == DIODE_FAMILY_DOUBLE, "0.76 V at 100 uA");
-    ASSERT(comp_test_diode_family(1.34f, 100e-6f) == DIODE_FAMILY_DOUBLE, "1.34 V at 100 uA");
-    ASSERT(comp_test_diode_family(1.36f, 100e-6f) == DIODE_FAMILY_LED_RED, "1.36 V at 100 uA");
-    ASSERT(comp_test_diode_family(2.01f, 100e-6f) == DIODE_FAMILY_LED_RED, "2.01 V at 100 uA");
-    ASSERT(comp_test_diode_family(2.03f, 100e-6f) == DIODE_FAMILY_LED_BLUE, "2.03 V at 100 uA");
-
-    /* From 1 to 5 mA the bounds are the ones of 1 mA */
-    ASSERT(comp_test_diode_family(0.41f, 5e-3f) == DIODE_FAMILY_SCHOTTKY, "0.41 V at 5 mA");
-    ASSERT(comp_test_diode_family(0.43f, 5e-3f) == DIODE_FAMILY_SILICON, "0.43 V at 5 mA");
-    ASSERT(comp_test_diode_family(2.29f, 2e-3f) == DIODE_FAMILY_LED_RED, "2.29 V at 2 mA");
-    ASSERT(comp_test_diode_family(2.31f, 2e-3f) == DIODE_FAMILY_LED_BLUE, "2.31 V at 2 mA");
+    for (int family = DIODE_FAMILY_SCHOTTKY; family < DIODE_FAMILY_COUNT; family++) {
+        for (int k = 0; k < 7; k++) {
+            float low = 0.0f, high = 0.0f;
+            for (size_t p = 0; p < MEASURED_PARTS; p++) {
+                float vf = measured_parts[p].vf[k];
+                if ((int)measured_parts[p].family != family || vf == 0.0f) continue;
+                if (high == 0.0f || vf < low) low = vf;
+                if (vf > high) high = vf;
+            }
+            char msg[96];
+            snprintf(msg, sizeof(msg), "%s at %.0f uA, band %.3f to %.3f V",
+                     comp_test_diode_family_name((diode_family_t)family), (double)(measured_amps[k] * 1e6f), (double)low, (double)high);
+            if (high == 0.0f) {
+                /* no part of the family at this current: nothing at all is of it there */
+                for (float vf = 0.05f; vf < 3.5f; vf += 0.01f) {
+                    ASSERT((int)comp_test_diode_family(vf, measured_amps[k]) != family, msg);
+                }
+                continue;
+            }
+            ASSERT((int)comp_test_diode_family(low - DIODE_BAND_MARGIN + 0.004f, measured_amps[k]) == family, msg);
+            ASSERT((int)comp_test_diode_family(high + DIODE_BAND_MARGIN - 0.004f, measured_amps[k]) == family, msg);
+            ASSERT(comp_test_diode_family(low - DIODE_BAND_MARGIN - 0.004f, measured_amps[k]) == DIODE_FAMILY_UNKNOWN, msg);
+            ASSERT(comp_test_diode_family(high + DIODE_BAND_MARGIN + 0.004f, measured_amps[k]) == DIODE_FAMILY_UNKNOWN, msg);
+        }
+    }
     PASS();
 }
 
 /* ------------------------------------------------------------------ */
-/* Test 12: what it does not name                                      */
+/* Test 12: between the bands, and past them, nothing is named         */
+/* ------------------------------------------------------------------ */
+static void test_diode_family_unknown_between_bands(void)
+{
+    TEST("Diode family: unknown between two bands, not the nearest family");
+
+    /* At 1 mA the bands are 0.215-0.281, 0.495-0.721, 1.130, 1.858-1.873 and 2.481 V */
+    ASSERT(comp_test_diode_family(0.15f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "0.15 V at 1 mA, under the Schottkys");
+    ASSERT(comp_test_diode_family(0.32f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "0.32 V at 1 mA, 0.04 V over the Schottkys");
+    ASSERT(comp_test_diode_family(0.40f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "0.40 V at 1 mA, between Schottky and silicon");
+    ASSERT(comp_test_diode_family(0.46f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "0.46 V at 1 mA, 0.035 V under silicon");
+    ASSERT(comp_test_diode_family(0.90f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "0.90 V at 1 mA, between silicon and two junctions");
+    ASSERT(comp_test_diode_family(1.50f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "1.50 V at 1 mA, between two junctions and LEDs");
+    ASSERT(comp_test_diode_family(1.80f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "1.80 V at 1 mA, 0.06 V under the red LED");
+    ASSERT(comp_test_diode_family(2.10f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "2.10 V at 1 mA, between the two rows of LEDs");
+    ASSERT(comp_test_diode_family(2.70f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "2.70 V at 1 mA, over the green LED");
+    ASSERT(comp_test_diode_family(4.00f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "4.00 V at 1 mA");
+
+    /* A family that was not read at a current is not named there */
+    ASSERT(comp_test_diode_family(2.60f, 2e-3f) == DIODE_FAMILY_UNKNOWN, "no LED of the last row was read at 2 mA");
+    ASSERT(comp_test_diode_family(2.50f, 1.5e-3f) == DIODE_FAMILY_UNKNOWN, "nor between 1 and 2 mA");
+    ASSERT(comp_test_diode_family(1.15f, 2e-3f) == DIODE_FAMILY_UNKNOWN, "two junctions were not read at 2 mA");
+    ASSERT(comp_test_diode_family(1.95f, 5e-3f) == DIODE_FAMILY_UNKNOWN, "no LED was read at 5 mA");
+    ASSERT(comp_test_diode_family(2.481f, 1e-3f) == DIODE_FAMILY_LED_BLUE, "the green LED's own 1 mA, the last column of its row");
+    ASSERT(comp_test_diode_family(0.70f, 5e-3f) == DIODE_FAMILY_SILICON, "silicon was read at 5 mA: 0.647 to 0.838 V");
+
+    /* Past a family's last column no voltage at all is of it: between 1 and
+     * 2 mA nothing is two junctions or of the last row, and between 2 and
+     * 5 mA nothing is an LED */
+    for (float vf = 0.02f; vf < 4.0f; vf += 0.005f) {
+        diode_family_t at_1m5 = comp_test_diode_family(vf, 1.5e-3f);
+        diode_family_t at_3m = comp_test_diode_family(vf, 3e-3f);
+        ASSERT(at_1m5 != DIODE_FAMILY_DOUBLE && at_1m5 != DIODE_FAMILY_LED_BLUE, "at 1.5 mA");
+        ASSERT(at_3m != DIODE_FAMILY_DOUBLE && at_3m != DIODE_FAMILY_LED_RED && at_3m != DIODE_FAMILY_LED_BLUE, "at 3 mA");
+    }
+    ASSERT(comp_test_diode_family(1.92f, 1.5e-3f) == DIODE_FAMILY_LED_RED, "the red row is read to 2 mA");
+    PASS();
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 13: between two columns the band's edges are on a line         */
+/* ------------------------------------------------------------------ */
+static void test_diode_family_between_columns(void)
+{
+    TEST("Diode family: between 100 and 200 uA the edges are half way");
+
+    /* Schottky: 0.129-0.204 V at 100 uA, 0.150-0.232 V at 200 uA. At their
+     * geometric mean, 141.4 uA, the band is 0.1395 to 0.218 V. */
+    float amps = 141.42e-6f;
+    ASSERT(comp_test_diode_family(0.1395f - DIODE_BAND_MARGIN + 0.004f, amps) == DIODE_FAMILY_SCHOTTKY, "just inside the low edge");
+    ASSERT(comp_test_diode_family(0.1395f - DIODE_BAND_MARGIN - 0.004f, amps) == DIODE_FAMILY_UNKNOWN, "just under it");
+    ASSERT(comp_test_diode_family(0.2180f + DIODE_BAND_MARGIN - 0.004f, amps) == DIODE_FAMILY_SCHOTTKY, "just inside the high edge");
+    ASSERT(comp_test_diode_family(0.2180f + DIODE_BAND_MARGIN + 0.004f, amps) == DIODE_FAMILY_UNKNOWN, "just over it");
+
+    /* The last row's low edge is 2.208 V at 200 uA and 2.417 V at 500 uA. At
+     * 316.2 uA, half way in the logarithm, it is 2.3125 V; half way in the
+     * current itself would be 350 uA. */
+    amps = 316.23e-6f;
+    ASSERT(comp_test_diode_family(2.3125f - DIODE_BAND_MARGIN + 0.004f, amps) == DIODE_FAMILY_LED_BLUE, "just inside, at 316 uA");
+    ASSERT(comp_test_diode_family(2.3125f - DIODE_BAND_MARGIN - 0.004f, amps) == DIODE_FAMILY_UNKNOWN, "just under, at 316 uA");
+    PASS();
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 14: what it does not name at all                               */
 /* ------------------------------------------------------------------ */
 static void test_diode_family_unknown(void)
 {
@@ -448,28 +508,38 @@ static void test_diode_family_unknown(void)
     ASSERT(comp_test_diode_family(0.0f, 50e-6f) == DIODE_FAMILY_UNKNOWN, "0 V at 50 uA");
     ASSERT(comp_test_diode_family(-0.65f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "a negative voltage");
     ASSERT(comp_test_diode_family(5.1f, 1e-3f) == DIODE_FAMILY_UNKNOWN, "what measure_diode calls open");
-    ASSERT(comp_test_diode_family(0.65f, 49e-6f) == DIODE_FAMILY_UNKNOWN, "under 50 uA");
-    ASSERT(comp_test_diode_family(0.65f, 5.1e-3f) == DIODE_FAMILY_UNKNOWN, "over 5 mA");
+    ASSERT(comp_test_diode_family(0.60f, 49e-6f) == DIODE_FAMILY_UNKNOWN, "under 50 uA");
+    ASSERT(comp_test_diode_family(0.70f, 5.1e-3f) == DIODE_FAMILY_UNKNOWN, "over 5 mA");
     ASSERT(comp_test_diode_family(0.65f, 0.0f) == DIODE_FAMILY_UNKNOWN, "no current");
     ASSERT(comp_test_diode_family(0.65f, -1e-3f) == DIODE_FAMILY_UNKNOWN, "a negative current");
     ASSERT(comp_test_diode_family(NAN, 1e-3f) == DIODE_FAMILY_UNKNOWN, "NaN volts");
     ASSERT(comp_test_diode_family(0.65f, NAN) == DIODE_FAMILY_UNKNOWN, "NaN amperes");
-    ASSERT(comp_test_diode_family(0.65f, DIODE_FAMILY_MIN_AMPS) == DIODE_FAMILY_SILICON, "50 uA itself");
-    ASSERT(comp_test_diode_family(0.65f, DIODE_FAMILY_MAX_AMPS) == DIODE_FAMILY_SILICON, "5 mA itself");
+    ASSERT(comp_test_diode_family(0.50f, DIODE_FAMILY_MIN_AMPS) == DIODE_FAMILY_SILICON, "50 uA itself");
+    ASSERT(comp_test_diode_family(0.70f, DIODE_FAMILY_MAX_AMPS) == DIODE_FAMILY_SILICON, "5 mA itself");
     PASS();
 }
 
 /* ------------------------------------------------------------------ */
-/* Test 13: a low zener read in reverse is not told from an LED        */
+/* Test 15: a low zener read in reverse                                */
 /* ------------------------------------------------------------------ */
 static void test_diode_family_zener_reversed(void)
 {
-    TEST("Diode family: 3 V and 3.6 V zeners in reverse land in the LED rows");
+    TEST("Diode family: 3 V and 3.6 V zeners in reverse, current by current");
 
-    /* 1N4727A (3 V) in reverse: 2.463 V at 1 mA, the green LED 2.481 V */
-    ASSERT(comp_test_diode_family(2.463f, 1e-3f) == DIODE_FAMILY_LED_BLUE, "1N4727A reversed at 1 mA");
-    /* 1N4729A (3.6 V) in reverse: 2.527 V at 500 uA, the sweep's last */
-    ASSERT(comp_test_diode_family(2.527f, 500e-6f) == DIODE_FAMILY_LED_BLUE, "1N4729A reversed at 500 uA");
+    /* A 1N4727A (3 V) and a 1N4729A (3.6 V) in reverse, as measured. They
+     * are in no band at most currents and in the last row's at three. */
+    static const float z27[5] = {1.105f, 1.477f, 1.905f, 2.146f, 2.463f};      /* 50 uA to 1 mA */
+    static const float z29[4] = {1.970f, 2.072f, 2.221f, 2.527f};              /* 50 to 500 uA */
+    static const diode_family_t want27[5] = {DIODE_FAMILY_UNKNOWN, DIODE_FAMILY_UNKNOWN, DIODE_FAMILY_UNKNOWN,
+                                             DIODE_FAMILY_UNKNOWN, DIODE_FAMILY_LED_BLUE};
+    static const diode_family_t want29[4] = {DIODE_FAMILY_UNKNOWN, DIODE_FAMILY_UNKNOWN, DIODE_FAMILY_LED_BLUE,
+                                             DIODE_FAMILY_LED_BLUE};
+    for (int k = 0; k < 5; k++) {
+        ASSERT(comp_test_diode_family(z27[k], measured_amps[k]) == want27[k], "1N4727A reversed");
+    }
+    for (int k = 0; k < 4; k++) {
+        ASSERT(comp_test_diode_family(z29[k], measured_amps[k]) == want29[k], "1N4729A reversed");
+    }
     /* The same two, forward, are silicon junctions: that is what tells them */
     ASSERT(comp_test_diode_family(0.721f, 1e-3f) == DIODE_FAMILY_SILICON, "1N4727A forward");
     ASSERT(comp_test_diode_family(0.659f, 500e-6f) == DIODE_FAMILY_SILICON, "1N4729A forward");
@@ -477,6 +547,7 @@ static void test_diode_family_zener_reversed(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Test 16: a name for every family                                    */
 /* Test 14: a name for every family                                    */
 /* ------------------------------------------------------------------ */
 static void test_diode_family_names(void)
@@ -513,7 +584,9 @@ int main(void)
     test_color_bands();
     test_capacitor();
     test_diode_family_measured_parts();
-    test_diode_family_bounds();
+    test_diode_family_bands_are_the_envelope();
+    test_diode_family_unknown_between_bands();
+    test_diode_family_between_columns();
     test_diode_family_unknown();
     test_diode_family_zener_reversed();
     test_diode_family_names();
