@@ -19,7 +19,7 @@ one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
   apicula 0.32), and the differential-fuzzing methodology overview.
 - `docs/02-methodology.md` — how the oracle campaigns work (one variable at
   a time, twin designs, bit-level diffs).
-- `docs/06-progress-log.md` — **the full honest record, M0–M49**: every
+- `docs/06-progress-log.md` — **the full honest record, M0–M54**: every
   finding, every falsified hypothesis, every method trap, with repro commands.
 - `docs/07-architecture-headroom.md` — utilization, spatial layout, the
   four-independent-channels dataflow finding, dual-bitstream model.
@@ -46,12 +46,14 @@ one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
   decoded stock FSM, trace-verified) and *functional clean-room modules*
   (protocol / router / window — same wire behavior, free architecture, with
   epistemic tags [F]/[H]/[A] marking fact vs hypothesis vs modeling choice);
-  plus the `s2_core_top` integration. Stock-cell lineage lives in each file's
+  plus the `s2_core_top` integration and the S3 capture front end
+  (`adc_front.v` — DDR pad sampling to 18-bit BSRAM words, functional). Stock-cell lineage lives in each file's
   header comments; `rtl/README.md` documents design decisions and what is
   deliberately *not* claimed.
 - `tb/` — runnable acceptance tests (see `tb/README.md` for standalone
-  commands): stock-trace replay, protocol conformance, end-to-end pipeline.
-  Includes the small behavioral trace projection so the replay test needs no
+  commands): stock-trace replay, protocol conformance, end-to-end pipeline,
+  capture front end. Includes the small behavioral trace projection and the
+  gate-sim-derived golden vectors (`tb/golden/`) so every test runs without
   workspace artifacts.
 
 ## What is deliberately NOT here
@@ -109,9 +111,20 @@ netlist trace); a functional protocol layer (CSN framing, byte assembly),
 exchange router, and epistemically-tagged behavioral window model follow
 (`rtl/`, acceptance-tested in `tb/` — all runnable standalone); the composed
 core synthesizes end-to-end to a packed bitstream on the open toolchain at
-~5% die utilization (`s2_core_top`). What remains before a capture-path story:
-semantic decode of the arm-write addresses (open on both RE sides — see the
-traps list), the TX/readback direction, and bench validation. Highlights still
+~5% die utilization (`s2_core_top`). **M50–M54 — the capture path (stage S3)**:
+the 15 DDR inputs (8 CH1, 7 CH2) and the four BSRAM write ports are mapped at
+fuse level (scope buffers 0/3 write on the ADC-capture clock, buffers 1/2 on a
+separate global); the August gate-level capture simulations were recovered
+and rerun bit-identical; CH2's write enable was decoded (it shares CH1's run
+flop, with its own inhibit) and CH2 captured in simulation for the first
+time; both channels' bit layouts are solved; slot-level tracing rebuilds the
+CH1 buffer byte for byte and explains, with one aliasing law, three older
+"mysteries" that were artifacts of sampling a 2-cycle lane on every second
+edge. `rtl/adc_front.v` reproduces the CH2 golden vector with zero mismatches.
+What remains: the CH2 bottom lane, four CH1 bits that need a parity-breaking
+stimulus, the window CDC composition, the semantic decode of the arm-write
+addresses (open on both RE sides), the TX/readback direction (S4), and bench
+validation. Highlights still
 standing: receiver FSM decoded + edge-verified; clock tree decoded; BSRAM
-subsystem mapped. The plan lives in `docs/09-custom-bitstream-plan.md` —
+subsystem mapped; capture path traced to the bit. The plan lives in `docs/09-custom-bitstream-plan.md` —
 stages S0 (bench verification; prediction sheet ready) through S6.

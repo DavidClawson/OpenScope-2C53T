@@ -307,6 +307,7 @@ endmodule
                                     for q in ARM_FLOP_QS)
         f.write(f"""
   integer k, nw, capns, rb, nrd;
+  reg force_done;
   reg [1023:0] wstr; reg [15:0] wlist [0:15];
   reg [7:0] rxb; reg [7:0] rop;
   integer fout;
@@ -349,6 +350,20 @@ endmodule
       force dut.R13C3_Q2 = 1'b0;
       $display("[force_run] CH1 run=1 done=0 forced");
     end
+    // M51: CH2 CEA gate decoded = R13C4_Q2 & ~R6C17_Q0 — SAME run flop as
+    // CH1, separate inhibit flop DFFPE:R6C17_DFFE_0 (GB20/capture domain,
+    // preset via routed X05); gate LUT R11C17_LUT4_1 INIT 0x0f00 under
+    // idx=I0+2I1+4I2+8I3 with I0=I1=VCC. force_ch2 opens CH2 like force_run
+    // opens CH1; semantic label (done? busy?) stays [H] until proven.
+    if ($test$plusargs("force_ch2")) begin
+      force dut.R6C17_Q0 = 1'b0;
+      $display("[force_ch2] CH2 inhibit flop R6C17_Q0 forced LOW");
+    end
+    // M52: floating-lane liveness probes — static analysis says CH1.DIA17 and
+    // CH2.DIA7/16/17 terminate at undriven stub nets (R10C3_F0 / R1C20_Q4,Q5 /
+    // R10C18_F0), yet the Aug CH1 dump shows bit17 as clean constant 0 while
+    // CH2 shows z. This monitor captures what the SIM actually resolves.
+    force_done = 1;                 // M54: slot-tracer anchor (post-force)
     report("W2-postwrites");
     for (k=0;k<8;k=k+1) begin
       #(capns/8);
@@ -377,6 +392,49 @@ endmodule
       report("W4-postread");
     end
     $finish;
+  end
+
+  // M52 lane-liveness monitor (module-level, parallel to main sequence)
+  initial begin : lanemon
+    integer lt;
+    lt = 0;
+    #45000;
+    while (lt < 6) begin
+      #40000;
+      $display("[lanes t+%0dus] CH1: F0=%b D3=%b pin17=%b | CH2: Q4=%b Q5=%b pin7=%b pin16=%b pin17=%b D3=%b F0src=%b | M52: p4=%b p5=%b p6=%b iddrQ(R5C20A)=%b%b iddrQ(R3C20B)=%b%b",
+               45 + lt * 40, dut.R10C3_F0, dut.R10C3_D3, dut.BSRAM_0.DIA17,
+               dut.R1C20_Q4, dut.R1C20_Q5, dut.BSRAM_3.DIA7, dut.BSRAM_3.DIA16,
+               dut.BSRAM_3.DIA17, dut.R10C18_D3, dut.R10C17_BSRAMDO6F0,
+               dut.BSRAM_3.DIA4, dut.BSRAM_3.DIA5, dut.BSRAM_3.DIA6,
+               dut.R5C20_F4, dut.R5C20_F5, dut.R3C20_Q4, dut.R3C20_Q5);
+      lt = lt + 1;
+    end
+  end
+
+  // M54 slot tracer: +trace_slots logs every posedge during the CH1 write
+  // window — sample timeline (lidx/lcur/rcur) beside BSRAM_0 write-port
+  // state and ALL 16 left-edge IDDRC Q outputs, enabling offline per-bit
+  // latency/pad attribution (the pair-jump question from M53a/M53b).
+  initial begin : slotlog
+    integer sl;
+    if ($test$plusargs("trace_slots")) begin
+      sl = 0;
+      // anchor: main sequence sets force_done AFTER all forces land.
+      // (An earlier flop-value anchor misfired at t=76ns: the natural
+      //  pre-force state already reads (1,0) — filed as an observation.)
+      wait (force_done === 1'b1);
+      repeat (4) @(posedge clk);         // one clean write period settle
+      while (sl < 4000) begin
+        @(posedge clk); #1;
+        $display("[slot %0d] t=%0t lidx=%0d lcur=%02x rcur=%02x cea0=%b ada=%04h dia=%05x | q=r6:%b%b%b%b r11:%b%b%b%b r15:%b%b%b%b r17:%b%b%b%b",
+                 sl, $time, lidx, lcur, rcur, cea0w, ada0w, dia0w,
+                 dut.R6C1_F4, dut.R6C1_F5, dut.R6C1_Q4, dut.R6C1_Q5,
+                 dut.R11C1_F4, dut.R11C1_F5, dut.R11C1_Q4, dut.R11C1_Q5,
+                 dut.R15C1_F4, dut.R15C1_F5, dut.R15C1_Q4, dut.R15C1_Q5,
+                 dut.R17C1_F4, dut.R17C1_F5, dut.R17C1_Q4, dut.R17C1_Q5);
+        sl = sl + 1;
+      end
+    end
   end
 endmodule
 """)
@@ -418,8 +476,13 @@ def check():
             print(f"bsram{i}.hex missing (run first)")
             continue
         mem = _load_hex(p)
+        # M51 fix: silent-drop of z/x entries HIDES floating data lanes (the
+        # first CH2 capture looked "empty" while 256 words were actually
+        # written with Z-laden bits). Count and report them explicitly.
+        n_zx = sum(1 for v in mem if v is None)
         nz = [(a, v) for a, v in enumerate(mem) if v]
-        print(f"\nBSRAM_{i}: {len(nz)} nonzero words / {len(mem)}")
+        print(f"\nBSRAM_{i}: {len(nz)} nonzero words / {len(mem)}"
+              + (f"  [+{n_zx} words containing x/z — FLOATING LANES]" if n_zx else ""))
         if not nz:
             continue
         lo, hi = nz[0][0], nz[-1][0]

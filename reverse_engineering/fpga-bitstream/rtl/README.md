@@ -24,6 +24,12 @@ rtl/s2_core_top.v          S2 integration top: protocol -> router -> window as
                           one design (dual clock pins, minimal observability);
                           receiver deliberately NOT instantiated until the LW
                           merge question has evidence (header documents why).
+rtl/adc_front.v           S3 capture front end: behavioral DDR sampler
+                          ( IDDRC-semantics mirror) + portable assembly core;
+                          channel wrappers pin the two verified layouts
+                          (CH1 8 pads BASE_B=8, CH2 7 pads BASE_B=9); hole
+                          policy from M52 truth tables; acceptance PASS 16/16
+                          incl. 0-mismatch golden-file cross-validation (M53b).
 tb/tb_m28_replay.v        acceptance test: replays the canonical stock trace
                           (work/stock/m28_trace.log via tools/m46_gen_vectors.py)
                           and demands EXACT 14-bit state equality on every edge.

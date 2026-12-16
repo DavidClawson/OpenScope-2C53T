@@ -3317,3 +3317,434 @@ matters); three smoke .fs files verified distinct-by-md5 though identical in
 size (597,906 B — frame-structure artifact at this scale, logged unproven).
 
 Repro: scripts/run_s2_syn.sh s2core (or `all` for the full trio).
+
+### M49 addendum (2026-12-10 night): community sync pushed (OpenScope main 7a99837)
+M46-M49 published: rtl/ (faithful receiver + functional protocol/router/window
++ s2_core_top), tb/ standalone-runnable suite (+ behavioral trace projection
+with provenance note; verified running from the public tree pre-commit),
+docs 06/09 through M49, tools m46/m47, devlog part four "The ghost bus and
+the new core" (index row added), fpga-bitstream README status carries the
+RTL-era summary with faithful-vs-clean-room wording kept precise. Link check
+clean. Internal fpga repo remains the working tree; osc main = publication.
+
+## 2026-12-10 (night, cont. 4) — M50 kickoff: S3 capture-path inventory — the write-clock split is now fuse-level fact
+
+First structural pass at the capture datapath (tools/m50_capture_inventory.py,
+output archived work/m50_capture_inventory.txt). One-hop resolution only —
+cross-tile routing deliberately NOT chased here (m44 territory), everything
+labeled.
+
+### 1. DDR input census — 15 pads, two buses, exact match to prior evidence
+
+- LEFT edge (CH1 bus, 8 DDR inputs): IDDRC A+B on tiles R6C1, R11C1, R15C1,
+  R17C1 — rows {6,11,15,17} exactly matching M45's bonded IOL sites.
+- RIGHT edge (CH2 bus, 7 DDR inputs): R3C20(A,B), R5C20(A,B), R11C20(A,B),
+  R13C20(**B only**) — rows {3,5,11,13} = M45's IOR sites. The missing B on
+  R13C20 is explained by ownership: that tile also hosts the mystery OBUF
+  (pin 32 / M44-M45). 8+7 = m_capture's exact playback counts, independently.
+- EVERY IDDRC: CLK ← **GB20** spine (M33's capture-write clock, now instance-
+  level proven across all 15), CLEAR = LSR←VCC tie idiom (the M7 cells_sim
+  trap class — inactive in silicon, permanent-reset in naive sims).
+- ODDRC R5C1_B: CLK ← GB50 (M33's ADC-forward channel ✓), D0/D1 from local
+  lanes (M8's constant-data clock forwarder consistent).
+
+### 2. BSRAM write-side (A-port) truth table — NEW fuse-level fact
+
+| buffer | tile | CLKA | CEA source | WREA | flavor |
+|---|---|---|---|---|---|
+| BSRAM_0 | R10C2  | **GB20** | R12C2_N21 (remote vert trunk — command/window region) | VCC | scope CH1 |
+| BSRAM_1 | R10C5  | **GB40** | R10C5_X05 (LOCAL horiz trunk — different flavor!) | VCC | MCU/command side |
+| BSRAM_2 | R10C14 | **GB40** | R12C14_N21 (remote vert) | VCC | MCU/command side |
+| BSRAM_3 | R10C17 | **GB20** | R11C17_N21 | VCC | scope CH2 |
+
+- **The write-clock split (GB20 vs GB40) is now visible at the pin level**:
+  scope channels write directly in the ADC-capture clock domain; buffers 1/2
+  write in a different global domain — hard corroboration of M34's "BSRAM_1/2
+  = MCU-interface side" hypothesis from the clock side (previously inferred
+  from SCLK-domain flops nearby).
+- WREA ≡ VCC on all four — M8's "no decimation gating" re-confirmed at fuse
+  level; capture rate lives entirely in the clock, not the enable.
+- RESET/BLKSEL ties = the familiar W21 idiom; B-side pins are macro-internal
+  aliases ([unresolved-local] — bsram_alias_map.json territory; M34's gated
+  SCLK-domain B-side notes live behind those aliases).
+
+### 3. Address counters — statically invisible, as expected
+
+No flop drives an ADA net within one hop: counters route across tiles (M7
+found them only under sim — linear, stride-16 raw assembly). Next lever when
+chased: m44-style localized tracing from the ADA pins backward, or reuse
+m_capture's simulated visibility.
+
+### S3 build plan crystallized (next session's queue)
+
+1. rtl/adc_front.v — clean-RTL front end: DDR pair → 18-bit word assembly
+   (M7 geometry: [17:9]/[8:0] lanes, bit0 semantics still open) + address
+   counter (linear, capacity 256 words/run).
+2. Golden-vector acceptance: m_capture's stimulus + its $writememh BSRAM dumps
+   become the reference; our RTL replays the same .mem stimulus and
+   byte-compares its memory image. Same-standard-stricter pattern as M46.
+3. Window CDC FSM last (needs the semantic/LW thread or bench arbitration).
+
+## 2026-12-10 (night, cont. 5) — M50b: golden vectors FOUND, resurrected, and proven reproducible across 4 months
+
+### Record correction first
+
+Earlier milestones recorded the m5-era sim environment ("their m5-era netlist
+input is gone") as LOST. Wrong conclusion from a relative-path search: the
+entire workspace survived at `/home/david/m5/` — scope_unpacked.v (Jun 13),
+bsram_alias_map.json (536 entries), simarm/ AND simcap/ build trees including
+the Aug-14 capture run artifacts. Restored compatibility via symlink
+`tools/m5 -> /home/david/m5`; no code changes needed. Lesson filed: absence
+under a relative path proves nothing (same law as M45's table-absent≠unbonded).
+
+### Reproducibility gates (all green, same day)
+
+1. **Stimulus determinism**: `m_capture.py wave ramp` regenerates
+   adc_left/right.mem BYTE-IDENTICAL to the Aug-12 originals (md5 match).
+2. **Sim replay**: today's toolchain (`tools/oss-cad-suite` iverilog/vvp +
+   restored netlist) reruns `+force_arm +force_run` and all four bsram*.hex
+   dumps come out BIT-IDENTICAL to the Aug-14 survivors (md5 match). The
+   gate-level spec is stable across the toolchain-drift window.
+3. Archive layout: `work/golden_v1/{survived_aug14,reproduced_2026-12}/`
+   (+ logs); md5s in manifest.json.
+
+### Structural facts from the reproduced CH1 capture
+
+- BSRAM_0: exactly **256 nonzero words**, range [259..8179], raw stride 16,
+  **15 gap transitions** (e.g. 499→771) — the counter is not a plain linear
+  march; gaps are new structural signal (wrap-point candidates).
+- Geometry re-scored independently: best ramp continuity **55.8%** at
+  addr-asc order, lanes word[17:10]/word[8:1] — EXACTLY the M7 residual
+  fingerprint (lane bit0 semantics still open; dropping bit0 maximizes score).
+- Decode tool: `tools/m50_golden_decode.py` → canonical byte streams
+  (golden_ch1_bsram0_stream_{a,b}.hex, 512 bytes each) with rule + residual
+  documented inline; RTL TBs consume these instead of re-deriving the scramble.
+
+### Halt-at-capacity: OPEN QUESTION CLOSED with direct evidence
+
+The dump held exactly 256 slots although sim sampled ≫ capacity. Probe:
+rerun with `+capns=400000` (double window) → bsram0.hex **bit-identical**
+(archived probe_bsram0_capns400k.hex + probe_capns400k.log). Writes STOP at
+256 words: the one-buffer-then-halt pathology is now gate-sim fact [F], not
+just the window_model's behavioral assumption [F-model]. rtl side may assume
+capacity-freeze semantics.
+
+### NEW open items discovered en route
+
+- **BSRAM_3 wrote NOTHING** in this configuration: `+force_run` forces only
+  the CH1 CEA-gate flop pair (R13C4_Q2/R13C3_Q2). The CH2 right-edge bus
+  plays stimulus into its pads but the write-enable cone (behind BSRAM_3 CEA
+  ← R11C17_N21 remote trunk, M50 inventory) never gets a forced state — so
+  no CH2 golden vector exists yet. Finding the CH2 run/done flop pair
+  (m44-style backward trace from BSRAM_3 CEA) is the next localization task;
+  until then S3 acceptance covers CH1 only, honestly labeled.
+- Address-gap causes (the 15 transitions) undecoded — candidate: playback
+  wrap interaction or slot-banking; does not block CH1 acceptance.
+
+## 2026-12-10 (night, cont. 6) — M51: CH2 write-enable DECODED + sim-verified; first-ever CH2 capture (partial lanes); "empty buffer" was a loader lie
+
+### The decode (tools/m51_ch2_cea_trace.py + m51b_cea_netlist_chase.py)
+
+m50b left BSRAM_3 silent under the golden recipe. Two tracers aimed at its
+CEA cone (chipdb backward walk m44-style, then the sharper netlist-space
+assign/cell chase m51b):
+
+    BSRAM_3.CEA = R13C4_Q2 & ~R6C17_Q0        ← SAME run flop as CH1!
+    gate LUT  : R11C17_LUT4_1, INIT=0x0f00, inputs {VCC, VCC, Q0, chain}
+    chain (I3): R11C17_D1 ← R13C17_N20 ← R13C13_E80 ← R13C5_E83 ← R13C4_E13
+                = R13C4_Q2 — pure routing long-haul; E-prefix naming obscured it
+    inhibit   : DFFPE R6C17_DFFE_0, CLK←R6C15_GB20 (capture-clock domain!),
+                PRESET routed (X05), D via LUT4_0 INIT 0xff00 (passthrough-I3)
+
+Under idx=I0+2·I1+4·I2+8·I3 with I0=I1=1: F = I3 & ~I2 exactly. Positive
+control: the same chase reproduced the DOCUMENTED CH1 answer verbatim
+(R13C2_LUT4_3 ← R13C3_Q2/R13C4_Q2 pair) before CH2 was trusted.
+
+**Sim proof**: new `+force_ch2` hook (forces R6C17_Q0=0) in m_capture →
+[immediate] RUN=1 → F1=1 → CE1=1, and 15k+ writable clock edges at the
+instance port. Equation holds end-to-end. Semantics of R6C17_Q0 (done?
+busy?) remain [H]; POLARITY proven (Q0=0 opens).
+
+### First-ever CH2 capture — and why it looked empty for hours
+
+bsram3.hex was "0 nonzero" while the model's own instrumented write branch
+fired 15,000+ times. Root cause: `_load_hex` silently mapped x/z tokens to
+None, and every written word carries FLOATING upper-lane bits — the buffer
+was full of unparseable lines all along. Loader fixed to report floating
+words explicitly (check() now prints `[+N words containing x/z — FLOATING
+LANES]`).
+
+Capture facts (work/golden_v1/ch2_partial_first_capture/, README included):
+* **256 words written — capacity-halt pathology reproduces on CH2** [F].
+* Addresses [548..8691], raw **stride 17** with 7 gap transitions (CH1:
+  stride 16, 15 gaps — different address synthesis between channels; open).
+* Dead lanes uniform across all 256 words: dirty nibbles = bits{17,16} +
+  one-of{4..7} (exact bit identity needs a per-bit probe — %h display
+  conflates; corrected mid-analysis after initially misreading nibble
+  positions as bit positions). Upper lanes ride alias fixes into R10C18_*
+  whose upstream steering fabric isn't fully enabled under our force
+  recipe — suspicion: SPI-config flops beyond ARM_FLOP_QS gate the right-bus
+  lane muxes. NOT golden yet: labeled ch2_PARTIAL.
+- Bonus observation: `+force_arm` ALONE (failed multi-plusarg invocation,
+  see traps) wrote 54 words to BSRAM_0 — the arm-flop set evidently feeds
+  real enable-chain state even without force_run. Small but real.
+
+### Trap inventory from this hunt (all paid, all logged)
+
+1. **vvp plusargs**: `vvp sim "+a +b +c"` passes ONE token — only the first
+   matches; m_capture's run() splits argv properly, manual invocations must
+   too. Cost one confusing cycle (forces "silently" absent).
+2. `-g2005`: no `join_none` (SV-only) — restructure to module-level initial.
+3. Icarus has no `$isx`; and the classic `(a !== a)` self-compare is
+   **always false** — blind to x AND z. Use reduction-XOR === 1'bx idiom.
+4. Block-local `integer mt = 0;` initializer — the recorded Verilog-2005
+   trap, hit personally, again.
+5. `m_capture.py build` REGENERATES tb_cap.v/prims_cap.v — mid-session debug
+   edits get clobbered; archive probes before rebuilding or work from the
+   compiled .vvp.
+6. M50's "resolved-direct:N" census metric counted `[unresolved-local]`
+   nets as resolved (desc() != "-") — overcounts drivenness; the floating
+   DIA pins were "resolved" by that metric. Tool-quality note for m52.
+
+### Queue crystallized (m52)
+
+Per-bit dead-lane ID on CH2 → chase R10C18_F0 / R10C20_W2x chains to their
+steering LUTs+flop selects (m51b machinery, seeds known) → extend force set
+→ clean CH2 dump → decode right-bus geometry (ramp (i>>1)&0x7F expectation)
+→ promote ch2 to golden. Then adc_front.v accepts BOTH channels' vectors.
+
+## 2026-12-10 (night, cont. 7) — M52: CH2 lane geometry SOLVED at 100%; the hex-display lie, told three times
+
+Continuation of M51's first (partial-looking) CH2 capture. The "dead lanes"
+story collapsed under three rounds of evidence; what survived is exact.
+
+### Method ladder (each step falsified the previous)
+
+1. **Static liveness sweep** (tools/m52_lane_liveness.py, both buffers,
+   DIA4-17): chains terminate at real drivers or stub nets (R1C20_Q4/Q5
+   corner stubs, R10C3_F0/R10C18_F0). Fixed m51b's OUTPINS table meanwhile
+   (IDDRC missing → live chains misreported as stalls).
+2. **Macro wire-sharing discovered**: the amap fix list forces some
+   "floater" stubs FROM BSRAM read-data pins (e.g. `force dut.R10C3_F0 =
+   dut.R10C2_BSRAMDO6F0`) — write-input wires and read-output wires SHARE
+   macro-internal nets. In sim they carry rq (B-read register, starts 0,
+   never read in our recipe) → defined constant 0. This explains bit17≡0 on
+   CH1 AND CH2, and bit8≡0 on both, without any mystery.
+3. **Bus-separation const stimuli** (run1 L=FF/R=00, run2 L=00/R=7F;
+   archived work/m52_lane_truth/): per-bit drive membership. First pass
+   said CH2 right-driven={0-3,9-15} — WRONG, see (4).
+4. **Walking-one blocks + direct pin probes**: lanemon probes (now baked
+   into the m_capture template) read DIA4/5/6 = **1** under right-bus
+   stimulus. They were never dead: %h prints the WHOLE nibble 'Z' when any
+   bit z, so floating bit 7 masked bits 4-6 in every dump AND poisoned my
+   classifier twice (float-mask subtraction ate them from the const-run
+   result). Lesson filed hard: **never infer per-bit status from hex text —
+   probe instance pins.** Third nibble-granularity trap of the day.
+
+### Truth tables (final)
+
+| buffer | live bits | holes |
+|---|---|---|
+| CH1/BSRAM_0 | {0..7}∪{9..16} = 8 pads × 2 edges | 8 = DO-shared const-0; 17 = DO6-shared const-0 |
+| CH2/BSRAM_3 | {0..6}∪{9..15} = 7 pads × 2 edges | 7,16 FLOATING (probed z); 8,17 DO-shared const-0 |
+
+The 7-vs-8 pad physical asymmetry shows up exactly where expected: CH2's
+slots for a nonexistent 8th pad float instead of carrying data. M7's
+"[17:9]/[8:0]" hypothesis is SUPERSEDED — true lanes [16:9]/[7:0] (CH1),
+[15:9]/[6:0] (CH2); the long-open "bit0 semantics" question DISSOLVES
+(bit0 = plain pad data, lit by L=FF).
+
+### CH2 golden vector: extracted and verified
+
+`word[15:9]`, addr-asc order, strict +1 per slot: **100.0% match (256/256)
+against the regenerated right-ramp** ((k>>1)&0x7F word-level), offset 56.
+Written to `work/golden_v1/golden_ch2_bsram3_lane_hi7.hex`. Discrimination
+note: an earlier 99.2% "dup-continuity" score was Goodharted by a
+near-constant stream — only cross-correlation vs the REGENERATED expected
+sequence counted. Walk mapping confirmed independently: pad q → bits {q,
+q+9}.
+
+Address gaps refined: 7 transitions at EXACTLY every 32nd written slot
+(idx 31,63,…,223) with data continuity unbroken across them — deterministic
+stride anomaly (bank/burst structure candidate), not wrap randomness.
+
+### Open items (honest remainder)
+
+- `word[6:0]` (bottom lane / other edge): head looks near-ramp-with-breaks,
+  overall ~12.5% vs strict ramp — carries *something* structured but not the
+  clean twin of [15:9]. Unresolved; CH2 acceptance currently references the
+  top lane only.
+- Per-bit float confirmation for bits 4-6 vs 7 done by probe; bits 8/17
+  shared-wire semantics understood structurally but their DOWNSTREAM use
+  (readback mux masking?) waits for S4.
+- Sim netlist (Jun-13 unpack via tools/m5 symlink) ≠ static-analysis
+  netlist (M22 flat canonical): clock-tap names differ (R3C20_GB20 vs
+  R3C15_GB20 etc.). Sim behavior unaffected (local taps forced ✓) but the
+  divergence deserves a reconciliation pass before anything structural is
+  claimed port-to-port.
+
+Tooling state: m_capture template now carries force_ch2 + lanemon probes
+(permanent); m50_golden_decode grew tolerant parsing + mask/mode flags, but
+its 8-bit-slice search space does NOT yet cover 7-bit lanes — the 100%
+decode above was an inline analysis; folding CH2-lane extraction into the
+tool is queued.
+
+## 2026-12-10 (night, cont. 8) — M53a: CH1 walk mapping + parser-bug erratum + stride corrections
+
+### Erratum 1 — throwaway-parser addressing bug (self-inflicted, contained)
+
+M53 inline analyses initially enumerated RAW dump lines including the
+`// 0x...` comment every 16th line, inflating addresses (~addr/16). Produced
+phantom "CH2 stride 17 / range [548..8691]" figures in M52's log and in
+today's manifest addendum BEFORE detection. Corrected values below; ALL
+order-based conclusions survive untouched (CH2 100% decode, gap ordinals).
+Archive integrity verified independent of the bug: survived_aug14 md5 ==
+manifest == reproduced (9d255a7e). Lesson filed (again, humbly): the
+loader-with-comment-stripping-before-enumerate idiom exists for a reason —
+reuse tools/m_capture._load_hex instead of hand-rolling parsers.
+
+### Corrected stride/range facts (fixed parser)
+
+| buffer | range | stride histogram | gaps |
+|---|---|---|---|
+| CH1/BSRAM_0 | [259..8179] | 16 ×240 | 272 (=17×16) ×15 |
+| CH2/BSRAM_3 | [515..8179] | **16** ×248 | 528 (=33×16) ×7, slot-ordinals 31,63,…,223 |
+
+Both channels: raw stride 16, identical END address 8179, periodic larger
+jumps — the counters share architecture (start offsets differ). M52's
+"stride 17/561" numbers are hereby corrected (erratum culture: original
+entry preserved above).
+
+### CH1 walking-one map (work/golden_v1/walk_bsram0.hex)
+
+Clean 31-32-word block runs, every run a pair (L,H) with **H = L+8** in
+every observed case: (6,14),(7,15),(1,9),(3,11),(2,10),(4,12),(5,13), and
+the lone **(0)** run with NO partner — pad 0's edge-B copy lands on **bit 8,
+the DO-shared const-0 hole**. Fully consistent with M52's truth table:
+live={0..7}∪{9..16}; bit 8 = lost pad-0-edge-B slot; bit 17 = DO6-shared.
+
+Open [H]: **bit 16** — never lit by any one-hot pad walk, yet lit under
+L=FF constant stimulus. Not a plain pad copy; candidate: combinational
+combination of pads or a second-source tap. Needs walk-style probing with
+multi-pad patterns or S4 readback context.
+
+Open: CH1 ramp-lane reconstruction — heads show pair-jump structure
+(+1,+7 alternating) defeating uniform-stride models (best +2/slot fit
+25%). Resolving it needs sample↔slot correspondence from sim traces
+(m_capture [trace] lidx/lcur + VCD), not more inference. CH1 golden stream
+stays UNEXTRACTED; adc_front.v acceptance therefore leads with the CH2
+100%-verified lane + structural CH1 checks.
+
+## 2026-12-10 (night, cont. 9) — M53b: rtl/adc_front.v BORN — first clean RTL to reproduce a stock-derived golden vector end-to-end
+
+The S3 front end now exists and passes its acceptance suite (tb/tb_adc_front.v,
+scripts/run_adc_front_sim.sh):
+
+    PASS: adc_front acceptance clean (16 checks) — T-A mapping,
+          T-B golden cross-validation, T-C structure
+
+Design (epistemic tags in-file): behavioral DDR sampler mirroring the
+trace-verified IDDRC semantics (Q0=D@posedge, Q1=negedge-f republished) +
+portable core (word assembly, clean linear counter, LEVEL run/inhibit per
+M48/M51 laws; capacity-halt deliberately LEFT to window_model — stock's
+split preserved). Layout rule unified from M52/M53a facts: edge-A pad p →
+bit p; edge-B pad p → bit p+BASE_B (CH1=8, CH2=9), destinations hitting the
+bit-8 hole or leaving the word are dropped (that's pad 0's lost edge-B copy
+on CH1 — the model reproduces the walk's lone "(0)" run for free).
+
+### Results by layer
+
+- **T-A mapping conformance**: one-hot pads 0-7, exact single-word compares
+  at mid-cycle: every pad hits {p, p+8} exactly (pad 1-7); pad 0 hits {0}
+  only — the hole eats its partner, matching stock walk runs verbatim.
+  Inhibit parks wvalid LOW and freezes the counter (level laws hold).
+- **T-B golden cross-validation** — the headline: replication of m_capture's
+  playback protocol (shared clock, sample-per-half-period at +2.5ns) through
+  OUR RTL yields word[15:9] streams with **0 mismatches vs the regenerated
+  strict ramp AND 0 mismatches vs the stock-gate-sim golden file** (rotation
+  search; tolerance was 8). First time clean RTL reproduces a decoded-stock
+  vector through the whole capture front end. Hole audit: bits {7,8,16,17}
+  tied 0 across all 256 words ✓.
+- **T-C CH1 structural**: capacity 256 ✓, holes {8,17} ✓, and a NEW data
+  point: our lower-lane continuity is **+2/slot at 100%** (left ramp has no
+  holds; a word consumes two samples → stride 2). The stock survivor dump's
+  pair-jump heads (+1,+7 alternation) do NOT match this simple model — a
+  concrete clue that stock CH1's slot↔sample correspondence involves
+  something beyond naive replication (address-gap shuffling? write cadence?).
+  Keeps the M53a "CH1 golden extraction" item honestly open, now with a
+  sharper question attached: trace sample↔slot mapping in sim (VCD or
+  extended [trace] probes) rather than infer.
+
+TB bug filed (self-inflicted, fixed same night): first T-A draft OR-accumulated
+words across a 6-cycle window and caught one stale pre-transition word per
+phase (extra bit always p-1 — sampler lag). Exact-compare-after-settle is
+both simpler and stricter. The usual Verilog-2005 traps were avoided this
+time by rewrite-before-compile (no join_none/$isx/for(integer) casualties).
+
+## 2026-12-10 (night, cont. 10) — M54: slot-level tracing — perfect image reconstruction, the aliasing law, and T-D born
+
+### Instrument
+
+`+trace_slots` baked into the m_capture template: every posedge during the
+capture window logs (lidx, lcur, rcur, cea0, ada, dia-word, ALL 16 left-edge
+IDDRC Q outputs). Anchor saga, briefly: first attempt keyed on `playing`
+(started pre-force, wrong regime); second on the run-flop VALUES — which
+misfired at t=76ns because the natural pre-force state already reads
+(1,0); final anchor = explicit `force_done` flag set by the main sequence.
+Two wrong anchors in one night is the honest cost of not having a done-signal
+idiom in a bit-banged TB — now it does. 4000 edges archived
+(work/m54/slot_trace.log).
+
+### Reconstruction: PERFECT
+
+Per-edge (ada→first-seen dia) replay rebuilds the memory image **byte-identical
+to the dump: 256/256 words × 18 bits, zero mismatches**, equal to the Aug
+survivor values (addr259=0e471 ✓). Two consequences, both load-bearing:
+*stored == live DIA wire at store instants*(no hidden pipeline between pin
+and mem), and the trace method is proven as a golden-vector generator for any
+regime we can force.
+
+### The aliasing law [F-M54] — three old mysteries die at once
+
+Loader fires every half-period; logged edges advance **lidx by +2** → any
+lcur bit with period 2 (the D0 lane, lcur[0]) is **CONSTANT at the posedge
+sampling view**. Measured directly: dia bits 8/17 high 0.0% over 4000 edges;
+run1 (L=FF) bit8/17={0}; current dump bit1 toggles exactly 50%. This single
+fact explains: M7's 55.8% continuity ceiling (a stuck bit inside every lane
+candidate), M53a's pair-jump heads (+1/+7 alternation = permuted-lane bytes
+containing stuck/slow bits), and the walk's lone "(0)" runs (sig-mask hid
+partners compoundingly). Corollary filed: **CH1 admits NO strict arithmetic
+decode** (best base+step·j fit: 25%) — its lanes are internally PERMUTED
+(b0←D1, b2←D3, b3←D2 observed; D0-family degenerate) plus stuck-bit content.
+The golden reference for CH1 is therefore the reconstruction itself:
+`work/golden_v1/golden_ch1_bsram0_temporal.hex` (temporal write order,
+proven equal to the dumped image).
+
+### Attribution table status
+
+tools/m54_slot_latency.py now carries a **degeneracy guard**: constant-series
+matches print `** DEGENERATE **` instead of false 100%s. Result: 14 bits
+STRONG-attributed at 100% (lower group lag-0 Q0 taps, upper group same pads
+lag-1 — the DDR-pair structure confirmed cell-by-cell); bits 1/8/10/17
+(D0/r17B family) UNATTRIBUTABLE from this stimulus — resolving them needs a
+parity-breaking stimulus (e.g. alternate-sample patterns); queued, cheap.
+Bits 8/17 upgraded from inferred-shared-zero to **directly observed tied-low
+throughout live capture** [F].
+
+### T-D: physics prediction transferred to RTL and verified
+
+adc_front acceptance grew a fourth layer from these findings: our clean-layout
+CH1 replay must show (i) ≥1 sticky lower-byte bit (the D0 alias — same
+physics, independent implementation) and (ii) the EXACT +2/slot law
+((L+2)&0xFF across consecutive words, ≥99% — carries make this sharp). Both
+held first try:
+
+    PASS: adc_front acceptance clean (18 checks)
+
+The law holding on OUR core also retro-validates the playback replication
+(frequency-phase relationship identical to stock's, since cadence algebra is
+the same). Suite: scripts/run_adc_front_sim.sh, now 4 layers T-A..T-D.
+
+Queue unchanged in priority: synthesis smoke for adc_front (next run_s2_syn
+extension), CH2 bottom-lane semantics, parity-breaking stimulus for the
+degenerate four, then window-CDC composition. Bench bundle still king.
