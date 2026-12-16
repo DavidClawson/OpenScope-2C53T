@@ -50,6 +50,7 @@
 #include "ui.h"
 #include "scope_softkey.h"
 #include "scope_strip.h"
+#include "drawstat.h"
 #include "../ui/scope_state.h"
 #include "../util/settings_store.h"
 #include "../ui/scope_cal.h"
@@ -5762,6 +5763,81 @@ static void cmd_meter_adc_snapshot(void)
                      meter_reading.valid ? 1U : 0U);
 }
 
+/* `ui lcdbench` -- the cost of the LCD primitives themselves, with the
+ * scheduler suspended so no other task touches the bus (2026-12-16). Draws
+ * over the plot band; press any key afterwards to repaint. Cycles at 240 MHz.
+ *   fill   lcd_fill_rect() over 320x168: per-pixel bus write + shadow copy
+ *   raw    the same window, bare *LCD_DATA_ADDR stores: the bus alone
+ *   window lcd_set_window() alone (11 bus writes, each with lcd_bus_delay)
+ *   pixel  lcd_set_pixel(): a window plus one pixel
+ *   cols   320 one-pixel columns composed in RAM and sent with
+ *          lcd_blit_rect(), the FFT view's shape
+ * Note `raw` runs from this file, which links high in flash, where the same
+ * loop measured 2.5x slower than in lcd.c (2026-12-16); it is a floor for
+ * this code, not for the bus. */
+static void cmd_ui_lcdbench(void)
+{
+    const uint16_t y0 = 18u, w = 320u, h = 168u;
+    const uint32_t n = (uint32_t)w * h;
+    uint32_t c0, t_fill, t_raw, t_win, t_px;
+    vTaskSuspendAll();
+    c0 = DWT->CYCCNT;
+    lcd_fill_rect(0, y0, w, h, COLOR_BLACK);
+    t_fill = DWT->CYCCNT - c0;
+    c0 = DWT->CYCCNT;
+    lcd_set_window(0, y0, w, h);
+    for (uint32_t i = 0; i < n; i++) *LCD_DATA_ADDR = (uint16_t)(i & 0x1Fu);
+    t_raw = DWT->CYCCNT - c0;
+    c0 = DWT->CYCCNT;
+    for (uint32_t i = 0; i < 1000u; i++) lcd_set_window((uint16_t)(i % 320u), y0, 1, 1);
+    t_win = DWT->CYCCNT - c0;
+    c0 = DWT->CYCCNT;
+    for (uint32_t i = 0; i < 1000u; i++) lcd_set_pixel((uint16_t)(i % 320u), (uint16_t)(y0 + 20u + i / 320u), COLOR_GRAY);
+    t_px = DWT->CYCCNT - c0;
+    /* The FFT's shape: 320 one-pixel-wide columns, black over a bar. */
+    static uint16_t colbuf[168];
+    uint32_t t_col;
+    c0 = DWT->CYCCNT;
+    for (uint16_t x = 0; x < w; x++) {
+        for (uint16_t r = 0; r < h; r++) colbuf[r] = (r < (x % h)) ? COLOR_BLACK : COLOR_GREEN;
+        lcd_blit_rect(x, y0, 1, h, colbuf);
+    }
+    t_col = DWT->CYCCNT - c0;
+    xTaskResumeAll();
+    usb_debug_printf("fill   %lu px: %lu us, %lu cyc/px\r\n", (unsigned long)n,
+                     (unsigned long)(t_fill / 240u), (unsigned long)(t_fill / n));
+    usb_debug_printf("raw    %lu px: %lu us, %lu cyc/px\r\n", (unsigned long)n,
+                     (unsigned long)(t_raw / 240u), (unsigned long)(t_raw / n));
+    usb_debug_printf("window 1000: %lu us, %lu cyc each\r\n",
+                     (unsigned long)(t_win / 240u), (unsigned long)(t_win / 1000u));
+    usb_debug_printf("pixel  1000: %lu us, %lu cyc each\r\n",
+                     (unsigned long)(t_px / 240u), (unsigned long)(t_px / 1000u));
+    usb_debug_printf("cols   %lu px: %lu us, %lu cyc/px (compose + blit)\r\n", (unsigned long)n,
+                     (unsigned long)(t_col / 240u), (unsigned long)(t_col / n));
+}
+
+/* `ui drawstat [reset]` -- display cost per kind of repaint (drawstat.h).
+ * avg/last/max in microseconds; px and win are per draw. */
+static void cmd_ui_drawstat(const char *args)
+{
+    while (*args == ' ') args++;
+    if (strcmp(args, "reset") == 0) {
+        drawstat_reset();
+        usb_send_str("drawstat reset\r\n");
+        return;
+    }
+    usb_send_str("kind          n     avg_us  last_us   max_us   px/draw  win/draw\r\n");
+    for (unsigned k = 0; k < DS_COUNT; k++) {
+        const drawstat_t *d = drawstat_get((drawstat_kind_t)k);
+        if (d->n == 0) continue;
+        usb_debug_printf("%-11s %6lu %8lu %8lu %8lu %9lu %9lu\r\n",
+                         drawstat_name((drawstat_kind_t)k), (unsigned long)d->n,
+                         (unsigned long)(d->sum_us / d->n), (unsigned long)d->last_us,
+                         (unsigned long)d->max_us, (unsigned long)(d->px / d->n),
+                         (unsigned long)(d->win / d->n));
+    }
+}
+
 static void cmd_ui_dump(void)
 {
     meter_autoselect_status_t auto_st;
@@ -8306,6 +8382,10 @@ static const shell_cmd_t shell_cmds[] = {
           "meter stream [count] [delay_ms] Print compact DMM frame stream\r\n"),
     CMD_V("meter adc-snapshot", cmd_meter_adc_snapshot, SC_EXACT,
           "meter adc-snapshot              Show read-only DMM waveform sampler state\r\n"),
+    CMD_V("ui lcdbench", cmd_ui_lcdbench, SC_EXACT,
+          "ui lcdbench                     Time LCD primitives (draws over the plot)\r\n"),
+    CMD_A("ui drawstat", cmd_ui_drawstat, 0,
+          "ui drawstat [reset]             Display cost per repaint kind (us, pixels, windows)\r\n"),
     CMD_V("ui dump", cmd_ui_dump, SC_EXACT,
           "ui dump                         Show current UI mode/redraw state\r\n"),
     CMD_A("meter wave", cmd_meter_wave_args, 0,

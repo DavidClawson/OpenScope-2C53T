@@ -38,6 +38,7 @@ C_SOURCES += src/ui/meter_ui.c
 C_SOURCES += src/ui/softkey.c
 C_SOURCES += src/ui/scope_softkey.c
 C_SOURCES += src/ui/scope_strip.c
+C_SOURCES += src/ui/drawstat.c
 C_SOURCES += src/ui/fuse_model.c
 C_SOURCES += src/ui/siggen_ui.c
 C_SOURCES += src/ui/settings_ui.c
@@ -721,6 +722,15 @@ $(BUILD_DIR)/test_font: tests/test_font.c src/fonts/font.c src/fonts/font.h \
 test-font: $(BUILD_DIR)/test_font
 	$<
 
+# The LCD driver's fast paths (window cache, fill, blit, one-column blit)
+# against an ST7789 model and a naive reference frame, panel AND screenshot
+# shadow. lcd.c is #included with LCD_HOST_BUS. See tests/test_lcd_shadow.c.
+$(BUILD_DIR)/test_lcd_shadow: tests/test_lcd_shadow.c src/drivers/lcd.c src/drivers/lcd.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Isrc/drivers $< -o $@
+
+test-lcd-shadow: $(BUILD_DIR)/test_lcd_shadow
+	$<
+
 # Boot classification for the charge screen (drivers/power.c): which resets
 # land on the charge screen and which boot, with four wrong classifiers as
 # negative controls. See tests/test_power_boot.c.
@@ -796,7 +806,7 @@ $(BUILD_DIR)/test_continuity_veto: tests/test_continuity_veto.c src/drivers/cont
 test-continuity-veto: $(BUILD_DIR)/test_continuity_veto
 	$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
 
 # Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
 # bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result
