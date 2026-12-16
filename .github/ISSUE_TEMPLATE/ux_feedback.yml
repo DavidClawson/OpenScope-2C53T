@@ -1,0 +1,85 @@
+name: UI / UX feedback
+description: You tried to do something on the device and the screen or buttons got in the way (or worked well). Task reports, not taste.
+title: "[UX]: "
+labels: ["ux", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the UI. The most useful report is a **task**: what you were measuring, what you pressed, what happened. "I wanted Vpp, pressed Measure, and couldn't find it" leads straight to a fix. "Make it look more modern" usually can't.
+
+        Before you file:
+        - **Colours and fonts** are handled by the themes (Settings > Display Mode). Please don't open an issue for a colour preference.
+        - **Already decided, or parked for later:** see [Decided / open / parked](https://github.com/DavidClawson/OpenScope-2C53T/blob/main/docs/specs/platform/softkey-ui.md#decided--open--parked). If you disagree with something on the decided list, say so here and give the task it gets in the way of. That's welcome; it's how decisions get revisited.
+        - If there's an open **feedback round** issue, adding a comment there works just as well.
+
+  - type: input
+    id: build
+    attributes:
+      label: Which image?
+      description: The "Build" line on Settings > About, or the release you flashed (e.g. v0.5.0).
+      placeholder: "Build Dec 16 2026 11:12:47"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: screen
+    attributes:
+      label: Where were you?
+      options:
+        - Scope, time view
+        - Scope, FFT / Split / Waterfall / X-Y
+        - Scope, a menu (Trigger, Measure, channel)
+        - Meter
+        - Signal generator
+        - Settings
+        - Switching between modes
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: task
+    attributes:
+      label: What were you trying to do?
+      description: The measurement or job, in your own words.
+      placeholder: "Check the ripple on a 5 V supply rail"
+    validations:
+      required: true
+
+  - type: textarea
+    id: presses
+    attributes:
+      label: What did you press, and what happened?
+      description: The buttons in order and what the screen did. A photo of the screen helps a lot; screenshots from SAVE or scripts/screenshot.py are fine too.
+      placeholder: "CH1 > Coupling to AC > MOVE to Measure > ... then the strip showed '--' for Vpp"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+      description: What you thought would happen, or what you looked for and couldn't find.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: effort
+    attributes:
+      label: How did it go?
+      options:
+        - Worked first time
+        - Took a few tries
+        - Got there, but only with the manual or by guessing
+        - Gave up
+    validations:
+      required: true
+
+  - type: textarea
+    id: stock
+    attributes:
+      label: How does stock FNIRSI firmware (or another scope you use) handle this?
+      description: Optional, but often the most useful part. Name the instrument if it's not the 2C53T.
+    validations:
+      required: false
