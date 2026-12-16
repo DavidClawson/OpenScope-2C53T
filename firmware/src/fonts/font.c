@@ -69,6 +69,32 @@ uint8_t font_draw_char(uint16_t x, uint16_t y, char c,
     return advance;
 }
 
+uint32_t font_string_column(const char *str, uint16_t dx, const font_t *font)
+{
+    if (font->height > 32u) return 0u;
+    uint32_t bits = 0u;
+    uint32_t gx = 0u;
+    for (; *str; str++) {
+        uint8_t idx = font_glyph_index(*str, font);
+        if (idx == 0xFF || idx >= font->num_glyphs) {
+            gx += font->height / 3u;            /* font_draw_char()'s fallback */
+            continue;
+        }
+        const uint8_t glyph_w = font->widths[idx];
+        if (dx >= gx && dx < gx + glyph_w) {    /* OR: glyphs may overlap */
+            const uint32_t col = dx - gx;
+            const uint8_t bytes_per_row = (uint8_t)((glyph_w + 7u) / 8u);
+            const uint8_t *g = &font->data[font->offsets[idx]];
+            for (uint8_t row = 0; row < font->height; row++)
+                if (g[row * bytes_per_row + col / 8u] & (0x80u >> (col % 8u)))
+                    bits |= 1u << row;
+        }
+        gx += font->advances[idx];
+        if (gx > dx + 255u) break;              /* nothing further can cover dx */
+    }
+    return bits;
+}
+
 uint16_t font_draw_string(uint16_t x, uint16_t y, const char *str,
                           uint16_t fg, uint16_t bg, const font_t *font)
 {

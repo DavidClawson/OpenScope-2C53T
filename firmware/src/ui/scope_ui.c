@@ -39,6 +39,7 @@
 #include "at32f403a_407.h"  /* GPIO port reads in the debug overlay */
 #include <stdio.h>
 #include <math.h>
+#include "drawstat.h"
 #include <string.h>
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -2530,46 +2531,75 @@ static float fft_display_ref(const fft_config_t *cfg, const float *data,
 }
 
 /*
- * Flicker-free repaint (2026-11-09). There is no frame buffer: every pixel
- * the LCD shows was last written directly. The old version blanked the whole
- * region and then drew bars, grid, labels and tags on top, so every element
- * spent most of a frame erased -- the flicker seen on the bench. Now:
- *   - each column is painted in ONE pass (black above the bar, the bar below),
- *     and its grid dots are set in the same pass;
- *   - the header strip is never touched by the column pass; its text is drawn
- *     OPAQUE on black, so re-drawing it writes the same pixels;
- *   - every overlay (dB labels, peak markers and tags, axis labels) is drawn
- *     as soon as the columns under it have been repainted, so it is erased
- *     for the time of a few column writes, not for a frame.
+ * Flicker-free repaint. There is no frame buffer: every pixel the LCD shows
+ * was last written directly, so anything erased and redrawn is visibly
+ * missing for the time in between.
+ *
+ * 2026-11-09 (#74, marcnnn): the old version blanked the whole region every
+ * frame and drew bars, grid, labels and tags on top. Now nothing is blanked
+ * ahead of time and each column is repainted in one pass, header first.
+ *
+ * 2026-12-16: each column is COMPOSED in RAM (fft_col) -- black, the bar,
+ * grid dots, max-hold, and the pixels of every label, marker and tag that
+ * covers it (font_string_column()) -- and then sent in ONE address window.
+ * Every pixel is written once per frame with its final value, so nothing on
+ * screen is ever erased: the dB scale, the peak tags and the axis labels no
+ * longer blink as the columns under them are repainted (seen on unit #1).
+ * It is also cheaper: one window per column instead of about five, and
+ * labels no longer cost a window per foreground pixel.
+ *
  * Writing a pixel with the value it already has is invisible; that is the
  * whole trick.
  */
 #define FFT_OVL_MAX 14
 typedef struct {
-    uint16_t x_end;          /* draw once column x_end has been repainted */
-    uint8_t  kind;           /* 0 dB label, 1 peak marker, 2 peak tag, 3 axis label */
-    uint16_t x, y;
+    uint16_t x0, x1;         /* columns it covers, [x0, x1) */
+    uint16_t x, y;           /* text origin; for a marker, the peak point */
+    uint16_t fg;
+    uint8_t  kind;           /* FFT_OVL_* */
     char     text[12];
 } fft_overlay_t;
 
-static void fft_draw_overlay(const fft_overlay_t *o)
+enum {
+    FFT_OVL_TEXT_OPAQUE = 0, /* fg on black: dB scale, axis end labels */
+    FFT_OVL_TEXT,            /* fg only: harmonic tags */
+    FFT_OVL_MARKER,          /* the red caret over a peak */
+};
+
+/* One composed column, top to bottom. Static: the display task draws one
+ * column at a time and nothing else uses it. */
+static uint16_t fft_col[LCD_HEIGHT];
+
+static void fft_ovl_text(fft_overlay_t *o, uint8_t kind, uint16_t x, uint16_t y,
+                         uint16_t fg, const char *text)
 {
-    switch (o->kind) {
-    case 0:
-        font_draw_string(o->x, o->y, o->text, COLOR_GRAY, COLOR_BLACK, &font_small);
-        break;
-    case 1:
-        lcd_set_pixel(o->x, o->y - 3, COLOR_RED);
-        lcd_set_pixel(o->x - 1, o->y - 2, COLOR_RED);
-        lcd_set_pixel(o->x, o->y - 2, COLOR_RED);
-        lcd_set_pixel(o->x + 1, o->y - 2, COLOR_RED);
-        break;
-    case 2:
-        font_draw_string(o->x, o->y, o->text, COLOR_ORANGE, COLOR_ORANGE, &font_small);
-        break;
-    default:   /* axis label: opaque, see draw_fft_axis_labels() */
-        font_draw_string(o->x, o->y, o->text, COLOR_WHITE, COLOR_BLACK, &font_small);
-        break;
+    o->kind = kind; o->x = x; o->y = y; o->fg = fg;
+    strncpy(o->text, text, sizeof(o->text) - 1);
+    o->text[sizeof(o->text) - 1] = '\0';
+    o->x0 = x;
+    uint32_t x1 = (uint32_t)x + font_string_width(o->text, &font_small);
+    o->x1 = (uint16_t)(x1 > LCD_WIDTH ? LCD_WIDTH : x1);
+}
+
+/* Paint the overlay's pixels in column x into col[], whose row 0 is screen
+ * row col_top and which holds rows [col_top, col_bot). */
+static void fft_ovl_column(const fft_overlay_t *o, uint16_t x, uint16_t *col,
+                           uint16_t col_top, uint16_t col_bot)
+{
+    if (o->kind == FFT_OVL_MARKER) {
+        /* same four pixels as before: a caret two and three rows up */
+        if (x == o->x && o->y >= col_top + 3u && o->y - 3u < col_bot)
+            col[o->y - 3u - col_top] = COLOR_RED;
+        if (o->y >= col_top + 2u && o->y - 2u < col_bot)
+            col[o->y - 2u - col_top] = COLOR_RED;
+        return;
+    }
+    const uint32_t bits = font_string_column(o->text, (uint16_t)(x - o->x), &font_small);
+    for (uint8_t r = 0; r < font_small.height; r++) {
+        const uint16_t row = (uint16_t)(o->y + r);
+        if (row < col_top || row >= col_bot) continue;
+        if (bits & (1u << r))                       col[row - col_top] = o->fg;
+        else if (o->kind == FFT_OVL_TEXT_OPAQUE)    col[row - col_top] = COLOR_BLACK;
     }
 }
 
@@ -2580,9 +2610,14 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
     const uint16_t hdr_bot = (uint16_t)(y_top + 2 + font_small.height + 1);
 
     int16_t *sbuf = fft_get_sample_buf();
-    if (!sbuf) return;  /* FFT not initialized */
+    if (!sbuf) {            /* FFT not initialized: do not leave old pixels */
+        lcd_fill_rect(0, y_top, LCD_WIDTH, height, COLOR_BLACK);
+        return;
+    }
     uint16_t nsamp = 0;
     float fs = 0.0f;
+    drawstat_mark_t dm;
+    drawstat_begin(&dm);
     fft_src_t src = fft_prepare_input(sbuf, &nsamp, &fs);
     if (src == FFT_SRC_NONE || nsamp == 0) {
         lcd_fill_rect(0, y_top, LCD_WIDTH, height, COLOR_BLACK);
@@ -2592,6 +2627,7 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
     }
     bool live = (src == FFT_SRC_LIVE);
     fft_process(sbuf, nsamp, &fft_result);
+    drawstat_end(DS_FFT_MATH, &dm);
 
     const float *draw_data = (fft_result.avg_db != NULL)
                              ? fft_result.avg_db : fft_result.level_db;
@@ -2603,9 +2639,18 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
 
     /* Same auto-ranged reference the waterfall uses: with the configured
      * ref_level_db = 0 every bar pinned to full height, because the dB scale
-     * is relative to one count, not to full scale. See fft_display_ref(). */
-    float ref_db = fft_display_ref(cfg, draw_data, zoom_start, zoom_end);
+     * is relative to one count, not to full scale. See fft_display_ref().
+     * Rounded up to a whole dB so the scale labels, which are integers, sit
+     * exactly on their grid lines instead of up to 1 dB off. */
+    float ref_db = ceilf(fft_display_ref(cfg, draw_data, zoom_start, zoom_end));
     float range_db = cfg->db_range;
+
+    /* dB maps onto the rows BELOW the header, [hdr_bot, y_bot). Mapping it
+     * from y_top while clamping bars at hdr_bot flattened the top few dB
+     * against the header in the split view and hid the main peak's marker
+     * (#74 review, 2026-11-27). */
+    const uint16_t plot_top = hdr_bot;
+    const float plot_h = (float)(y_bot - hdr_bot);
 
     /* ── Header strip: opaque text on black, never touched below ── */
     {
@@ -2648,7 +2693,7 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
     float db;
     for (db = ref_db; db > ref_db - range_db && n_grid < 16; db -= 10.0f) {
         float normalized = (ref_db - db) / range_db;
-        uint16_t y = y_top + (uint16_t)(normalized * (float)height);
+        uint16_t y = plot_top + (uint16_t)(normalized * plot_h);
         if (y >= hdr_bot && y < y_bot)
             grid_y[n_grid++] = y;
     }
@@ -2656,18 +2701,12 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
     if (height > 80) {
         for (db = ref_db; db > ref_db - range_db; db -= 20.0f) {
             float normalized = (ref_db - db) / range_db;
-            uint16_t y = y_top + (uint16_t)(normalized * (float)height);
+            uint16_t y = plot_top + (uint16_t)(normalized * plot_h);
             if (y > hdr_bot + 5 && y < y_bot - 8 && n_ovl < FFT_OVL_MAX) {
-                fft_overlay_t *o = &ovl[n_ovl++];
-                int db_int = (int)db;
-                int pos = 0;
-                if (db_int < 0) { o->text[pos++] = '-'; db_int = -db_int; }
-                if (db_int >= 100) o->text[pos++] = (char)('0' + db_int / 100);
-                if (db_int >= 10)  o->text[pos++] = (char)('0' + (db_int / 10) % 10);
-                o->text[pos++] = (char)('0' + db_int % 10);
-                o->text[pos] = '\0';
-                o->kind = 0; o->x = 2; o->y = (uint16_t)(y - 5);
-                o->x_end = (uint16_t)(2 + font_string_width(o->text, &font_small));
+                char lbl[8];
+                snprintf(lbl, sizeof(lbl), "%d", (int)db);
+                fft_ovl_text(&ovl[n_ovl++], FFT_OVL_TEXT_OPAQUE, 2, (uint16_t)(y - 5),
+                             COLOR_GRAY, lbl);
             }
         }
     }
@@ -2681,14 +2720,14 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
                           * LCD_WIDTH / zoom_span);
         float norm = (ref_db - fft_result.peaks[p].level_db) / range_db;
         if (norm < 0.0f) norm = 0.0f;
-        uint16_t peak_y = y_top + (uint16_t)(norm * (float)height);
+        uint16_t peak_y = plot_top + (uint16_t)(norm * plot_h);
 
         if (peak_y >= hdr_bot + 3 && peak_x > 2 && peak_x < LCD_WIDTH - 2 &&
             n_ovl < FFT_OVL_MAX) {
             fft_overlay_t *o = &ovl[n_ovl++];
-            o->kind = 1; o->x = peak_x; o->y = peak_y;
-            o->x_end = (uint16_t)(peak_x + 1);
-            o->text[0] = '\0';
+            o->kind = FFT_OVL_MARKER; o->x = peak_x; o->y = peak_y;
+            o->fg = COLOR_RED; o->text[0] = '\0';
+            o->x0 = (uint16_t)(peak_x - 1); o->x1 = (uint16_t)(peak_x + 2);
         }
 
         /* The per-peak harmonic tags ("Fund", "H2", ...) are RATIOS between
@@ -2699,32 +2738,29 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
             peak_x < LCD_WIDTH - 30 && n_ovl < FFT_OVL_MAX) {
             int16_t tag_y = (int16_t)peak_y - 12;
             if (tag_y < (int16_t)hdr_bot) tag_y = (int16_t)hdr_bot;
-            fft_overlay_t *o = &ovl[n_ovl++];
-            o->kind = 2; o->x = (uint16_t)(peak_x - 8); o->y = (uint16_t)tag_y;
-            strncpy(o->text, fft_result.peaks[p].label, sizeof(o->text) - 1);
-            o->text[sizeof(o->text) - 1] = '\0';
-            uint16_t w = font_string_width(o->text, &font_small);
-            o->x_end = (uint16_t)(o->x + w);
-            if (o->x_end >= LCD_WIDTH) o->x_end = LCD_WIDTH - 1;
+            fft_ovl_text(&ovl[n_ovl++], FFT_OVL_TEXT, (uint16_t)(peak_x - 8),
+                         (uint16_t)tag_y, COLOR_ORANGE, fft_result.peaks[p].label);
         }
     }
 
     if (height > 80) {
-        /* Frequency-axis end labels (same text as draw_fft_axis_labels). */
+        /* Frequency-axis end labels (same text as draw_fft_axis_labels):
+         * opaque, because grey on amber bars was invisible (FFT-live S2). */
         for (uint8_t side = 0; side < 2 && n_ovl < FFT_OVL_MAX; side++) {
-            fft_overlay_t *o = &ovl[n_ovl++];
+            char lbl[12];
             fft_live_axis_label(fs, FFT_SIZE, side ? zoom_end : zoom_start,
-                                o->text, sizeof(o->text));
-            uint16_t w = font_string_width(o->text, &font_small);
-            o->kind = 3;
-            o->y = (uint16_t)(y_bot - 10);
-            o->x = side ? (uint16_t)(LCD_WIDTH - 2 - w) : 2u;
-            o->x_end = side ? (uint16_t)(LCD_WIDTH - 1) : (uint16_t)(2 + w);
+                                lbl, sizeof(lbl));
+            uint16_t w = font_string_width(lbl, &font_small);
+            fft_ovl_text(&ovl[n_ovl++], FFT_OVL_TEXT_OPAQUE,
+                         side ? (uint16_t)(LCD_WIDTH - 2 - w) : 2u,
+                         (uint16_t)(y_bot - 10), COLOR_WHITE, lbl);
         }
     }
 
-    /* ── One pass over the columns ── */
+    /* ── One composed column at a time, one window each ── */
+    drawstat_begin(&dm);
     const uint16_t col_top = hdr_bot;
+    const uint16_t col_h = (uint16_t)(y_bot - col_top);
     for (x = 0; x < LCD_WIDTH; x++) {
         uint16_t bin = zoom_start + (uint16_t)((uint32_t)x * zoom_span / LCD_WIDTH);
         if (bin >= FFT_BINS) bin = FFT_BINS - 1;
@@ -2734,36 +2770,38 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
         if (normalized < 0.0f) normalized = 0.0f;
         if (normalized > 1.0f) normalized = 1.0f;
 
-        uint16_t bar_top = y_top + (uint16_t)(normalized * (float)height);
+        uint16_t bar_top = plot_top + (uint16_t)(normalized * plot_h);
         if (bar_top < col_top) bar_top = col_top;
-        if (bar_top > col_top)
-            lcd_fill_rect(x, col_top, 1, (uint16_t)(bar_top - col_top), COLOR_BLACK);
-        if (bar_top < y_bot) {
-            uint16_t color;
-            if (normalized < 0.25f) color = COLOR_CH1;
-            else if (normalized < 0.5f) color = COLOR_GREEN;
-            else if (normalized < 0.75f) color = COLOR_CYAN;
-            else color = COLOR_GRID;
-            lcd_fill_rect(x, bar_top, 1, y_bot - bar_top, color);
-        }
+        if (bar_top > y_bot) bar_top = y_bot;
+        uint16_t color;
+        if (normalized < 0.25f) color = COLOR_CH1;
+        else if (normalized < 0.5f) color = COLOR_GREEN;
+        else if (normalized < 0.75f) color = COLOR_CYAN;
+        else color = COLOR_GRID;
+        uint16_t r = 0;
+        for (; r < bar_top - col_top; r++) fft_col[r] = COLOR_BLACK;
+        for (; r < col_h; r++)             fft_col[r] = color;
 
         if ((x & 3u) == 0u)
             for (uint8_t g = 0; g < n_grid; g++)
-                lcd_set_pixel(x, grid_y[g], COLOR_GRID);
+                fft_col[grid_y[g] - col_top] = COLOR_GRID;
 
-        if (fft_result.max_hold_db != NULL) {
+        if (fft_result.max_hold_db != NULL && (x & 1u) == 0u) {
             float mh_norm = (ref_db - fft_result.max_hold_db[bin]) / range_db;
             if (mh_norm >= 0.0f && mh_norm <= 1.0f) {
-                uint16_t mh_y = y_top + (uint16_t)(mh_norm * (float)height);
-                if (mh_y >= col_top && mh_y < y_bot && (x & 1) == 0)
-                    lcd_set_pixel(x, mh_y, COLOR_RED);
+                uint16_t mh_y = plot_top + (uint16_t)(mh_norm * plot_h);
+                if (mh_y >= col_top && mh_y < y_bot)
+                    fft_col[mh_y - col_top] = COLOR_RED;
             }
         }
 
         for (uint8_t i = 0; i < n_ovl; i++)
-            if (ovl[i].x_end == x)
-                fft_draw_overlay(&ovl[i]);
+            if (x >= ovl[i].x0 && x < ovl[i].x1)
+                fft_ovl_column(&ovl[i], x, fft_col, col_top, y_bot);
+
+        lcd_blit_rect(x, col_top, 1, col_h, fft_col);
     }
+    drawstat_end(DS_FFT_COLS, &dm);
 }
 
 void draw_fft_screen(void)
@@ -2779,11 +2817,11 @@ void draw_fft_screen(void)
 void draw_split_screen(uint32_t frame)
 {
     /* Flicker-free like draw_fft_region(): nothing is blanked ahead of time.
-     * Each column of the top band is painted in one pass -- black, its grid
-     * dots, the centre line, the trace pixel -- so no column is ever shown
-     * empty for longer than its own few writes. The old version cleared the
-     * whole split area every frame and flickered hard on the bench
-     * (2026-11-09). */
+     * Each column of the top band is composed in RAM -- black, its grid
+     * dots, the centre line, the trace pixel, the DEMO label -- and sent in
+     * one window, so every pixel is written once with its final value. The
+     * old version cleared the whole split area every frame and flickered
+     * hard on the bench (2026-11-09). */
     uint16_t scope_top = SCOPE_TOP;
     uint16_t scope_bot = SCOPE_TOP + SCOPE_H / 2 - 1;
     uint16_t scope_mid = (scope_top + scope_bot) / 2;
@@ -2803,37 +2841,42 @@ void draw_split_screen(uint32_t frame)
        -100,-99,-98,-96,-92,-88,-83,-77,-71,-63,-56,-47,-38,-29,-19,-10,
     };
 
-    for (x = 0; x < LCD_WIDTH; x++) {
-        /* rows scope_top .. scope_bot inclusive; divider_y is drawn below */
-        lcd_fill_rect(x, scope_top, 1, (uint16_t)(band_h + 1), COLOR_BLACK);
-        if ((x & 31u) == 0u)
-            for (uint16_t y = scope_top; y < scope_bot; y += 2)
-                lcd_set_pixel(x, y, COLOR_GRID);
-        lcd_set_pixel(x, scope_mid, COLOR_GRID_CENTER);
+    /* The DEMO label is composited into the columns like the FFT's labels,
+     * so it does not blink as they are repainted. */
+    fft_overlay_t demo;
+    fft_ovl_text(&demo, FFT_OVL_TEXT, 4, (uint16_t)(scope_top + 2), COLOR_ORANGE,
+                 "DEMO TRACE");
+    const uint16_t col_h = (uint16_t)(band_h + 1);   /* scope_top..scope_bot */
 
-        int16_t wy;
+    for (x = 0; x < LCD_WIDTH; x++) {
+        uint16_t r;
+        for (r = 0; r < col_h; r++) fft_col[r] = COLOR_BLACK;
+        if ((x & 31u) == 0u)
+            for (r = 0; r < (uint16_t)(scope_bot - scope_top); r += 2)
+                fft_col[r] = COLOR_GRID;
+        fft_col[scope_mid - scope_top] = COLOR_GRID_CENTER;
+
+        int16_t wy = -1;
         if (trace_live) {
             /* Start past the invalid head (scope_record.h), like the trace. */
-            if (x + SCOPE_RECORD_HEAD_SKIP >= FPGA_ADC_BUF_SIZE)
-                continue;
-            wy = (int16_t)scope_mid -
-                 (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);
+            if (x + SCOPE_RECORD_HEAD_SKIP < FPGA_ADC_BUF_SIZE)
+                wy = (int16_t)scope_mid -
+                     (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);
         } else {
             uint8_t idx = (uint8_t)((x * 4 + frame) & 0x3F);
             wy = (int16_t)(scope_mid - (sin_lut[idx] * 25 / 100));
         }
         if (wy >= (int16_t)scope_top && wy < (int16_t)scope_bot)
-            lcd_set_pixel(x, (uint16_t)wy, COLOR_CH1);
-    }
-    if (!trace_live) {
-        /* An animated sine that no probe produced. Say so. */
-        font_draw_string(4, scope_top + 2, "DEMO TRACE",
-                         COLOR_ORANGE, COLOR_ORANGE, &font_small);
+            fft_col[wy - scope_top] = COLOR_CH1;
+
+        if (!trace_live && x >= demo.x0 && x < demo.x1)
+            fft_ovl_column(&demo, x, fft_col, scope_top, (uint16_t)(scope_top + col_h));
+
+        lcd_blit_rect(x, scope_top, 1, col_h, fft_col);
     }
 
     uint16_t divider_y = SCOPE_TOP + SCOPE_H / 2;
-    for (x = 0; x < LCD_WIDTH; x++)
-        lcd_set_pixel(x, divider_y, COLOR_GRID_CENTER);
+    lcd_fill_rect(0, divider_y, LCD_WIDTH, 1, COLOR_GRID_CENTER);
 
     /* draw_fft_region() repaints its own rows; blank only what lies below
      * it (the old full clear covered these too). */
