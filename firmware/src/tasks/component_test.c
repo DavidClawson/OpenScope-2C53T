@@ -26,6 +26,10 @@
 /* Fraction of peak for time constant (1 - 1/e ≈ 0.632) */
 #define TAU_FRACTION          0.632f
 
+/* Diode forward voltage outside which nothing is named (volts) */
+#define DIODE_SHORT_VF          0.01f
+#define DIODE_OPEN_VF           5.0f
+
 /* Module state */
 static comp_test_config_t s_config;
 static bool s_initialized = false;
@@ -198,12 +202,12 @@ static void measure_diode(const int16_t *voltage_samples,
     result->measured_vf = fabsf_safe(v_avg);
 
     /* Open / short classification */
-    if (result->measured_vf < 0.01f) {
+    if (result->measured_vf < DIODE_SHORT_VF) {
         result->status = COMP_RESULT_SHORT;
         result->is_pass = false;
         return;
     }
-    if (result->measured_vf > 5.0f) {
+    if (result->measured_vf > DIODE_OPEN_VF) {
         result->status = COMP_RESULT_OPEN;
         result->is_pass = false;
         return;
@@ -220,6 +224,124 @@ static void measure_diode(const int16_t *voltage_samples,
     }
 
     result->deviation_pct = 0.0f;
+}
+
+/* ------------------------------------------------------------------ */
+/* Diode family                                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The one table of the families: for each, the lowest and the highest
+ * forward voltage (volts) that parts of that kind measured at each of
+ * seven currents. {0, 0} where no part of the family was read at that
+ * current. A reading is of a family when it is inside its band at the
+ * current it was taken at, DIODE_BAND_MARGIN allowed, the band's edges
+ * taken on a line in the logarithm of the current between two columns.
+ * Outside every band it is DIODE_FAMILY_UNKNOWN: issue #135 asks for
+ * that, not for the nearest family.
+ *
+ * How it was measured (issue #135): one FNIRSI 2C53T on stock V1.2.0, its
+ * own generator's sine of 100 Hz and 3 V through a series resistor, CH1
+ * before the resistor and CH2 on the part, against a capture of both
+ * channels on one point. The resistors, each read with a Brymen BM869s:
+ * 330.62 ohm (the Schottkys, the UF4007, the two zeners, the LEDs),
+ * 9.900 kohm (the three LEDs' second reading at 50 uA) and 995.9 ohm (the
+ * 1N4148, 1N4007, 1N5408, 6A6, BC547B and BC517). The records are in
+ * github.com/Metalaria/fnirsi-2c53t-link, sessions/2026-12-01_curve,
+ * 2026-12-02_junctions and 2026-12-14_diodes.
+ *
+ * The parts behind each band, in volts at 1 mA unless said:
+ *   Schottky    1N5819 0.215, 1N5817 0.232, BAT85 0.281
+ *   silicon     UF4007 0.564, 1N4729A forward 0.692,
+ *               1N4727A forward 0.721, 1N4148 0.623, 1N4007 0.616,
+ *               1N5408 0.569, 6A6 0.495, BC547B with base joined to
+ *               collector 0.635
+ *   double      BC517 (a Darlington) with base joined to collector 1.130
+ *   LED red     red LED 1.858, yellow LED 1.873
+ *   LED blue    green LED 2.481, white LED 2.817 at 200 uA,
+ *               blue LED 2.562 at 500 uA
+ * tests/test_component.c holds every reading and checks that the table is
+ * their envelope.
+ *
+ * What follows from going by what was measured. No germanium diode, no
+ * infrared LED and no orange LED is in the table, so each reads unknown
+ * unless it falls in another's band. One part stands behind "double", and
+ * one LED, the green, was read at 1 mA in the last row. A zener of 3 V or
+ * 3.6 V read in reverse is inside the last row's band at some currents
+ * (1N4727A: 2.463 V at 1 mA); it is told from an LED only by reading it
+ * the other way too.
+ */
+#define DIODE_BAND_CURRENTS   7
+
+static const float diode_band_amps[DIODE_BAND_CURRENTS] = {
+    50e-6f, 100e-6f, 200e-6f, 500e-6f, 1e-3f, 2e-3f, 5e-3f
+};
+
+/* {lowest, highest} at 50, 100, 200, 500 uA, 1, 2, 5 mA */
+static const float diode_bands[DIODE_FAMILY_COUNT - 1][DIODE_BAND_CURRENTS][2] = {
+    /* schottky */
+    { {0.110f, 0.180f}, {0.129f, 0.204f}, {0.150f, 0.232f}, {0.183f, 0.259f},
+      {0.215f, 0.281f}, {0.263f, 0.308f}, {0.324f, 0.370f} },
+    /* silicon */
+    { {0.373f, 0.596f}, {0.400f, 0.630f}, {0.428f, 0.656f}, {0.464f, 0.695f},
+      {0.495f, 0.721f}, {0.547f, 0.758f}, {0.647f, 0.838f} },
+    /* double */
+    { {0.989f, 0.989f}, {1.024f, 1.024f}, {1.070f, 1.070f}, {1.099f, 1.099f},
+      {1.130f, 1.130f}, {0.000f, 0.000f}, {0.000f, 0.000f} },
+    /* led red */
+    { {1.620f, 1.757f}, {1.703f, 1.793f}, {1.753f, 1.837f}, {1.823f, 1.865f},
+      {1.858f, 1.873f}, {1.910f, 1.928f}, {0.000f, 0.000f} },
+    /* led blue */
+    { {2.126f, 2.572f}, {2.166f, 2.628f}, {2.208f, 2.817f}, {2.417f, 2.562f},
+      {2.481f, 2.481f}, {0.000f, 0.000f}, {0.000f, 0.000f} },
+};
+
+diode_family_t comp_test_diode_family(float vf, float test_amps)
+{
+    /* Written so that a NaN in either argument gives UNKNOWN */
+    if (!(vf >= DIODE_SHORT_VF && vf <= DIODE_OPEN_VF)) {
+        return DIODE_FAMILY_UNKNOWN;
+    }
+    if (!(test_amps >= DIODE_FAMILY_MIN_AMPS && test_amps <= DIODE_FAMILY_MAX_AMPS)) {
+        return DIODE_FAMILY_UNKNOWN;
+    }
+
+    /* A current that is a column of the table is the end of two stretches,
+     * and a family may have been read on one side of it only: try both */
+    for (int k = 0; k < DIODE_BAND_CURRENTS - 1; k++) {
+        float from = diode_band_amps[k];
+        float to = diode_band_amps[k + 1];
+        if (test_amps < from || test_amps > to) {
+            continue;
+        }
+        float along = log10f(test_amps / from) / log10f(to / from);
+
+        for (int row = 0; row < DIODE_FAMILY_COUNT - 1; row++) {
+            const float *one = diode_bands[row][k];
+            const float *two = diode_bands[row][k + 1];
+            if (one[1] == 0.0f || two[1] == 0.0f) {
+                continue;   /* not read at one end of this stretch */
+            }
+            float low = one[0] + (two[0] - one[0]) * along - DIODE_BAND_MARGIN;
+            float high = one[1] + (two[1] - one[1]) * along + DIODE_BAND_MARGIN;
+            if (vf >= low && vf <= high) {
+                return (diode_family_t)(row + 1);
+            }
+        }
+    }
+    return DIODE_FAMILY_UNKNOWN;
+}
+
+const char *comp_test_diode_family_name(diode_family_t family)
+{
+    switch (family) {
+    case DIODE_FAMILY_SCHOTTKY: return "Schottky";
+    case DIODE_FAMILY_SILICON:  return "Silicon";
+    case DIODE_FAMILY_DOUBLE:   return "2 junctions";
+    case DIODE_FAMILY_LED_RED:  return "LED red/yellow";
+    case DIODE_FAMILY_LED_BLUE: return "LED grn/blu/wht";
+    default:                    return "---";
+    }
 }
 
 /* ------------------------------------------------------------------ */
