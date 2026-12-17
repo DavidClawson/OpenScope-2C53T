@@ -157,7 +157,8 @@ both starting and stopping. The beep follows the meter chip's own buzzer line, a
 image `meter dump` showed the chip had never been put into continuity mode (no valid reading,
 submode 0). The new driver only starts and stops the tone when that line says so, so the lag
 is the chip's. The plain build does switch the chip
-into continuity; hearing the new beep there is still to do.
+into continuity, and so does the meter image (`guest-coldtrace-meter`). On that image the
+new beep starts as soon as the leads touch (unit #1, by ear).
 
 **Duty on an empty channel.** With nothing connected, CH2 could show a Duty such as 14 %.
 Its noise is ±1 count, but now and then a single spike stretched the record's span to the
