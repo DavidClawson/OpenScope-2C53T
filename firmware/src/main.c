@@ -1239,7 +1239,7 @@ int main(void)
      *     FPGA config sequence right above it is bench-validated and fragile.
      *     Keeping it downstream leaves that sequence's electrical environment
      *     exactly as it was validated.
-     * And BEFORE the fpga_set_meter_mode(meter_submode) call below, which
+     * And BEFORE the fpga_request_meter_mode(meter_submode) call below, which
      * consumes the restored meter submode, and before the display task exists. */
     settings_store_init();
 
@@ -1302,18 +1302,17 @@ int main(void)
     meter_autoselect_create_task();
 
     if (current_mode == MODE_MULTIMETER) {
-#if FPGA_WARM_HANDOFF_TEST
-        /* As the mode key does it (input_handler.c enter_mode): the meter
-         * poll task runs the transition once the scheduler is up, and the
-         * display task's first pass raises PC11 and USART2. Run inline here
-         * it could not work: these builds keep USART2 off until meter entry,
-         * and the queue creates above already raised BASEPRI, which masks
-         * the USART2 IRQ until the scheduler starts, so the SoC wake would
-         * sit out its timeout with nothing received. */
+        /* As the mode key does it (input_handler.c, BTN_MENU): the meter
+         * poll task runs the transition once the scheduler is up. It cannot
+         * run inline here in any build: the queue and task creates above
+         * leave BASEPRI at configMAX_SYSCALL_INTERRUPT_PRIORITY until the
+         * scheduler starts, which masks the USART2 IRQ (priority 5), so the
+         * meter SoC's wake would sit out FPGA_METER_SOC_WAKE_TIMEOUT_MS with
+         * nothing received. The coldtrace images have requested it this way
+         * since #119; the plain build still ran it inline until #128. In the
+         * coldtrace images the display task's first pass also raises PC11
+         * and USART2, which those builds keep off until meter entry. */
         fpga_request_meter_mode(meter_submode);
-#else
-        fpga_set_meter_mode(meter_submode);
-#endif
     } else {
         fpga_enter_scope_mode();
     }
