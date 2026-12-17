@@ -2,6 +2,11 @@
 
 *2026-12-17, bench unit #1. FPGA stage S1, branch `fpga-hello`.*
 
+> **Follow-up, later the same day:** the carry-chain guess below was wrong.
+> The cells were fine; two other bugs fed them bad inputs. With both fixed,
+> hello passes with carry chains on. See
+> [Constants that weren't](2026-12-17-constants-that-werent.md).
+
 Earlier today's devlog, [The clock never arrived](2026-12-17-the-clock-never-arrived.md),
 ended with a diagnosis: the open toolchain's flip-flops never clocked because
 nextpnr carried the clock over local wiring rather than the FPGA's global
