@@ -1,8 +1,8 @@
 # FPGA hello world — bench checklist
 
-**Status (2026-12-17): run on unit #1. The vendor-built image passes
-(`HI:OK S:48454C4F D:+1 LB:4/4`); the open-toolchain image loads but its
-flip-flops never clock. See [Bench results](#bench-results-unit-1-2026-12-16-17).**
+**Status (2026-12-17): S1 PASSES ON THE OPEN TOOLCHAIN.** `guest-hello-noalu-gsr`
+(yosys + nextpnr + apicula, two workarounds) reads `HI:OK S:48454C4F D:+1 LB:4/4`.
+The vendor-built image passes too. See [Open toolchain: the two faults](#open-toolchain-the-two-faults-2026-12-17).
 
 The first bitstream authored with the open toolchain (yosys +
 nextpnr-himbaechel + apicula with the GW1N-2 patches), loaded by the proven
@@ -104,11 +104,8 @@ What this settles:
   and the pin map all work for a design that isn't stock's. This was the
   question S1 existed to answer.
 - **The open toolchain's output is where the fault lies.** It configures the
-  chip and its combinational logic works, but its flip-flops never see a
-  clock. nextpnr can't yet route a pad clock onto this chip's global clock
-  network, so it carries the clock to the flops over local wires. Stock and
-  the vendor tools clock flops only from the global network. Fixing that
-  routing is the next toolchain job; it happens in the `fpga-2c53t` repo.
+  chip and its combinational logic works, but its flip-flops never change.
+  (This first read blamed the clock routing. That was wrong; see below.)
 - **The vendor toolchain is a usable fallback.** Gowin EDA Education, targeting
   `GW1N-UV1P5QN48XFC7/I6`, emits our chip's exact IDCODE (`0x0120681B`), and
   its bitstreams load through this loader unchanged after `stockshape.py`.
@@ -116,3 +113,29 @@ What this settles:
 The two A/B images, `guest-diag2` and `guest-vdiag2`, stay in the Makefile;
 probe them with `python3 scripts/fpga_probe_diag2.py` (USB shell, not MCP).
 
+## Open toolchain: the two faults (2026-12-17)
+
+| Image | Change | `CFG` | Line 4 / probe | Meaning |
+|---|---|---|---|---|
+| `guest-diag2-gclkpin` | global clock, every hop bit-identical to `guest-vdiag2` | `0003F460 D1` | probe: qp always 1, qn always 0 | Still frozen, so the clock route was not the cause. |
+| `guest-hello-gsr` | `guest-hello` + GSR input tied high (8 bits) | `0003F460 D1` | `HI:NO S:48450000`, frames `4845000048450000` | **The flops clock.** The counters miscount. |
+| `guest-hello-gclk-gsr` | the same, on the global clock | `0003F460 D1` | `HI:NO S:08400840 D:+0` | The counters still miscount. |
+| **`guest-hello-noalu-gsr`** | **no carry chains, global clock, GSR tied** | **`0003F460 D1`** | **`HI:OK S:48454C4F D:+1 LB:4/4`, frames `…07/08`, `…09/0A`, `…0B/0C`** | **Hello world from the open toolchain.** |
+
+1. **GSR.** The chip's global set/reset input is active low. Stock and the
+   vendor tools both tie it high explicitly (8 routing bits in one corner
+   tile). apicula leaves it unconnected, assuming that reads as high. On the
+   silicon it doesn't: every flop is held at its reset value. That is why
+   `guest-hello` and `guest-diag2` were frozen.
+2. **Carry chains.** Once the flops clock, counters built on the FPGA's
+   hardware carry chain count wrong, and nextpnr reports no timing problem.
+   The vendor's working hello uses carry chains too, so apicula encodes them
+   differently from the vendor. Building the counters from plain LUTs
+   (`synth_gowin -noalu`) avoids it.
+3. Clocking over local wires really does fail hold timing (nextpnr flags it
+   on the no-carry build), so the passing image uses the global clock.
+
+Both workarounds live in `fpga-2c53t` (`hello/diag/gsrtie_pack.py`,
+`work/m58_noalu/build.sh`). The real fixes, a native GSR tie in the packer and
+correct carry-chain bits, are toolchain work there. The four images above are
+Makefile targets on this branch.

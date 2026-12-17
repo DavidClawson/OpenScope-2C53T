@@ -1176,6 +1176,38 @@ guest-vhello: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_
 guest-vhello: LDSCRIPT = ld/at32f403a_guest.ld
 guest-vhello: clean all
 
+# [BENCH 2026-12-17] M57/M58: S1 PASSES ON THE OPEN TOOLCHAIN. Built in
+# fpga-2c53t (work/m57_gclk, work/m57_gsr, work/m58_noalu); bench readings
+# in docs/fpga_hello_world_bench.md. Two toolchain faults, found in order:
+#   GSR: stock and Gowin EDA tie GSRI (tile (0,1) C4) to VCC; apicula sets no
+#        bits, so GSR stays asserted and every flop holds its init value.
+#        Worked around by hello/diag/gsrtie_pack.py (+8 bits).
+#   ALU: with GSR tied, carry-chain counters miscount. Worked around by
+#        yosys synth_gowin -noalu.
+#   guest-diag2-gclkpin   -- M57 candidate B: vendor-identical global clock, no tie.
+#                            D1, flops FROZEN (so the clock path was not the cause)
+#   guest-hello-gsr       -- M55 hello (X-wire clocks) + GSR tie: flops clock,
+#                            counters wrong (S:48450000)
+#   guest-hello-gclk-gsr  -- hello on the global clock + GSR tie: counters wrong
+#                            (S:08400840)
+#   guest-hello-noalu-gsr -- no carry chains, global clock, GSR tie:
+#                            HI:OK S:48454C4F D:+1 LB:4/4  <-- S1
+guest-diag2-gclkpin: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_diag2_gclkpin.h"' -DSCOPE_DEBUG_OVERLAY
+guest-diag2-gclkpin: LDSCRIPT = ld/at32f403a_guest.ld
+guest-diag2-gclkpin: clean all
+
+guest-hello-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_m55_gsr.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-gsr: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-gsr: clean all
+
+guest-hello-gclk-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_gclk_gsr.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-gclk-gsr: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-gclk-gsr: clean all
+
+guest-hello-noalu-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_noalu_gsr.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-noalu-gsr: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-noalu-gsr: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD
