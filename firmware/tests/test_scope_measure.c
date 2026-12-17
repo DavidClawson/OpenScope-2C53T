@@ -586,6 +586,82 @@ static int test_clip(void)
     return bad;
 }
 
+/*
+ * The level gate against single-sample noise (2026-12-16). An idle CH2 is
+ * +-1 count of noise, but now and then one spike stretches RAW max-min to 6,
+ * and a gate on raw pp then let Duty print 0.1% or 88% for a channel with
+ * nothing on it. The gate is on pp_robust. Controls: each refusal below is
+ * checked to be one the old raw-pp rule would have PASSED, so these checks
+ * can fail; and every real signal in the fixtures must still pass.
+ */
+static int load_records(const char *path, int with_header,
+                        uint8_t (*out)[N], int max)
+{
+    static char line[16384];
+    FILE *fh = fopen(path, "r");
+    if (!fh) { printf("FAIL: cannot open %s\n", path); return -1; }
+    int count = -1, got = 0;
+    while (fgets(line, sizeof line, fh)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        if (count < 0) { count = atoi(line); continue; }
+        if (with_header) {                 /* "range code fs drive span" line */
+            if (!fgets(line, sizeof line, fh)) break;
+        }
+        if (got >= max) break;
+        char *p = line;
+        for (int i = 0; i < N; i++) out[got][i] = (uint8_t)strtol(p, &p, 10);
+        got++;
+    }
+    fclose(fh);
+    if (got != count) { printf("FAIL: %s: %d of %d records\n", path, got, count); return -1; }
+    return got;
+}
+
+static int test_level_gate(void)
+{
+    static uint8_t buf[N];
+    static uint8_t recs[80][N];
+    scope_measure_t m;
+    int bad = 0;
+
+    /* Synthetic: +-1 dither with one spike to +5. */
+    for (int i = 0; i < N; i++) buf[i] = (uint8_t)(127 + (i % 3));
+    buf[500] = 133;
+    scope_measure_record(buf, N, &m);
+    bad += chk("spike: raw pp reaches the floor (old rule would pass)",
+               m.pp >= SCOPE_MEASURE_MIN_PP);
+    bad += chk("spike: NOT level_valid", !m.level_valid);
+
+    /* Real: CH2 idle on unit #1, 40 records. */
+    int n = load_records("tests/fixtures/scope_records_ch2_idle.txt", 0, recs, 80);
+    if (n < 0) return bad + 1;
+    int refused = 0, old_pass = 0;
+    for (int r = 0; r < n; r++) {
+        scope_measure_record(recs[r], N, &m);
+        if (!m.level_valid) refused++;
+        if (m.pp >= SCOPE_MEASURE_MIN_PP) old_pass++;
+    }
+    printf("   CH2 idle: %d/%d refused; the raw-pp rule would pass %d\n", refused, n, old_pass);
+    bad += chk("CH2 idle: every record refused", refused == n);
+    bad += chk("CH2 idle: the fixture holds records the old rule passed", old_pass > 0);
+
+    /* Real signals: every record of both sine sets keeps its level. */
+    const char *sets[] = { "tests/fixtures/scope_records.txt",
+                           "tests/fixtures/scope_records_heldout.txt" };
+    for (int k = 0; k < 2; k++) {
+        n = load_records(sets[k], 1, recs, 80);
+        if (n < 0) { bad++; continue; }
+        int kept = 0;
+        for (int r = 0; r < n; r++) {
+            scope_measure_record(recs[r], N, &m);
+            if (m.level_valid) kept++;
+        }
+        printf("   %s: %d/%d keep level_valid\n", sets[k], kept, n);
+        bad += chk("real signals: every record keeps level_valid", kept == n);
+    }
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     g_verbose = (argc > 1 && strcmp(argv[1], "-v") == 0);
@@ -608,6 +684,12 @@ int main(int argc, char **argv)
     printf("   %d failed check(s) -> %s\n\n", b_bad,
            b_bad > 0 ? "control OK (test can fail)" : "*** CONTROL FAILED ***");
     if (b_bad == 0) fail = 1;
+
+    printf("level gate vs single-sample noise (CH2 idle, 2026-12-16)\n");
+    int gate_bad = test_level_gate();
+    printf("   %d failed check(s) -> %s\n\n", gate_bad,
+           gate_bad == 0 ? "PASS" : "*** FAIL ***");
+    if (gate_bad) fail = 1;
 
     printf("period-bias sweep (issue #26)\n");
     int sweep_bad = test_period_sweep();

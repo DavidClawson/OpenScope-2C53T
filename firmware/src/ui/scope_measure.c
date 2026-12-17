@@ -90,7 +90,12 @@ void scope_measure_record(const uint8_t *samples, uint16_t n,
         out->ac_rms = sqrtf((float)var);
     }
 
-    out->level_valid = (out->pp >= SCOPE_MEASURE_MIN_PP);
+    /* The gate uses the ROBUST span. Raw max-min lets one stray sample open
+     * it: an idle CH2 (noise +-1 count) reached pp 6 in 2 records of 40 on a
+     * single spike, and the strip then printed Duty 0.1% and 88%. Its
+     * pp_robust stayed 2 in all 40, and no real signal in the fixtures has
+     * pp_robust below 10. */
+    out->level_valid = (out->pp_robust >= SCOPE_MEASURE_MIN_PP);
     if (!out->level_valid)
         return;                     /* duty/cycles would be counting noise */
 

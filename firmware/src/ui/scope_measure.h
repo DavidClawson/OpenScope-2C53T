@@ -50,10 +50,13 @@
 #include <stdbool.h>
 
 /*
- * A record whose peak-to-peak is below this is treated as "no discernible
- * signal": the mid-level threshold would be sitting inside the noise, so duty
- * and cycle count would be counting noise, not the waveform. 6 counts of
- * 255 ~ 2.4% of the ADC span.
+ * A record whose ROBUST peak-to-peak (pp_robust, 0.5% trimmed from each end)
+ * is below this is treated as "no discernible signal": the mid-level
+ * threshold would be sitting inside the noise, so duty and cycle count would
+ * be counting noise, not the waveform. 6 counts of 255 ~ 2.4% of the ADC
+ * span. Raw pp was used until 2026-12-16; a single noise spike opened it.
+ * The cost: a pulse narrower than 0.5% of the record (5 samples of 1024)
+ * is trimmed away and its record reads as no signal.
  */
 #define SCOPE_MEASURE_MIN_PP  6u
 
@@ -94,7 +97,7 @@ typedef struct {
     float    mean;          /* DC level                                      */
     float    ac_rms;        /* RMS about the mean (mean removed)             */
 
-    /* True once pp >= SCOPE_MEASURE_MIN_PP. When false, duty_pct and cycles
+    /* True once pp_robust >= SCOPE_MEASURE_MIN_PP. When false, duty_pct and cycles
      * are meaningless and MUST NOT be displayed. */
     bool     level_valid;
 
