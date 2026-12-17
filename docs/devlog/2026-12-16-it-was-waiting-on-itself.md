@@ -141,6 +141,34 @@ went in, which the log showed and memory didn't.
 The fix is in for every build. What it doesn't cover: only one PC was tested (Linux, through a
 hub), and the length of the masked stretch was never timed. The fix makes that length not matter.
 
+## The evening: the demo trace, a better beep, and two small fixes
+
+**No more demo trace.** The scope used to draw a made-up waveform for about half a second
+before the first real record arrived. In the images that configure the FPGA themselves
+(`guest-coldtrace` and its variants) the screen now starts on an empty grid until real data
+comes in. Builds without live capture, and the emulator, still have the demo.
+
+**The beep.** The continuity beep toggled the buzzer pin from a 1 ms task, which gave a
+500 Hz square: low and weak. The buzzer is now driven by a hardware timer (TMR11, the one
+stock uses), which can play any pitch from 20 Hz to 20 kHz. Stock beeps at 2 kHz. We tried
+1.5, 2, 2.7 and 3.5 kHz on unit #1 by ear and picked **2.7 kHz**. There is a `beep` shell
+command to play a tone or a sweep. On the scope image the new beep came about 1.5 s late,
+both starting and stopping. The beep follows the meter chip's own buzzer line, and on that
+image `meter dump` showed the chip had never been put into continuity mode (no valid reading,
+submode 0). The new driver only starts and stops the tone when that line says so, so the lag
+is the chip's. The plain build does switch the chip
+into continuity; hearing the new beep there is still to do.
+
+**Duty on an empty channel.** With nothing connected, CH2 could show a Duty such as 14 %.
+Its noise is ±1 count, but now and then a single spike stretched the record's span to the
+6-count floor that decides "is there a signal here". The floor now uses the span with the
+outer 0.5 % of samples trimmed off from each end. On 40 records from an idle CH2 that
+trimmed span was 2 every time. On the 132 real signal records in the test sets it was never
+below 10.
+
+**`mode meter` from the shell** left the scope's top bar on the screen, with "METER"
+written over its middle. It now repaints the screen the way the MODE key does.
+
 Evidence: `docs/experiments/2026-12-16-96-fs-low.md`,
 `docs/experiments/2026-12-16-97-time-live-cost.md`,
 `docs/experiments/2026-12-16-98-fft-code-in-window.md`,
