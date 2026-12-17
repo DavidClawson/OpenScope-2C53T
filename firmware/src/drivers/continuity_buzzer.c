@@ -4,6 +4,7 @@
 
 #include "continuity_buzzer.h"
 #include "continuity_veto.h"
+#include "buzzer_pwm.h"
 #include "at32f403a_407.h"
 #include "fpga.h"
 #include "meter_data.h"
@@ -14,8 +15,6 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#define BUZZER_PIN       GPIO_PINS_9
-#define BUZZER_GPIO      GPIOB
 #define BUZZER_TASK_MS   1U
 #define BUZZER_IDLE_MS   5U
 #define BUZZER_LATCH_MS  350U
@@ -45,7 +44,13 @@ static TaskHandle_t buzzer_task_handle;
 static volatile TickType_t buzzer_force_until_tick;
 static volatile bool buzzer_task_started;
 static volatile bool buzzer_active_now;
-static volatile uint32_t buzzer_toggle_count;
+static volatile uint32_t buzzer_start_count;   /* beeps started since boot */
+/* The continuity tone, 2.7 kHz at 40 %. Stock's meter beep is 2 kHz at
+ * 40 % (TMR11 C1DT = 10 of 25, whatever the volume setting); 2.7 kHz was
+ * picked by ear on unit #1 against 1.5 / 2 / 3.5 kHz (2026-12-16) as the
+ * pitch a meter is expected to make. RAM only; `beep tone` sets it. */
+static volatile uint32_t cont_tone_hz = 2700u;
+static volatile uint32_t cont_tone_duty = 40u;
 static volatile uint32_t buzzer_create_fail_count;
 
 /* Same rule as the screen (meter_data.c). Used by the fallback path; on the
@@ -186,16 +191,11 @@ void continuity_buzzer_init(void)
 #ifdef EMULATOR_BUILD
     return;
 #else
-    crm_periph_clock_enable(CRM_GPIOB_PERIPH_CLOCK, TRUE);
+    /* PB9 is TMR11 CH1, a hardware tone (buzzer_pwm.c), as stock drives it.
+     * It replaced a 1 ms GPIO toggle, a 500 Hz square. */
+    buzzer_pwm_init();
 
     gpio_init_type cfg;
-    gpio_default_para_init(&cfg);
-    cfg.gpio_pins = BUZZER_PIN;
-    cfg.gpio_mode = GPIO_MODE_OUTPUT;
-    cfg.gpio_out_type = GPIO_OUTPUT_PUSH_PULL;
-    cfg.gpio_drive_strength = GPIO_DRIVE_STRENGTH_MODERATE;
-    gpio_init(BUZZER_GPIO, &cfg);
-    BUZZER_GPIO->clr = BUZZER_PIN;
 
     /* PC3 continuity detect: input with PULL-UP, as stock configures it
      * (gpio_init struct before 0x0802C74A: pins 0x0008, pull 0x18, mode 0x00).
@@ -230,7 +230,7 @@ static void buzzer_task(void *arg)
 {
     (void)arg;
 
-    bool level = false;
+    bool sounding = false;
     for (;;) {
         TickType_t now = xTaskGetTickCount();
         bool force_active = buzzer_force_until_tick != 0 &&
@@ -240,18 +240,21 @@ static void buzzer_task(void *arg)
         }
         buzzer_active_now = force_active || continuity_short_active(now);
 
+        /* The timer makes the tone; this only starts and stops it, so a
+         * `beep` from the shell is left alone while no short is present.
+         * The 1 ms / 5 ms cadence is the short detector's sampling rate. */
         if (buzzer_active_now) {
-            if (level) {
-                BUZZER_GPIO->clr = BUZZER_PIN;
-            } else {
-                BUZZER_GPIO->scr = BUZZER_PIN;
+            if (!sounding) {
+                buzzer_pwm_set(cont_tone_hz, cont_tone_duty);
+                sounding = true;
+                buzzer_start_count++;
             }
-            level = !level;
-            buzzer_toggle_count++;
             vTaskDelay(pdMS_TO_TICKS(BUZZER_TASK_MS));
         } else {
-            BUZZER_GPIO->clr = BUZZER_PIN;
-            level = false;
+            if (sounding) {
+                buzzer_pwm_off();
+                sounding = false;
+            }
             vTaskDelay(pdMS_TO_TICKS(BUZZER_IDLE_MS));
         }
     }
@@ -272,7 +275,7 @@ void continuity_buzzer_create_task(void)
         buzzer_task_handle = NULL;
         buzzer_task_started = false;
         buzzer_create_fail_count++;
-        BUZZER_GPIO->clr = BUZZER_PIN;
+        buzzer_pwm_off();
     }
 #endif
 }
@@ -285,7 +288,7 @@ void continuity_buzzer_force_ms(uint32_t duration_ms)
     if (duration_ms == 0) {
         buzzer_force_until_tick = 0;
         buzzer_active_now = false;
-        BUZZER_GPIO->clr = BUZZER_PIN;
+        buzzer_pwm_off();
         return;
     }
     if (duration_ms > 5000U) {
@@ -296,7 +299,7 @@ void continuity_buzzer_force_ms(uint32_t duration_ms)
 }
 
 void continuity_buzzer_snapshot(bool *task_started, bool *active,
-                                uint32_t *toggle_count,
+                                uint32_t *start_count,
                                 uint32_t *create_fail_count)
 {
     if (task_started) {
@@ -305,10 +308,22 @@ void continuity_buzzer_snapshot(bool *task_started, bool *active,
     if (active) {
         *active = buzzer_active_now;
     }
-    if (toggle_count) {
-        *toggle_count = buzzer_toggle_count;
+    if (start_count) {
+        *start_count = buzzer_start_count;
     }
     if (create_fail_count) {
         *create_fail_count = buzzer_create_fail_count;
     }
+}
+
+void continuity_buzzer_tone_set(uint32_t hz, uint32_t duty_pct)
+{
+    cont_tone_hz = hz;
+    cont_tone_duty = duty_pct;
+}
+
+void continuity_buzzer_tone_get(uint32_t *hz, uint32_t *duty_pct)
+{
+    if (hz) *hz = cont_tone_hz;
+    if (duty_pct) *duty_pct = cont_tone_duty;
 }

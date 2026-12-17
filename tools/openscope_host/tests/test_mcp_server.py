@@ -425,7 +425,7 @@ class TestDenyListAgainstFirmwareTable(unittest.TestCase):
     # without scope_press's Settings guard, so it is no lower than unsafe,
     # where scope_press filters nothing but POWER either (and btn refuses POWER).
     REVIEWED_UNSAFE_ONLY = {
-        "?", "usbstat heal", "btn", "usart raw", "usart tx", "bench snapshot", "buzzer test",
+        "?", "usbstat heal", "btn", "usart raw", "usart tx", "bench snapshot", "buzzer test", "beep",
         "mem read", "flash diag", "screen dump", "screen dumpbin", "screen shadow",
         "fpga cmd", "fpga frame", "fpga selftest", "fpga stock diag", "fpga stock clear",
         "fpga stock set",

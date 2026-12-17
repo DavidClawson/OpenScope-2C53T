@@ -21,6 +21,7 @@
 #include "cal_backup.h"
 #include "rtt.h"
 #include "continuity_buzzer.h"
+#include "buzzer_pwm.h"
 #include "esp_comm.h"
 #include "battery.h"
 #include "button_scan.h"
@@ -1633,7 +1634,7 @@ static void cmd_buzzer_test(const char *args)
     uint32_t duration = 750;
     bool started = false;
     bool active = false;
-    uint32_t toggles = 0;
+    uint32_t starts = 0;
     uint32_t create_failures = 0;
 
     if (args && *args) {
@@ -1644,13 +1645,98 @@ static void cmd_buzzer_test(const char *args)
     }
 
     continuity_buzzer_force_ms(duration);
-    continuity_buzzer_snapshot(&started, &active, &toggles, &create_failures);
-    usb_debug_printf("buzzer forced_ms=%lu task=%u active=%u toggles=%lu create_fail=%lu\r\n",
+    continuity_buzzer_snapshot(&started, &active, &starts, &create_failures);
+    usb_debug_printf("buzzer forced_ms=%lu task=%u active=%u starts=%lu create_fail=%lu\r\n",
                      duration,
                      started ? 1U : 0U,
                      active ? 1U : 0U,
-                     toggles,
+                     starts,
                      create_failures);
+}
+
+/* beep <hz> [ms] [duty]                 play one tone
+ * beep sweep <from> <to> <step> [ms]    a tone per step, a gap between
+ * beep tone [hz [duty]]                 show or set the continuity tone
+ * Tones come from TMR11 (buzzer_pwm.c). The shell task sleeps through them,
+ * so the prompt returns when they end. */
+static bool beep_parse(const char **pp, uint32_t *out)
+{
+    const char *p = *pp;
+    while (*p == ' ') p++;
+    if (*p < '0' || *p > '9') return false;
+    char *end;
+    unsigned long v = strtoul(p, &end, 10);
+    *out = (uint32_t)v;
+    *pp = end;
+    return true;
+}
+
+static void beep_play(uint32_t hz, uint32_t ms, uint32_t duty)
+{
+    uint32_t got_hz = 0, got_duty = 0;
+    buzzer_pwm_set(hz, duty);
+    buzzer_pwm_get(&got_hz, &got_duty);
+    usb_debug_printf("beep %lu Hz %lu ms duty %lu%%\r\n", got_hz, ms, got_duty);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    buzzer_pwm_off();
+}
+
+static void cmd_beep(const char *args)
+{
+    const char *p = args ? args : "";
+    while (*p == ' ') p++;
+    uint32_t a = 0, b = 0, c = 0;
+
+    if (strncmp(p, "tone", 4) == 0) {
+        p += 4;
+        if (beep_parse(&p, &a)) {
+            uint32_t duty = 40;
+            if (beep_parse(&p, &b)) duty = b;
+            if (a < BUZZER_HZ_MIN || a > BUZZER_HZ_MAX || duty > BUZZER_DUTY_MAX) {
+                usb_debug_printf("tone: %u..%u Hz, duty 0..%u%%\r\n",
+                                 BUZZER_HZ_MIN, BUZZER_HZ_MAX, BUZZER_DUTY_MAX);
+                return;
+            }
+            continuity_buzzer_tone_set(a, duty);
+        }
+        continuity_buzzer_tone_get(&a, &b);
+        usb_debug_printf("continuity tone %lu Hz duty %lu%%\r\n", a, b);
+        return;
+    }
+
+    if (strncmp(p, "sweep", 5) == 0) {
+        p += 5;
+        uint32_t ms = 300;
+        if (!beep_parse(&p, &a) || !beep_parse(&p, &b) || !beep_parse(&p, &c) ||
+            c == 0 || a < BUZZER_HZ_MIN || b > BUZZER_HZ_MAX || a > b) {
+            usb_send_str("Usage: beep sweep <from> <to> <step> [ms<=2000]\r\n");
+            return;
+        }
+        uint32_t m;
+        if (beep_parse(&p, &m)) ms = m;
+        if (ms > 2000u || (b - a) / c > 40u) {
+            usb_send_str("sweep: at most 41 steps of at most 2000 ms\r\n");
+            return;
+        }
+        for (uint32_t f = a; f <= b; f += c) {
+            beep_play(f, ms, 40);
+            vTaskDelay(pdMS_TO_TICKS(ms / 2u + 100u));
+        }
+        return;
+    }
+
+    if (!beep_parse(&p, &a)) {
+        usb_send_str("Usage: beep <hz> [ms<=3000] [duty<=50]\r\n");
+        return;
+    }
+    uint32_t ms = 300, duty = 40;
+    if (beep_parse(&p, &b)) ms = b;
+    if (beep_parse(&p, &c)) duty = c;
+    if (a < BUZZER_HZ_MIN || a > BUZZER_HZ_MAX || ms > 3000u || duty > BUZZER_DUTY_MAX) {
+        usb_send_str("Usage: beep <hz 20..20000> [ms<=3000] [duty<=50]\r\n");
+        return;
+    }
+    beep_play(a, ms, duty);
 }
 
 static void cmd_gpio_read(const char *args)
@@ -8277,6 +8363,10 @@ static const shell_cmd_t shell_cmds[] = {
           "gpio scan                       Scan FPGA-related pins\r\n"),
     CMD_A("buzzer test", cmd_buzzer_test, 0,
           "buzzer test [ms]                Force continuity buzzer briefly\r\n"),
+    CMD_A("beep", cmd_beep, SC_NEEDARGS,
+          "beep <hz> [ms] [duty]           Play a tone (TMR11 on PB9)\r\n"
+          "beep sweep <lo> <hi> <step> [ms] A tone per step\r\n"
+          "beep tone [hz [duty]]           Show/set the continuity tone (RAM)\r\n"),
     CMD_A("mem read", cmd_mem_read, SC_NEEDARGS,
           "mem read <addr> [count]         Read 32-bit words\r\n" "  e.g.: mem read 0x40021000 4\r\n"),
     CMD_A("mem write", cmd_mem_write, SC_NEEDARGS,
