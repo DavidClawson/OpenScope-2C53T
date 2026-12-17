@@ -1,6 +1,8 @@
 # FPGA hello world — bench checklist
 
-**Status: built, not yet run on hardware (2026-12-15).**
+**Status (2026-12-17): run on unit #1. The vendor-built image passes
+(`HI:OK S:48454C4F D:+1 LB:4/4`); the open-toolchain image loads but its
+flip-flops never clock. See [Bench results](#bench-results-unit-1-2026-12-16-17).**
 
 The first bitstream authored with the open toolchain (yosys +
 nextpnr-himbaechel + apicula with the GW1N-2 patches), loaded by the proven
@@ -85,3 +87,32 @@ cannot pass: "HELO" contains zero bits, and the loopback checks both levels.
 
 Nothing here can damage the board. The image lives only in FPGA SRAM, drives
 a single pin that only the FPGA ever drives, and is gone after a power cycle.
+
+## Bench results, unit #1 (2026-12-16/17)
+
+| Image | Built by | `CFG` | Line 4 / probe | Meaning |
+|---|---|---|---|---|
+| (before the power cycle) | | `00000000 D0` | `HI:NO S:00000000 LB:2/4` | The config port stays closed until a true power cycle, as expected. |
+| `guest-hello` | open toolchain | `0003F460 D1` | `HI:NO S:00000000 LB:4/4`, frames all zero | Accepted and running. CS high gives a working inverter by hand, but the shift register never moves. |
+| `guest-diag2` | open toolchain | `0003F460 D1` | probe: qp always 1, qn always 0 | Two flops frozen at their power-up values: no clock edge ever arrives. |
+| `guest-vdiag2` | Gowin EDA | `0003F460 D1` | probe: 6/6 OK | The same Verilog: preset, clear and clock edge all work. |
+| **`guest-vhello`** | **Gowin EDA** | **`0003F460 D1`** | **`HI:OK S:48454C4F D:+1 LB:4/4`, 3/3 runs** | **Hello world. The counter advances every frame (`…07`, `…08`, `…09`).** |
+
+What this settles:
+
+- **The load path is proven.** The bit-bang loader, the stock-shaped packing
+  and the pin map all work for a design that isn't stock's. This was the
+  question S1 existed to answer.
+- **The open toolchain's output is where the fault lies.** It configures the
+  chip and its combinational logic works, but its flip-flops never see a
+  clock. nextpnr can't yet route a pad clock onto this chip's global clock
+  network, so it carries the clock to the flops over local wires. Stock and
+  the vendor tools clock flops only from the global network. Fixing that
+  routing is the next toolchain job; it happens in the `fpga-2c53t` repo.
+- **The vendor toolchain is a usable fallback.** Gowin EDA Education, targeting
+  `GW1N-UV1P5QN48XFC7/I6`, emits our chip's exact IDCODE (`0x0120681B`), and
+  its bitstreams load through this loader unchanged after `stockshape.py`.
+
+The two A/B images, `guest-diag2` and `guest-vdiag2`, stay in the Makefile;
+probe them with `python3 scripts/fpga_probe_diag2.py` (USB shell, not MCP).
+

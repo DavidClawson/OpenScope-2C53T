@@ -1144,6 +1144,38 @@ guest-hello-native: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_C
 guest-hello-native: LDSCRIPT = ld/at32f403a_guest.ld
 guest-hello-native: clean all
 
+# [BENCH 2026-12-16] M56 flop bisect. guest-hello loaded (DONE_FINAL) and its
+# combinational path answered, but no flip-flop ever changed state. These three
+# images are the A/B that located the fault. All are probed by hand over USB
+# after `fpga busrelease` (gpio mode B3/B5/B6 out, gpio set, gpio read B4); the
+# probe is scripts/fpga_probe_diag2.py. Power-cycle after flashing,
+# as for guest-hello. Sources and the other bisect steps: fpga-2c53t hello/diag/.
+#
+# guest-diag2 -- two flops, open toolchain (yosys/nextpnr/apicula). CS low:
+# MISO = qp (MOSI high presets to 1, SCLK rising edge loads 0); CS high: MISO =
+# qn (MOSI high clears to 0, SCLK rising edge loads 1). Bench, unit #1: FROZEN at
+# the power-up values, i.e. the clock never arrives. nextpnr clocks these flops
+# over X wires; stock and the vendor clock only from the global network.
+guest-diag2: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_diag2.h"' -DSCOPE_DEBUG_OVERLAY
+guest-diag2: LDSCRIPT = ld/at32f403a_guest.ld
+guest-diag2: clean all
+
+# guest-vdiag2 -- guest-diag2's exact Verilog built by the VENDOR toolchain
+# (Gowin EDA Education, GW1N-UV1P5QN48XFC7/I6: same die and IDCODE 0x0120681B),
+# stock-shaped. Bench, unit #1: 6/6 checks OK (preset, clear, clock edge). The
+# positive control: board, pins and loader are fine; the fault is in the open
+# toolchain's output.
+guest-vdiag2: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_vdiag2.h"' -DSCOPE_DEBUG_OVERLAY
+guest-vdiag2: LDSCRIPT = ld/at32f403a_guest.ld
+guest-vdiag2: clean all
+
+# guest-vhello -- the M55 hello design built by the vendor toolchain. Read as
+# guest-hello (overlay line 4, `fpga hello`). Bench, unit #1, 3/3 runs:
+# HI:OK S:48454C4F D:+1 LB:4/4 -- the S1 hello world on silicon.
+guest-vhello: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_vhello.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-vhello: LDSCRIPT = ld/at32f403a_guest.ld
+guest-vhello: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD
