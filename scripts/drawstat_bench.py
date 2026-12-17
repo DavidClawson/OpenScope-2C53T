@@ -29,7 +29,8 @@ from bench import Scope, JDS6600  # noqa: E402
 VIEWS = ["time", "fft", "split", "waterfall", "xy"]
 METER = re.compile(r"meter_ui draws=(\d+) full_clears=(\d+) partial_clears=(\d+) "
                    r"draw_us=(\d+) max_draw_us=(\d+) over_budget=(\d+)")
-ROW = re.compile(r"^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$")
+# The 8th column (away_us, EXP-97) is absent on older images.
+ROW = re.compile(r"^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+(\d+))?\s*$")
 
 
 def read_stats(sc):
@@ -38,8 +39,9 @@ def read_stats(sc):
         m = ROW.match(line.strip())
         if m:
             k = m.group(1)
-            n, avg, last, mx, px, win = (int(g) for g in m.groups()[1:])
-            out[k] = dict(n=n, avg_us=avg, last_us=last, max_us=mx, px=px, win=win)
+            n, avg, last, mx, px, win = (int(g) for g in m.groups()[1:7])
+            away = int(m.group(8)) if m.group(8) is not None else -1
+            out[k] = dict(n=n, avg_us=avg, last_us=last, max_us=mx, px=px, win=win, away_us=away)
     return out
 
 
@@ -113,16 +115,17 @@ def main():
     us = [d[0] for d in md]
     if us:
         results["meter"] = {"draw": dict(n=len(us), avg_us=sum(us) // len(us), last_us=us[-1],
-                                         max_us=max(us), px=0, win=0,
+                                         max_us=max(us), px=0, win=0, away_us=-1,
                                          full=sum(1 for d in md if d[1]), over_budget=ob)}
 
-    print("%-10s %-11s %6s %8s %8s %9s %9s %7s"
-          % ("view", "kind", "n", "avg_us", "max_us", "px/draw", "win/draw", "per s"))
+    print("%-10s %-11s %6s %8s %8s %9s %9s %7s %8s"
+          % ("view", "kind", "n", "avg_us", "max_us", "px/draw", "win/draw", "per s", "away_us"))
     for name in VIEWS + ["keys", "meter"]:
         for k, d in results.get(name, {}).items():
             rate = d["n"] / a.seconds if name not in ("keys", "meter") else float("nan")
-            print("%-10s %-11s %6d %8d %8d %9d %9d %7.1f"
-                  % (name, k, d["n"], d["avg_us"], d["max_us"], d["px"], d["win"], rate))
+            print("%-10s %-11s %6d %8d %8d %9d %9d %7.1f %8s"
+                  % (name, k, d["n"], d["avg_us"], d["max_us"], d["px"], d["win"], rate,
+                     d.get("away_us", -1) if d.get("away_us", -1) >= 0 else "-"))
     if "meter" in results:
         d = results["meter"]["draw"]
         print("meter: %d draws sampled (%d full), over_budget +%d (px/win not counted there)"

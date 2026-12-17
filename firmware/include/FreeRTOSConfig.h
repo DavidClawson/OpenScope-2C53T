@@ -65,6 +65,16 @@
 #define configUSE_TRACE_FACILITY                1
 #define configUSE_STATS_FORMATTING_FUNCTIONS    0
 
+/* drawstat (src/ui/drawstat.h, EXP-97): how long the task being timed spends
+ * switched out, so `ui drawstat` can split a slow draw into its own cost and
+ * preemption. pxCurrentTCB is the task leaving / arriving. */
+#if !defined(__ASSEMBLER__)
+void drawstat_task_out(void *tcb);
+void drawstat_task_in(void *tcb);
+#endif
+#define traceTASK_SWITCHED_OUT()    drawstat_task_out((void *)pxCurrentTCB)
+#define traceTASK_SWITCHED_IN()     drawstat_task_in((void *)pxCurrentTCB)
+
 /* Co-routine (not used) */
 #define configUSE_CO_ROUTINES                   0
 

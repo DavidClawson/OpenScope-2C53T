@@ -1,0 +1,176 @@
+{
+ "time": {
+  "time-live": {
+   "n": 16,
+   "avg_us": 34188,
+   "last_us": 34807,
+   "max_us": 34807,
+   "px": 53760,
+   "win": 320,
+   "away_us": 414
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 11876,
+   "last_us": 11606,
+   "max_us": 12812,
+   "px": 8472,
+   "win": 228,
+   "away_us": 375
+  }
+ },
+ "fft": {
+  "fft": {
+   "n": 17,
+   "avg_us": 37350,
+   "last_us": 37049,
+   "max_us": 40209,
+   "px": 62231,
+   "win": 600,
+   "away_us": 912
+  },
+  "strip": {
+   "n": 15,
+   "avg_us": 13902,
+   "last_us": 11664,
+   "max_us": 27922,
+   "px": 8471,
+   "win": 227,
+   "away_us": 2226
+  },
+  "fft-math": {
+   "n": 17,
+   "avg_us": 13291,
+   "last_us": 13121,
+   "max_us": 16061,
+   "px": 0,
+   "win": 0,
+   "away_us": 556
+  },
+  "fft-cols": {
+   "n": 17,
+   "avg_us": 10619,
+   "last_us": 10561,
+   "max_us": 10844,
+   "px": 47680,
+   "win": 320,
+   "away_us": 193
+  }
+ },
+ "split": {
+  "split": {
+   "n": 16,
+   "avg_us": 37702,
+   "last_us": 37983,
+   "max_us": 38223,
+   "px": 62230,
+   "win": 920,
+   "away_us": 766
+  },
+  "strip": {
+   "n": 15,
+   "avg_us": 12943,
+   "last_us": 11636,
+   "max_us": 27938,
+   "px": 8469,
+   "win": 227,
+   "away_us": 1262
+  },
+  "fft-math": {
+   "n": 17,
+   "avg_us": 13130,
+   "last_us": 14132,
+   "max_us": 14132,
+   "px": 0,
+   "win": 0,
+   "away_us": 407
+  },
+  "fft-cols": {
+   "n": 16,
+   "avg_us": 5931,
+   "last_us": 6009,
+   "max_us": 6336,
+   "px": 21440,
+   "win": 320,
+   "away_us": 89
+  }
+ },
+ "waterfall": {
+  "waterfall": {
+   "n": 16,
+   "avg_us": 34252,
+   "last_us": 34199,
+   "max_us": 34955,
+   "px": 63214,
+   "win": 520,
+   "away_us": 689
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 11699,
+   "last_us": 11607,
+   "max_us": 12727,
+   "px": 8471,
+   "win": 227,
+   "away_us": 300
+  }
+ },
+ "xy": {
+  "xy": {
+   "n": 22,
+   "avg_us": 38153,
+   "last_us": 37919,
+   "max_us": 50217,
+   "px": 62488,
+   "win": 405,
+   "away_us": 2392
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 11448,
+   "last_us": 11592,
+   "max_us": 11863,
+   "px": 8475,
+   "win": 228,
+   "away_us": 252
+  }
+ },
+ "keys": {
+  "time-full": {
+   "n": 10,
+   "avg_us": 34146,
+   "last_us": 34040,
+   "max_us": 34338,
+   "px": 71066,
+   "win": 9063,
+   "away_us": 257
+  },
+  "time-live": {
+   "n": 21,
+   "avg_us": 34601,
+   "last_us": 34198,
+   "max_us": 36861,
+   "px": 53760,
+   "win": 320,
+   "away_us": 678
+  },
+  "strip": {
+   "n": 17,
+   "avg_us": 11831,
+   "last_us": 11716,
+   "max_us": 12792,
+   "px": 8471,
+   "win": 227,
+   "away_us": 325
+  },
+  "redraw-all": {
+   "n": 10,
+   "avg_us": 53345,
+   "last_us": 53110,
+   "max_us": 53958,
+   "px": 171626,
+   "win": 9453,
+   "away_us": 436
+  }
+ }
+}

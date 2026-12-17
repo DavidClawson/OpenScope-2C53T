@@ -2191,6 +2191,9 @@ void draw_scope_screen(uint32_t frame)
  * is active or cursors are on, and button DCMDs still force full redraws,
  * so those layers refresh exactly when they can change.
  * ═══════════════════════════════════════════════════════════════════ */
+/* One column of the live band, composed before it is sent (EXP-97). */
+static uint16_t live_col[LCD_HEIGHT];
+
 void draw_scope_live_frame(void)
 {
     const theme_t *th = theme_get();
@@ -2321,7 +2324,12 @@ void draw_scope_live_frame(void)
 
         for (uint8_t sg = 0; sg < nseg; sg++) {
         if (seg_bot[sg] <= seg_top[sg]) continue;
-        lcd_set_window(x, seg_top[sg], 1, (uint16_t)(seg_bot[sg] - seg_top[sg]));
+        /* Compose the segment, then send it in one blit (EXP-97). Through
+         * lcd_write_data() each pixel was a call plus a palette lookup for
+         * the screenshot shadow: 285 cycles a pixel, 64 ms a frame, with
+         * other tasks taking under 1 ms of it. lcd_blit_rect does the
+         * shadow a run at a time, as the FFT columns already do. */
+        uint16_t *cp = live_col;
         for (uint16_t y = seg_top[sg]; y < seg_bot[sg]; y++) {
             uint16_t c;
             /* Z-order matches the full path: CH2 painted after CH1 there,
@@ -2349,8 +2357,9 @@ void draw_scope_live_frame(void)
                 c = th->grid;
             else
                 c = th->background;
-            lcd_write_data(c);
+            *cp++ = c;
         }
+        lcd_blit_rect(x, seg_top[sg], 1, (uint16_t)(seg_bot[sg] - seg_top[sg]), live_col);
         }
     }
 

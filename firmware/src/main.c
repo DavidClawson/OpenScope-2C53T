@@ -1283,6 +1283,7 @@ int main(void)
 
     /* Create tasks */
     xTaskCreate(vDisplayTask, "display", 768, NULL, 1, &xDisplayTaskHandle);
+    drawstat_watch(xDisplayTaskHandle);      /* `ui drawstat` away column */
     xTaskCreate(vInputTask,   "key",     384, NULL, 4, &xInputTaskHandle);
 
     /* Register tasks with health monitor */

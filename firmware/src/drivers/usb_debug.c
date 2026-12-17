@@ -5901,15 +5901,34 @@ static void cmd_ui_drawstat(const char *args)
         usb_send_str("drawstat reset\r\n");
         return;
     }
-    usb_send_str("kind          n     avg_us  last_us   max_us   px/draw  win/draw\r\n");
+    if (strcmp(args, "selftest") == 0) {
+        /* Known answer for the away column (EXP-97): 10 ms spinning on this
+         * task, then 20 ms blocked. Expect wall ~30 ms, away ~20 ms. */
+        void *disp = drawstat_watched();      /* lend the watch to this task */
+        if (disp) vTaskSuspend((TaskHandle_t)disp);
+        drawstat_watch((void *)xTaskGetCurrentTaskHandle());
+        drawstat_mark_t m;
+        drawstat_begin(&m);
+        const uint32_t c0 = DWT->CYCCNT;
+        while (DWT->CYCCNT - c0 < 240000u * 10u) { }
+        vTaskDelay(pdMS_TO_TICKS(20));
+        const uint32_t wall = (DWT->CYCCNT - m.cyc) / 240u;
+        const uint32_t away = drawstat_away_cycles_since(&m) / 240u;
+        drawstat_watch(disp);
+        if (disp) vTaskResume((TaskHandle_t)disp);
+        usb_debug_printf("selftest wall %lu us away %lu us (expect ~30000 / ~20000)\r\n",
+                         (unsigned long)wall, (unsigned long)away);
+        return;
+    }
+    usb_send_str("kind          n     avg_us  last_us   max_us   px/draw  win/draw  away_us\r\n");
     for (unsigned k = 0; k < DS_COUNT; k++) {
         const drawstat_t *d = drawstat_get((drawstat_kind_t)k);
         if (d->n == 0) continue;
-        usb_debug_printf("%-11s %6lu %8lu %8lu %8lu %9lu %9lu\r\n",
+        usb_debug_printf("%-11s %6lu %8lu %8lu %8lu %9lu %9lu %8lu\r\n",
                          drawstat_name((drawstat_kind_t)k), (unsigned long)d->n,
                          (unsigned long)(d->sum_us / d->n), (unsigned long)d->last_us,
                          (unsigned long)d->max_us, (unsigned long)(d->px / d->n),
-                         (unsigned long)(d->win / d->n));
+                         (unsigned long)(d->win / d->n), (unsigned long)(d->away_us / d->n));
     }
 }
 
@@ -8462,7 +8481,7 @@ static const shell_cmd_t shell_cmds[] = {
     CMD_V("ui flashbench", cmd_ui_flashbench, SC_EXACT,
           "ui flashbench                   MCU flash read cost by address (zero-wait boundary)\r\n"),
     CMD_A("ui drawstat", cmd_ui_drawstat, 0,
-          "ui drawstat [reset]             Display cost per repaint kind (us, pixels, windows)\r\n"),
+          "ui drawstat [reset|selftest]    Display cost per repaint kind (us, pixels, windows, away)\r\n"),
     CMD_V("ui dump", cmd_ui_dump, SC_EXACT,
           "ui dump                         Show current UI mode/redraw state\r\n"),
     CMD_A("meter wave", cmd_meter_wave_args, 0,
