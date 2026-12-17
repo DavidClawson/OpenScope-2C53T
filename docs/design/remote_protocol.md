@@ -220,13 +220,11 @@ Existing codes are kept as-is. New codes for remote view/control start at `0x20`
 | `0x20` | `SUBSCRIBE` | `u8 stream_id`, `u16 interval_ms` | 0 interval = unsubscribe |
 | `0x21` | `GET_METER` | — | one-shot meter reading |
 | `0x22` | `GET_WAVEFORM` | `u8 channel_mask` | bit0 = CH1, bit1 = CH2 |
-| `0x23` | `GET_SCOPE_STATE` | — | full `scope_state_t` snapshot |
-| `0x24` | `SET_MODE` | `u8 device_mode` | 0=scope 1=meter 2=siggen 3=settings |
-| `0x25` | `SET_TIMEBASE` | `u8 index` | index into `timebase_table[]`, 0..20 |
-| `0x26` | `SET_VDIV` | `u8 channel`, `u8 index` | index into `vdiv_table[]`, 0..9 |
-| `0x27` | `SET_TRIGGER` | `u8 mode`, `u8 edge`, `u8 source`, `i16 level` | mirrors `trigger_state_t` |
-| `0x28` | `SET_METER_MODE` | `u8 submode`, `u8 layout` | submode 0..9, layout 0..3 |
-| `0x29` | `RUN_STOP` | `u8 running` | mirrors `scope_state.running` |
+| `0x23` | `GET_STATE` | none | replies `STATE` (TLV, §3.4.1) |
+| `0x24` | `SET_MODE` | `u8 device_mode` | 0=scope 1=meter 2=siggen 3=settings; replies `STATE` after the switch |
+| `0x25`..`0x29` | reserved | | were one command per setting in the first draft; superseded by `SET_PARAM` (§3.4.1). Never reused |
+| `0x2A` | `SET_PARAM` | `u8 tag`, value | value is little-endian, exactly the tag's type size; replies `STATE` read back after the write |
+| `0x2B` | `ACTION` | `u8 action`, `u8 arg` | replies `ACK`. 1 = clear the meter's min/max/avg, 2 = commit pending settings now |
 
 #### Device → host
 
@@ -238,12 +236,104 @@ Existing codes are kept as-is. New codes for remote view/control start at `0x20`
 | `0x85` | `STATUS` | `device_status_t` (exists) |
 | `0x90` | `METER_FRAME` | see §3.5 |
 | `0x91` | `WAVEFORM_FRAME` | see §3.5 |
-| `0x92` | `SCOPE_STATE` | packed `scope_state_t` |
+| `0x92` | `STATE` | `u8 state_version`, then TLV entries (§3.4.1) |
 | `0x93` | `EVENT` | `u8 event_id`, `u8 detail` — mode change, button press, capture armed |
 
 Add error codes to the existing `ESP_ERR_*` list for `UNSUPPORTED_IN_MODE` and
 `NO_CAPTURE_DATA`. **`NO_CAPTURE_DATA` is the correct reply when `fpga_data_ready()` is false.**
 Never substitute the demo waveform.
+
+`SET_MODE`, `SET_PARAM` and `ACTION` add four NAK codes: `HW_REFUSED 0x0E` (the hardware write
+did not take, for example an `fpga_apply_*` returned false or a relay readback disagreed),
+`UNKNOWN_KEY 0x0F` (a tag or action this firmware does not have; "key" and "tag" name the
+same thing in the code), `READ_ONLY 0x10` (the tag is reported, not settable) and `OUTCOME_UNKNOWN 0x11`
+(the write started but did not finish within 8 s, so it may have taken: read `STATE`). Every
+other NAK means nothing changed.
+
+#### 3.4.1 STATE and SET_PARAM: tag, length, value
+
+A packed `scope_state_t` on the wire would tie the protocol to a struct that keeps changing, and
+one command per setting would mean a protocol change for every new setting. So `STATE` is a list
+of tagged values and `SET_PARAM` writes one of them by its tag.
+
+`STATE` payload: `[u8 state_version = 1]`, then entries `[u8 tag][u8 len][value, little-endian]`
+in no guaranteed order.
+
+Rules:
+
+- **The tag number is the contract**, not the C field or macro name. A tag keeps its type,
+  units and meaning for good; a tag that is retired is never reused for something else.
+- **A host skips tags it does not know**, using the length byte. New tags are therefore added
+  without a `state_version` bump. For a tag it does know, a host may check that `len` equals the
+  type size below; the device guarantees it.
+- **A tag the firmware does not have is absent**, never sent as a guess. Some tags are also
+  absent in some builds (`view` needs `FEATURE_FFT`). Tags marked *reserved* below are allocated,
+  because another build (the remote-control fork) reports them, but this firmware has no such
+  value and does not send them.
+- **The device NAKs a `SET_PARAM` it cannot apply as asked**: `UNKNOWN_KEY` for a tag it does not
+  have (reserved tags included), `READ_ONLY` for a reported tag, `BAD_LENGTH` when the value is
+  not exactly the tag's type size, `BAD_ARG` for a value out of range (or a NaN or infinite
+  `f32`), `UNSUPPORTED_IN_MODE` when the tag needs another mode. It never ignores a write.
+- A write that took is answered with the whole `STATE` read back after it, so the host sees what
+  the device did, not what it asked for.
+- Writes run where button presses run (the input task), with the same hardware entry points and
+  the same settings persistence. Keys that drive hardware are written to the hardware first and
+  the state changes only if that took (EXP-17, EXP-19).
+
+Types: `u8` (1 byte; enums and bools 0/1), `i16` (2), `u16` (2), `u32` (4), `f32` (4,
+IEEE-754).
+
+| Tag | Name | Type | Units | Range or values | Access |
+|---|---|---|---|---|---|
+| `0x01` | `mode` | u8 | | 0 scope, 1 meter, 2 siggen, 3 settings | read-only (use `SET_MODE`) |
+| `0x02` | `theme` | u8 | | 0 dark blue, 1 classic green, 2 high contrast, 3 night red | read/write |
+| `0x03` | `startup` | u8 | | 0 scope, 1 meter | read/write |
+| `0x04` | `math` | u8 | bool | 0/1 | read/write |
+| `0x05` | `math.op` | u8 | | 0 A+B, 1 A-B, 2 AxB, 3 -A, 4 -B | read/write |
+| `0x06` | `persist` | u8 | bool | 0/1 | read/write |
+| `0x07` | `capture.gen` | u32 | | generation of the latest committed capture (= `WAVEFORM_FRAME.frame_id`), even, 0 = none or not in scope mode | read-only |
+| `0x10` | `timebase` | u8 | code | 0..20 | read/write, scope mode |
+| `0x11` | `timebase.hw` | u8 | code | reg 0x01 code in force | read-only |
+| `0x12` | `sample_rate` | u32 | S/s | 0 = no trustworthy rate (display and hardware disagree, or no tier) | read-only |
+| `0x13` | `sample_rate.tier` | u8 | | 0 none, 1 provisional, 2 measured | read-only |
+| `0x14` | `running` | u8 | bool | 0 STOP, 1 RUN (RUN into SINGLE re-arms) | read/write |
+| `0x15` | `view` | u8 | | 0 time, 1 FFT, 2 split, 3 waterfall, 4 X-Y (`FEATURE_FFT` builds only) | read/write, scope mode |
+| `0x16` | `graticule` | u8 | bool | 1 true scale, 0 autofit | read/write |
+| `0x17` | `softtrig` | u8 | bool | software display trigger 0/1 | read/write |
+| `0x18` | `counts_per_div` | u16 | ADC counts | per vertical division (32) | read-only |
+| `0x19` | `trig.mode` | u8 | | 0 auto, 1 normal, 2 single | read/write |
+| `0x1A` | `trig.edge` | u8 | | 0 rising, 1 falling | read/write |
+| `0x1B` | `trig.source` | u8 | | 0 CH1, 1 CH2 (reg 0x06); the channel must be on | read/write, scope mode |
+| `0x1C` | `trig.level` | i16 | | -100..100 (reg 0x08 through `fpga_apply_trigger_level`) | read/write, scope mode |
+| `0x1D` | `trig.x` | i16 | LCD column | 8..312, where the trigger point sits | read/write |
+| `0x1E` | `trig.code` | u8 | ADC code | reg 0x08 code in force | read-only |
+| `0x1F` | `active_ch` | u8 | | 0 CH1, 1 CH2: the channel the arrows and the channel menu act on | read/write |
+| `0x20`+8n | `chN.enabled` | u8 | bool | 0/1 (the trigger source follows a channel switched off) | read/write, scope mode |
+| `0x21`+8n | `chN.vdiv` | u8 | range | 0..9 (relays through `fpga_apply_vdiv`) | read/write, scope mode |
+| `0x22`+8n | `chN.coupling` | u8 | | 0 DC, 1 AC; 2 GND answers `UNSUPPORTED` (no hardware ground path) | read/write, scope mode |
+| `0x23`+8n | `chN.probe` | u8 | | 0 x1, 1 x10 | read/write |
+| `0x24`+8n | `chN.uv_per_div` | u32 | µV/div | measured volts/div at the BNC (the host applies the probe), 0 = none | read-only |
+| `0x25`+8n | `chN.vdiv.tier` | u8 | | 0 none, 1 provisional, 2 measured | read-only |
+| `0x26`+8n | `chN.position` | i16 | LCD rows | reserved | |
+| `0x27`+8n | `chN.zero` | f32 | ADC counts | reserved | |
+| `0x30` | `meter.function` | u8 | | 0..10 (meter submode) | read/write, meter mode |
+| `0x31` | `meter.layout` | u8 | | 0 big, 1 graph, 2 stats, 3 fuse, 4 limits | read/write, meter mode |
+| `0x32` | `meter.rel` | u8 | bool | relative mode 0/1 | read/write, meter mode |
+| `0x33` | `meter.hold` | u8 | bool | hold 0/1 (`HW_REFUSED` with no reading to hold) | read/write, meter mode |
+| `0x40`..`0x46` | `sg.*` | | | reserved for the DAC2 signal generator (wave, freq, amp, offset, duty, output, freq.actual) | |
+| `0x50` | `trig.volts` | f32 | V | reserved | |
+| `0x51` | `trig.state` | u8 | | 0 auto, 1 trig'd, 2 wait, 3 armed, 4 done (what the trigger chip shows; RUN/STOP is `running`) | read-only |
+| `0x52` | `readout` | u8 | | measurement strip preset: 0 basic, 1 levels, 2 timing | read/write |
+
+n is 0 for CH1 and 1 for CH2. "scope mode" and "meter mode" mean the write answers
+`UNSUPPORTED_IN_MODE` in any other mode, as the buttons do nothing there; the other tags are
+accepted in any mode.
+
+The table lives in `esp_comm.h` (`ESP_KEY_*`) and `key_table[]` in `esp_comm.c`; the `STATE`
+encoder and the `SET_PARAM` decoder both read that one table, so a value cannot go out, or be
+accepted, in a shape this table does not promise. `firmware/tests/test_remote_proto.c` checks
+the layout, the reserved tags and every rejection; `scripts/test_remote_proto.py` checks that
+breaking any of those guards fails the test.
 
 #### Streams (for `SUBSCRIBE`)
 
