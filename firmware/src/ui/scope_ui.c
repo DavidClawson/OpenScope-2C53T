@@ -1205,7 +1205,7 @@ void draw_demo_waveform(uint32_t frame)
      * the latch flips, we leave the grid empty instead — otherwise a
      * transient FPGA stall would flash fake waveforms on top of a
      * stopped trace, which is worse than an empty screen. */
-    if (scope_acquisition_ready()) {
+    if (scope_acquisition_ready() || !SCOPE_DEMO_REACHABLE) {
         return;
     }
 
@@ -2469,11 +2469,7 @@ typedef enum {
 
 #define FFT_DEMO_SAMPLE_RATE_HZ  44100.0f
 
-#if defined(FPGA_WARM_HANDOFF_TEST) && FPGA_WARM_HANDOFF_TEST
-#define FFT_DEMO_REACHABLE 0
-#else
-#define FFT_DEMO_REACHABLE 1
-#endif
+#define FFT_DEMO_REACHABLE SCOPE_DEMO_REACHABLE   /* ui.h */
 
 /* Sample rate the live spectrum may claim, 0 when it may not. */
 static float fft_live_rate_in_force(void)
@@ -2892,14 +2888,14 @@ void draw_split_screen(uint32_t frame)
             if (x + SCOPE_RECORD_HEAD_SKIP < FPGA_ADC_BUF_SIZE)
                 wy = (int16_t)scope_mid -
                      (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);
-        } else {
+        } else if (SCOPE_DEMO_REACHABLE) {
             uint8_t idx = (uint8_t)((x * 4 + frame) & 0x3F);
             wy = (int16_t)(scope_mid - (sin_lut[idx] * 25 / 100));
         }
         if (wy >= (int16_t)scope_top && wy < (int16_t)scope_bot)
             fft_col[wy - scope_top] = COLOR_CH1;
 
-        if (!trace_live && x >= demo.x0 && x < demo.x1)
+        if (SCOPE_DEMO_REACHABLE && !trace_live && x >= demo.x0 && x < demo.x1)
             fft_ovl_column(&demo, x, fft_col, scope_top, (uint16_t)(scope_top + col_h));
 
         lcd_blit_rect(x, scope_top, 1, col_h, fft_col);

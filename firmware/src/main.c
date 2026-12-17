@@ -795,7 +795,8 @@ static void vDisplayTask(void *pvParameters)
                 /* X-Y draws its own phosphor decay every frame, so it must
                  * tick at the fast floor (200 ms) rather than the 1 s anim
                  * cadence — otherwise the trail fades in visible 1 s steps. */
-                q.animating        = !scope_acquisition_ready() || persist_enabled
+                q.animating        = (SCOPE_DEMO_REACHABLE && !scope_acquisition_ready())
+                                     || persist_enabled
                                      || scope_view == SCOPE_VIEW_XY;
                 q.full_min_frames  = SCOPE_FULL_MIN_FRAMES;
                 q.anim_tick_frames = (scope_view == SCOPE_VIEW_XY)

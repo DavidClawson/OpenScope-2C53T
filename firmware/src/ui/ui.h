@@ -190,6 +190,18 @@ void draw_splash(void);
 
 /* scope_ui.c */
 void draw_scope_grid(void);
+/* The synthetic demo signal (a sine on the time view, a square on the FFT)
+ * stands in before the first capture in builds that have no live capture.
+ * The live-capture builds (FPGA_WARM_HANDOFF_TEST: coldtrace and its
+ * variants) compile it out: until the first record they draw an empty grid,
+ * so nothing fake reaches a user's screen, not even for the half second
+ * before capture starts. */
+#if defined(FPGA_WARM_HANDOFF_TEST) && FPGA_WARM_HANDOFF_TEST
+#define SCOPE_DEMO_REACHABLE 0
+#else
+#define SCOPE_DEMO_REACHABLE 1
+#endif
+
 void draw_demo_waveform(uint32_t frame);
 void draw_scope_screen(uint32_t frame);
 void draw_scope_live_frame(void);  /* flicker-free trace-band update; falls
