@@ -141,8 +141,8 @@ round. Moved items keep their row, with the date and the reason.
 | Every state change says what happened in a popup, in every mode | Popups were scope-only (F15) | 2026-10-06 |
 | Every screen defaults to a big reading you can see across the bench | As on a bench DMM (see "Prior art") | 2026-10-06 |
 | Redraws never blank first; they draw over the old content | Blank-then-draw flickers (meter 2026-10-06, FFT 2026-12-16) | 2026-10-06 |
-| Scope plot: 168 px, 8 divisions of 21 px, 32 counts a division | Calibration and volts/div labels keep their meaning on any layout | 2026-12-16 |
-| Measurement strip: two rows below the plot, one per channel, four cells each, from three presets | Stats over the trace hid CH2 (U03); presets beat a 30-item picker on four keys | 2026-12-16 |
+| Scope plot: 8 divisions, 32 counts a division, height a multiple of 8 (168 px with the bar and strip shown) | Calibration and volts/div labels keep their meaning on any layout. **The 168 px half moved to Open 2026-12-17** (#146: the bar and strip cost 54 of 240 rows); the multiple-of-8 rule stays decided | 2026-12-16 |
+| Measurement strip: two rows below the plot, one per channel, four cells each, from three presets | Stats over the trace hid CH2 (U03); presets beat a 30-item picker on four keys. **Whether it is always shown moved to Open 2026-12-17** (#146, with the bar) | 2026-12-16 |
 | No Max / Min / Mean until there is a 0 V reference | A gain-only calibration has no zero (F44); +Pk/−Pk from the mean instead | 2026-12-16 |
 | Trigger source and edge share one key (Slope: CH1 ↑ → CH1 ↓ → CH2 ↑ → CH2 ↓) | The Trigger menu has four keys: Mode · Slope · Level · Back | 2026-12-16 |
 | Colours and fonts are chosen through the four themes, not per request | Taste varies; themes let everyone have theirs | 2026-12-16 |
@@ -154,6 +154,7 @@ round. Moved items keep their row, with the date and the reason.
 - Trigger and Measure menus: what did you reach for and not find?
 - FFT and Split views: readable, steady, fast enough?
 - Single, Stop and Run: is it clear which state the scope is in?
+- Screen space (from #146, 2026-12-17): must the bar and strip always be shown? Ideas on the table: auto-hide drawn over a full-height 216 px plot; a Softkeys setting (Always / Auto-hide / Off); a long press on one softkey to toggle. Also: with labels hidden, does the first press act or only show the bar?
 
 **Parked** (planned, not now)
 
