@@ -1,11 +1,11 @@
 # It was waiting on itself
 
-*2026-12-16, bench unit #1, later the same day. EXP-96, EXP-97, EXP-98, #128.*
+*2026-12-16, bench unit #1, later the same day. EXP-96 to EXP-100, #128.*
 
 The previous entry, [The slow end of flash](2026-12-16-the-slow-end-of-flash.md), ended with two
 things still slow: the time view's live redraw (~64 ms) and the FFT's own maths (~13 ms). Both
-are faster now. Along the way, a #120 report got a fix and a boot-order report (#128) got a
-change that still needs someone to boot it.
+are faster now. Along the way, a #120 report got a fix, and a boot-order report (#128) led to
+the cause of a USB failure that had been open since July.
 
 ## The day's speed gains
 
@@ -72,9 +72,8 @@ if they had moved, the new layout would have been acting on something else.
 
 Something had to leave the window to make room: 5.7 KB of background code (the ESP link, the
 buzzer task, battery reading, the flash-region store, the fault screen). None of it runs every
-frame. One thing is untested, though. The continuity beep goes through the buzzer task, and its
-~40 ms response wasn't re-measured after the move. A few slow instruction fetches should add
-microseconds, not milliseconds, but that's a prediction, not a measurement.
+frame. That move did need one check: the continuity beep goes through the buzzer task. It
+still sounds the moment the leads touch (checked by ear in EXP-99).
 
 The 40 KB of tables are still slow. Moving them means choosing 40 KB of something else to
 evict, and that's a decision about the whole image, not this change. Separately, the build
@@ -100,17 +99,51 @@ What it costs: a clean sine between fs/6 and fs/2, which used to read correctly,
 And a fundamental that folds down to a low frequency (1,000 Hz at 1,100 S/s reads near 100 Hz,
 with plenty of samples per period) isn't caught. Only a second timebase could catch that.
 
-## Booting into the meter (#128)
+## Booting into the meter (#128, EXP-99)
 
 s00500 read the boot path and found that a plain build which starts in the meter switched the
 meter on before the scheduler ran. At that point FreeRTOS's interrupt mask blocks the meter's
-serial interrupt. The coldtrace images and the mode key already hand that switch to the meter
-task. Now the plain build does too. The disassembly confirms the change, and the coldtrace
-images' code is the same as before. It hasn't been booted on hardware: unit #1 runs coldtrace
-images, and plain images have lost USB on it before. So #128 stays open until someone running a
-plain build tries it.
+serial interrupt, so the switch waits out a 3 s timeout. The coldtrace images and the mode key
+already hand that switch to the meter task, and now the plain build does too.
+
+Booting it needed someone at the buttons, because plain builds lose USB on unit #1. With David
+at the bench: two plain images, identical except for that one call, three resets each with
+Startup set to Meter. From the splash screen to the first reading took **~8 s before and ~5 s
+after**, the 3 s #128 predicted. The continuity beep still sounded at once, which was the check
+EXP-98 had left open after moving the buzzer task out of the fast window.
+
+## Why plain builds lost USB (EXP-100)
+
+The fixed image did something no plain build had done on this unit since July: it came back
+on USB. That loss has been open for five months. The notes on it tried temperature (refuted),
+reset type (refuted), and finally a 5-for-5 correlation with build type and no mechanism.
+Komzpa hit it on a second unit in August.
+
+The #128 result pointed at the mechanism. `usb_debug_init()` turned on the USB pull-up early in
+`main()`, so the PC started talking to the device at once. But until the scheduler starts, the
+same interrupt mask that blocked the meter also blocks USB. Any slow work in that stretch leaves
+the PC's first requests unanswered, and after a few tries it gives up on the port. The coldtrace
+images do almost nothing there. Plain builds do slow work on both boot paths: the meter's 3 s,
+or about 20 polled serial frames for the scope.
+
+So the test moved one call, `usbd_connect()`, into the USB task, which runs only once the
+scheduler is up. It used the unfixed image, so both slow stretches were still present, and read
+each boot from the kernel log rather than from whether a port appeared:
+
+| image | scope boots | meter boots |
+|---|---|---|
+| connect in `usb_debug_init()` (as shipped) | down 3/3 | down 4/4 |
+| connect in the USB task | **up 4/4** | **up 4/4** |
+
+One run was void and redone. The first "scope" resets all happened before the Startup change
+went in, which the log showed and memory didn't.
+
+The fix is in for every build. What it doesn't cover: only one PC was tested (Linux, through a
+hub), and the length of the masked stretch was never timed. The fix makes that length not matter.
 
 Evidence: `docs/experiments/2026-12-16-96-fs-low.md`,
 `docs/experiments/2026-12-16-97-time-live-cost.md`,
-`docs/experiments/2026-12-16-98-fft-code-in-window.md`, raw data in
+`docs/experiments/2026-12-16-98-fft-code-in-window.md`,
+`docs/experiments/2026-12-16-99-meter-boot-128.md`,
+`docs/experiments/2026-12-16-100-usb-connect-before-scheduler.md`, raw data in
 `reverse_engineering/captures/exp96/`, `exp97/` and `exp98/`.

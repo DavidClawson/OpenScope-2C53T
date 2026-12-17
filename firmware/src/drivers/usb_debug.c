@@ -248,8 +248,12 @@ void usb_debug_init(void)
     s_cdc_handler.setup_handler = cdc_setup_spy;
     usbd_core_init(&usb_core_dev, USB, &s_cdc_handler, &cdc_desc_handler, 0);
 
-    /* Enable USB pull-up — device becomes visible to host */
-    usbd_connect(&usb_core_dev);
+    /* The pull-up (usbd_connect) waits for vUsbDebugTask. From the first
+     * FreeRTOS call in main() until the scheduler starts, BASEPRI masks this
+     * IRQ (priority 6), and a host that sees the pull-up then gets no answer
+     * to SET_ADDRESS and gives up on the port. That is why plain builds,
+     * which talk to the meter and the scope before the scheduler, lost CDC
+     * on every boot while coldtrace builds kept it (EXP-100). */
 #endif
 }
 
@@ -8886,6 +8890,10 @@ static void vUsbDebugTask(void *pvParameters)
     (void)pvParameters;
 
     dbg_shell_entered = 0xA5A5A5A5u;
+
+    /* Become visible to the host only now that the USB IRQ can be serviced
+     * (see usb_debug_init). */
+    usbd_connect(&usb_core_dev);
 
     uint8_t rx_buf[USBD_CDC_OUT_MAXPACKET_SIZE];
     uint8_t rtt_buf[64];
