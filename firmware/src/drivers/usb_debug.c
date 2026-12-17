@@ -4463,6 +4463,7 @@ static void cmd_mode(const char *args)
     if (strcmp(args, "scope") == 0) {
         current_mode = MODE_OSCILLOSCOPE;
         fpga_enter_scope_mode();
+        ui_request_redraw_all();
         usb_send_str("mode=scope\r\n");
         return;
     }
@@ -4530,6 +4531,7 @@ static void cmd_mode(const char *args)
          * double relay click reported during sweeps.
          */
         fpga_set_meter_mode((uint8_t)submode);
+        ui_request_redraw_all();
         usb_debug_printf("mode=meter submode=%lu (%s) layout=%lu (%s)\r\n",
                          submode,
                          meter_submode_name((uint8_t)submode),

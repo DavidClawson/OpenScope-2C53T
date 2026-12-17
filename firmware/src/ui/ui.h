@@ -163,6 +163,8 @@ extern volatile bool scope_hpos_focus;
 extern volatile bool scope_mask_focus;
 /* Post a button press into the input queue (shell `btn`). */
 bool input_inject_button(button_id_t b);
+/* Queue the full repaint a MODE press ends with (main.c). */
+bool ui_request_redraw_all(void);
 
 /* Where the trigger point landed in the last drawn window (column, -1 = free
  * run) and how it was found (0 none, 1 soft midline, 2 hardware level

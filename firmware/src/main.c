@@ -918,10 +918,6 @@ static void vInputTask(void *pvParameters)
     }
 }
 
-/* Bench/test injection: post a press into the SAME queue the TMR3 key scan
- * feeds, so everything downstream of the physical scan (the 15/15 matrix is
- * hardware-confirmed) runs exactly as for a real press. Used by the shell's
- * `btn` command; returns false if the queue is full or not yet created. */
 /* scope_cal's probe source: the channel's probe setting as a factor. */
 static float probe_factor_from_state(uint8_t ch)
 {
@@ -930,10 +926,25 @@ static float probe_factor_from_state(uint8_t ch)
     return (c->probe == PROBE_10X) ? 10.0f : 1.0f;
 }
 
+/* Bench/test injection: post a press into the SAME queue the TMR3 key scan
+ * feeds, so everything downstream of the physical scan (the 15/15 matrix is
+ * hardware-confirmed) runs exactly as for a real press. Used by the shell's
+ * `btn` command; returns false if the queue is full or not yet created. */
 bool input_inject_button(button_id_t b)
 {
     if (xInputQueue == NULL) return false;
     return xQueueSend(xInputQueue, &b, 0) == pdTRUE;
+}
+
+/* The full repaint a MODE press ends with, for code that changes
+ * current_mode some other way (the shell's `mode`). Without it the status
+ * bar is never cleared: it only clears itself after status_bar_invalidate(),
+ * and the scope's readout stayed under "METER". */
+bool ui_request_redraw_all(void)
+{
+    uint8_t cmd = DCMD_REDRAW_ALL;
+    if (xDisplayQueue == NULL) return false;
+    return xQueueSend(xDisplayQueue, &cmd, 0) == pdTRUE;
 }
 
 /*
