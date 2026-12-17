@@ -51,6 +51,9 @@ SECTIONS
    *           what goes ahead of it cannot push it out
    *   lcd.o, button_scan.o (the 500 Hz TMR3 ISR), scope_ui.o, scope_strip.o,
    *   main.o (the display task's loop, scope_render)
+   *   fft.o and the CMSIS-DSP transform objects it runs per frame (EXP-98).
+   *           Their twiddle and bit-reversal tables (~40 KB at FFT_SIZE
+   *           4096) stay in slow flash: too big for the window
    *           per-pixel and per-frame paths. They were already inside the
    *           window by link order; pinned here so growth elsewhere cannot
    *           push them out (the "layout lottery", EXP-95)
@@ -73,6 +76,12 @@ SECTIONS
     *scope_ui.o(.text .text.*)
     *scope_strip.o(.text .text.*)
     *main.o(.text .text.*)
+    *fft.o(.text .text.*)
+    *arm_rfft_fast_f32.o(.text .text.*)
+    *arm_cfft_f32.o(.text .text.*)
+    *arm_cfft_radix8_f32.o(.text .text.*)
+    *arm_cmplx_mag_f32.o(.text .text.*)
+    *arm_scale_f32.o(.text .text.*)
     *(.text.fast .text.fast.*)
     . = ALIGN(4);
     _efast = .;
