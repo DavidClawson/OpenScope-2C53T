@@ -1208,6 +1208,24 @@ guest-hello-noalu-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPG
 guest-hello-noalu-gsr: LDSCRIPT = ld/at32f403a_guest.ld
 guest-hello-noalu-gsr: clean all
 
+# M59: carry chains back ON. nextpnr's GW1N-2 chipdb lets it route VCC through
+# "VCC" pips that have no fuse bits (X03/X04/X07/X08, x26x/x27x); on silicon those
+# do not read 1, which breaks the ALU cells' constant C/D inputs. Same design,
+# same placement. The control chipdb (same generator, pips kept) reproduces
+# guest-hello-gclk-gsr byte for byte, already benched: S:08400840, counters wrong.
+#   guest-hello-strictvcc-gsr -- zero-bit VCC pips removed  (expect HI:OK)
+guest-hello-strictvcc-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_strictvcc_gsr.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-strictvcc-gsr: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-strictvcc-gsr: clean all
+
+# M59b: guest-hello-strictvcc-gsr counted correctly (+1/frame) but read rotated 24
+# bits: idx[3:4] never preset. A LUT in LUT6 made gowin_pack write CLS3's "no
+# flops" defaults, which share three fuses with CLS2's LSR/REGSET, turning CLS2's
+# preset flops into LSR-off RESET flops. Same P&R; differs by exactly those 3 bits.
+guest-hello-strictvcc-cls3-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_strictvcc_cls3_gsr.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-strictvcc-cls3-gsr: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-strictvcc-cls3-gsr: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD

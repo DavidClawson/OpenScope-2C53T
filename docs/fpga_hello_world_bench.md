@@ -1,8 +1,9 @@
 # FPGA hello world — bench checklist
 
-**Status (2026-12-17): S1 PASSES ON THE OPEN TOOLCHAIN.** `guest-hello-noalu-gsr`
-(yosys + nextpnr + apicula, two workarounds) reads `HI:OK S:48454C4F D:+1 LB:4/4`.
-The vendor-built image passes too. See [Open toolchain: the two faults](#open-toolchain-the-two-faults-2026-12-17).
+**Status (2026-12-17): S1 PASSES ON THE OPEN TOOLCHAIN, carry chains included.**
+`guest-hello-strictvcc-cls3-gsr` (yosys + nextpnr + apicula with three GW1N-2 fixes)
+reads `HI:OK S:48454C4F D:+1 LB:4/4`. The vendor-built image passes too. See
+[Open toolchain: the faults](#open-toolchain-the-faults-2026-12-17).
 
 The first bitstream authored with the open toolchain (yosys +
 nextpnr-himbaechel + apicula with the GW1N-2 patches), loaded by the proven
@@ -113,7 +114,7 @@ What this settles:
 The two A/B images, `guest-diag2` and `guest-vdiag2`, stay in the Makefile;
 probe them with `python3 scripts/fpga_probe_diag2.py` (USB shell, not MCP).
 
-## Open toolchain: the two faults (2026-12-17)
+## Open toolchain: the faults (2026-12-17)
 
 | Image | Change | `CFG` | Line 4 / probe | Meaning |
 |---|---|---|---|---|
@@ -127,15 +128,28 @@ probe them with `python3 scripts/fpga_probe_diag2.py` (USB shell, not MCP).
    tile). apicula leaves it unconnected, assuming that reads as high. On the
    silicon it doesn't: every flop is held at its reset value. That is why
    `guest-hello` and `guest-diag2` were frozen.
-2. **Carry chains.** Once the flops clock, counters built on the FPGA's
-   hardware carry chain count wrong, and nextpnr reports no timing problem.
-   The vendor's working hello uses carry chains too, so apicula encodes them
-   differently from the vendor. Building the counters from plain LUTs
-   (`synth_gowin -noalu`) avoids it.
+2. **Constants that weren't.** Once the flops clocked, the counters miscounted.
+   The carry-chain cells themselves were fine. nextpnr fed their constant-1
+   inputs through "VCC" connections that have no configuration bits at all, and
+   on this chip some of those read 0. Removing those connections from nextpnr's
+   chip database (`guest-hello-strictvcc-gsr`) fixed the counting. (The first
+   version of this section blamed the carry-chain encoding; that was wrong.)
 3. Clocking over local wires really does fail hold timing (nextpnr flags it
-   on the no-carry build), so the passing image uses the global clock.
+   on the no-carry build), so the passing images use the global clock.
+4. **A packer bug that depends on placement.** With counting fixed, every frame
+   came back rotated by 24 bits: two bits of the bit counter never preset. A
+   LUT placed in the tile's `LUT6` made apicula write default settings for a
+   flop-less "slice 3", and three of those bits are slice 2's set/reset
+   configuration. They switched slice 2's preset flops to plain reset flops.
+   Fixing the packer (`guest-hello-strictvcc-cls3-gsr`, 3 bits different) passes.
+   The earlier carry-chain images had this bug too, so their failures mixed both.
 
-Both workarounds live in `fpga-2c53t` (`hello/diag/gsrtie_pack.py`,
-`work/m58_noalu/build.sh`). The real fixes, a native GSR tie in the packer and
-correct carry-chain bits, are toolchain work there. The four images above are
-Makefile targets on this branch.
+| Image | Change | `CFG` | Line 4 | Meaning |
+|---|---|---|---|---|
+| `guest-hello-strictvcc-gsr` | carry chains, strict VCC, GSR tied | `0003F460 D1` | frames `00000348454C4F00`, `…04…`, counter +1 | Counting works; frames rotated 24 bits |
+| **`guest-hello-strictvcc-cls3-gsr`** | **+ packer fix** | **`0003F460 D1`** | **`HI:OK S:48454C4F D:+1 LB:4/4`, frames `…07/08`, `…09/0A`, `…0B/0C`** | **Hello world, open toolchain, carry chains on** |
+
+The fixes live in `fpga-2c53t`: `hello/diag/gsrtie_pack.py` (GSR), nextpnr's
+`gowin_arch_gen.py` behind `NEXTPNR_GOWIN_STRICT_VCC=1`, and
+`tools/patches/0013` (packer). Build: `work/m59_vcc/build.sh`. All the images
+above are Makefile targets on this branch.
