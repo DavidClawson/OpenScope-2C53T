@@ -5,7 +5,7 @@
 > bearing section is the stage ladder, and every criterion in it must be
 > checkable: a test that passes, a measurement with a writeup in
 > `docs/experiments/`, or a behaviour demonstrable on the bench. Stage
-> definitions (S0–S4) are in the README, [Feature maturity](../../README.md#feature-maturity).
+> definitions (S0–S4) are in [Feature maturity](../status.md#feature-maturity).
 
 **Track:** scope | meter | siggen | platform | modules
 **Stage now:** S-none | S0 | S1 | S2 | S3 | S4 — must agree with the README matrix

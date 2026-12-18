@@ -201,7 +201,7 @@ This appends a `Signed-off-by: Your Name <your@email.com>` line to the commit me
 
 ## Development setup
 
-The [README's "Getting Started" section](README.md#getting-started) is the canonical setup guide. Quick reference:
+The [build guide](docs/building.md) is the canonical setup guide. Quick reference:
 
 ```bash
 # macOS

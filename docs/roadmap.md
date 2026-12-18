@@ -10,7 +10,7 @@ this project's characteristic failure written into its own roadmap.
 
 Status now lives in exactly two places:
 
-- **Where each feature stands:** [`README.md` § Feature maturity](../README.md#feature-maturity)
+- **Where each feature stands:** [`status.md` § Feature maturity](status.md#feature-maturity)
 - **What promotes it, and what's missing entirely:** [`docs/specs/`](specs/)
 
 The sections below survive because they are *design*, not status — the W25Q

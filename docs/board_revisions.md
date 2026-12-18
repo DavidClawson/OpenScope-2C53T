@@ -109,7 +109,7 @@ converter instead.
   the rail. See the DFU guide.
 
 **Back up your calibration first, on any board.** See the README's
-[calibration backup](../README.md#back-up-your-factory-calibration-first).
+[calibration backup](install.md#back-up-your-factory-calibration-first).
 
 ## Photos
 
