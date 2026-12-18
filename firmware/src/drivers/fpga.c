@@ -3736,7 +3736,7 @@ bool fpga_acq_peak_set(bool on)
 bool fpga_acq_peak_supported(void) { return FPGA_HW_EDGE_SELECT != 0; }
 bool fpga_acq_peak_requested(void) { return acq_peak; }
 bool fpga_acq_peak_active(void)  { return acq_hw_fmt > 0 && (acq_hw_fmt & 1); }
-static bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
+static inline bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
 int fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising)
 {
     if (fpga_acq_record_peak()) return 512;
@@ -3813,7 +3813,7 @@ uint16_t fpga_acq_pair_gap_get(void)    { return acq_pair_gap_ms; }
 uint8_t fpga_acq_trig_code_get(void)      { return acq_trig_code; }
 
 /* UI trigger level (-100..100, screen pixels about mid-scale, the renderer's
- * own convention: SCOPE_PLOT_H px == 256 counts) -> reg 0x08 code. The height
+ * own convention: SCOPE_LEVEL_SPAN rows == 256 counts) -> reg 0x08 code. The height
  * comes from scope_geom.h, the renderer's own definition: until 2026-12-15 it
  * was a literal 206 here that had to be kept in step by hand; the softkey
  * bar changed it to 192 and the measurement strip to 168. */
@@ -3821,7 +3821,7 @@ uint8_t fpga_trigger_code_from_level(int level)
 {
     if (level < -100) level = -100;
     if (level >  100) level =  100;
-    int code = 128 + (level * 256) / SCOPE_PLOT_H;
+    int code = 128 + (level * 256) / SCOPE_LEVEL_SPAN;
     if (code < 1)   code = 1;
     if (code > 254) code = 254;
     return (uint8_t)code;

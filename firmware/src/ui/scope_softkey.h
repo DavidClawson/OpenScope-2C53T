@@ -39,6 +39,9 @@ scope_menu_t         scope_menu_get(void);
 void                 scope_menu_reset(void);       /* back to the main bar, arrows to V/div */
 const softkey_bar_t *scope_softkey_bar(void);      /* the bar for the current view and menu */
 bool                 scope_softkey_press(int8_t slot);
+/* The bar's hold time ran out (scope_layout.h): close the menu and give the
+ * arrows back to volts/div. Cursors keep them; they are on screen. */
+void                 scope_softkeys_timeout(void);
 void                 scope_softkeys_draw(void);
 uint32_t             scope_softkeys_epoch(void);
 

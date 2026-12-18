@@ -214,6 +214,7 @@ void scope_toggle_running(scope_state_t *s);
 
 /* Cursor operations */
 void scope_cursor_cycle_mode(void);
+void scope_cursor_clamp(void);      /* keep the H cursors on a plot that just shrank */
 void scope_cursor_next_sel(void);
 void scope_cursor_move(int16_t delta);
 

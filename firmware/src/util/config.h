@@ -87,6 +87,9 @@ typedef struct {
     bool     fft_max_hold;
     /* Signal Generator */
     uint8_t  siggen_waveform;
+    uint8_t  scope_bars_mode;    /* scope_bars_mode_t. Sits in what was a padding byte, so the
+                                  * record keeps its size and version; older records, zeroed
+                                  * before they were filled, read as 0 = Always. */
     float    siggen_frequency;
     float    siggen_amplitude;
     float    siggen_offset;

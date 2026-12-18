@@ -38,6 +38,7 @@ C_SOURCES += src/ui/meter_ui.c
 C_SOURCES += src/ui/softkey.c
 C_SOURCES += src/ui/scope_softkey.c
 C_SOURCES += src/ui/scope_strip.c
+C_SOURCES += src/ui/scope_layout.c
 C_SOURCES += src/ui/drawstat.c
 C_SOURCES += src/ui/fuse_model.c
 C_SOURCES += src/ui/siggen_ui.c
@@ -683,7 +684,7 @@ test-scope-freq: $(BUILD_DIR)/test_scope_freq
 # were fixed; they run in test_config_persist now.)
 CONFIG_PERSIST_SRCS = src/util/config.c src/util/settings_store.c src/util/auto_off.c \
                       src/drivers/flash_regions.c \
-                      src/ui/theme.c src/ui/scope_state.c src/ui/scope_cal.c src/ui/scope_timebase.c
+                      src/ui/theme.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/scope_cal.c src/ui/scope_timebase.c
 CONFIG_PERSIST_DEPS = tests/test_config_persist.c $(CONFIG_PERSIST_SRCS) \
                       src/util/config.h src/util/settings_store.h src/drivers/flash_regions.h
 CONFIG_PERSIST_CC   = $(HOST_CC) -std=c11 -Wall -Wextra -Werror -O1 \
@@ -858,11 +859,30 @@ $(BUILD_DIR)/test_scope_softkey: tests/test_scope_softkey.c src/ui/scope_softkey
                                  src/ui/scope_strip.c src/ui/scope_strip.h src/ui/softkey.c src/ui/softkey.h src/ui/scope_state.c src/ui/theme.c \
                                  src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DFEATURE_FFT -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp \
-		$< src/ui/scope_softkey.c src/ui/scope_strip.c src/ui/softkey.c src/ui/scope_state.c src/ui/theme.c \
+		$< src/ui/scope_softkey.c src/ui/scope_strip.c src/ui/softkey.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/theme.c \
 		src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c -lm -o $@
 
 .PHONY: test-scope-softkey
 test-scope-softkey: $(BUILD_DIR)/test_scope_softkey
+	$<
+
+# Persistence buffer: decay, bounds, and never touching the shared pool once
+# another owner (the FFT) has it.
+$(BUILD_DIR)/test_persistence: tests/test_persistence.c src/ui/persistence.c src/ui/persistence.h src/dsp/shared_mem.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DUSE_CMSIS_DSP -Isrc/ui -Isrc/dsp $< src/ui/persistence.c src/dsp/shared_mem.c -o $@
+
+.PHONY: test-persistence
+test-persistence: $(BUILD_DIR)/test_persistence
+	$<
+
+# Softkeys setting (Always / Auto-hide / Off): when the bar is up, what a press
+# does while it is hidden, how tall the plot is, and the saved setting's byte.
+$(BUILD_DIR)/test_scope_layout: tests/test_scope_layout.c src/ui/scope_layout.c src/ui/scope_layout.h \
+                                src/ui/scope_geom.h src/util/config.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui -Isrc/drivers -Isrc/util $< src/ui/scope_layout.c -o $@
+
+.PHONY: test-scope-layout
+test-scope-layout: $(BUILD_DIR)/test_scope_layout
 	$<
 
 # Measurement strip (softkey UI P2, slice 2): every preset over extreme
