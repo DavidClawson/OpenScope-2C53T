@@ -1245,6 +1245,16 @@ guest-tp-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_US
 guest-tp-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-tp-coldtrace: clean all
 
+# M63 (FPGA S4 step 2, IN PROGRESS): guest-coldtrace, unchanged, loading
+# fpga-2c53t rtl/cap1_top.v (M63f): left ADC bus -> CH1, right bus -> CH2,
+# fabric ADC clock on IOL5B (`spi3 xfer 0D xx`: 0 osc/2, 1 osc/4, 2/3 held),
+# IOR1A drive (`0C xx`), diagnostics (`spi3 xfer 0E FF..`). Readout and PC0
+# strobe work; the ADC does not yet follow its input (fpga docs/06 M63).
+# A stock-bitstream boot before this image needs a real power cycle.
+guest-cap1-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_cap1_m63.h"' -DSCOPE_DEBUG_OVERLAY
+guest-cap1-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
+guest-cap1-coldtrace: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD

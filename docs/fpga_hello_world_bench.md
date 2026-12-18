@@ -182,3 +182,27 @@ i & 0xFF), CH2 a slow ramp (i >> 2).
 
 Check it yourself: `openscope scope --frames 5 --channels 1,2 --out f.csv`,
 then compare against `max(0, pattern - 28)` (the firmware's ADC offset).
+
+## S4 step 2, in progress: CH1 from the ADC (2026-12-17)
+
+`guest-cap1-coldtrace` loads `rtl/cap1_top.v`, which captures both ADC buses
+into the same records the scope reads. Six images on unit #1, with a JDS6600
+1 kHz sine on CH1:
+
+| What | Result |
+|---|---|
+| Readout and PC0 strobe | Work: headers exact, PC0 edges = reads |
+| ADC clock reaches the ADC | Yes: stopping our clock freezes the bus |
+| ADC follows the input | **No.** Mid-scale, low-bit noise, no response to the sine or to DC steps |
+| Same cable, stock bitstream | Sine visible, 1.06 Vpp |
+
+Ruled out on the way: long-wire segment routing (a real bug, now avoided),
+1.8 V vs 3.3 V I/O standard, the corner pads stock drives, MSPI pin mode, and
+ADC clock rates of 25 / 12.5 / 6.25 MHz. Left to try: stock's PLL, whose
+frequency nobody has measured. Full log: `fpga-2c53t` docs/06 M63.
+
+Bench knobs on this image (`openscope shell`):
+`spi3 xfer 0D 00..03` ADC clock source, `spi3 xfer 0C 00/02/03` IOR1A,
+`spi3 xfer 0E FF FF FF FF FF FF FF FF FF FF FF FF FF` diagnostics.
+After running a stock-bitstream image, power-cycle before this one: stock
+closes the FPGA's config port.
