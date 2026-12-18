@@ -52,6 +52,12 @@
 
 It's experimental and a separate build. [How it works, how to try it, and ideas to pick up](docs/fpga_guide.md).
 
+**A bigger trace, when you want it.** The softkey bar can hide until you press a key. One user asked for it, and it's a setting you can turn on ([v0.6.0-rc2](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc2), a pre-release; [tell us how it feels](https://github.com/DavidClawson/OpenScope-2C53T/issues/146)).
+
+<p align="center">
+  <img src="docs/screenshots/scope-softkeys-autohide.gif" width="320" alt="The softkey bar appearing over a full-height trace, then going away">
+</p>
+
 **Also recent**
 - **A faster screen with softkey menus.** Opening a menu went from 444 ms to 61 ms ([v0.6.0-rc1](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc1), a pre-release).
 - **A meter checked against a reference.** DC volts, AC volts and resistance agree within 0.35% on one unit ([v0.5.0](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.5.0)).
