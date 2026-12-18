@@ -2,6 +2,10 @@
 
 *2026-12-17, bench unit #1. FPGA work, branch `fpga-hello`.*
 
+> **Corrected 2026-12-18:** CH1's top bit was stuck at 1 in this image. The
+> numbers below hold, but a CH1 signal that crosses mid-scale comes out wrong.
+> See [the correction](#correction-ch1s-top-bit-was-stuck) at the end.
+
 The second rung of the FPGA ladder
 ([A pattern on the real protocol](2026-12-17-a-pattern-on-the-real-protocol.md))
 was the real ADC on CH1: replace the test pattern with samples, put a signal
@@ -114,3 +118,41 @@ PLL the way stock does it.
 Images: `guest-cap2-coldtrace` on `fpga-hello` (bitstream M64i); results in
 the branch's
 [bench doc](https://github.com/DavidClawson/OpenScope-2C53T/blob/fpga-hello/docs/fpga_hello_world_bench.md).
+
+## Correction: CH1's top bit was stuck
+
+*Added 2026-12-18.*
+
+This entry says both channels are live. CH1 was live on seven of its eight
+bits. Bit 7, the top one, was wired to a placeholder pad that always reads 1.
+The real pin is IOR1B, the neighbour of the clock pin this entry is about.
+
+With the generator off, we stepped CH1's offset across its range and read the
+raw ADC byte, before and after moving bit 7 to IOR1B:
+
+```
+offset DAC    1200  1800  2200  2500  2700  3100  3400
+before         128   181   233   142   168   220   255
+after            0    52   105   143   168   220   255
+```
+
+Before the fix, every value in the lower half of the range came out 128 too
+high. After it, the byte climbs steadily from 0 to 255.
+
+**What still stands:** the amplitudes and frequencies in the table above.
+Those CH1 signals sat entirely in the upper half of the range, where bit 7
+really is 1. CH2 uses the other bus and was not affected.
+
+**What doesn't:** any CH1 signal that crosses mid-scale. Its lower part was
+shifted up by half the range, so the trace was folded. The M64i image
+(`guest-cap2-coldtrace`) has this bug.
+
+**How we missed it:** the image reports which bits it has seen at 0 and at 1.
+That report showed bit 7 had never been 0, and we logged it as "every bit
+toggling". The test signals couldn't show the problem either, because none of
+them crossed mid-scale. It surfaced when the scope's regression suite tried to
+centre CH1 and refused to start. A sweep across the full range is the check
+that should have come first.
+
+The fix is in the next image, the one with the trigger:
+[We stopped copying the trigger](2026-12-18-we-stopped-copying-the-trigger.md).
