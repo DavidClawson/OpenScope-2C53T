@@ -3736,7 +3736,7 @@ bool fpga_acq_peak_set(bool on)
 bool fpga_acq_peak_supported(void) { return FPGA_HW_EDGE_SELECT != 0; }
 bool fpga_acq_peak_requested(void) { return acq_peak; }
 bool fpga_acq_peak_active(void)  { return acq_hw_fmt > 0 && (acq_hw_fmt & 1); }
-static bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
+static inline bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
 int fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising)
 {
     if (fpga_acq_record_peak()) return 512;

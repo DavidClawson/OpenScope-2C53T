@@ -53,6 +53,7 @@ SRCS = (
     "src/drivers/flash_regions.c",
     "src/ui/theme.c",
     "src/ui/scope_state.c",
+    "src/ui/scope_layout.c",
     "src/ui/scope_cal.c",
     "src/ui/scope_timebase.c",
 )
