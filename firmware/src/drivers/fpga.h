@@ -1134,6 +1134,26 @@ void fpga_acq_single_rearm(void);
  * written). The getter is what is in force on the wire. */
 bool    fpga_apply_trigger_source(uint8_t src);
 uint8_t fpga_acq_trig_source_get(void);
+/* Edge-select register 0x09 of our own bitstream (M66) as last written;
+ * -1 on builds whose bitstream has none. */
+int16_t fpga_acq_hw_edge_get(void);
+/* Peak detect, our own bitstream only (M67, reg 0x0A bit 0): each pair of
+ * samples is the min and max of every ADC sample in its interval. The setter
+ * returns false on a build whose bitstream cannot do it. _active() is what the
+ * FPGA was last told, not the request. */
+bool    fpga_acq_peak_set(bool on);
+bool    fpga_acq_peak_active(void);
+/* The request (it takes effect in the time view only: FFT and X-Y need evenly
+ * spaced samples), whether this build can do it at all, and the format of the
+ * record now in the CH1/CH2 buffers. Readouts must ask about the RECORD: a
+ * paused screen keeps a peak record after the setting has changed. */
+bool    fpga_acq_peak_requested(void);
+bool    fpga_acq_peak_supported(void);
+bool    fpga_acq_record_peak(void);
+/* Index of the hardware trigger in a time-ordered record, or -1:
+ * trig_edge_anchor(), except in peak detect, where it is 512 by construction
+ * and a min/max record has no single crossing to search for. */
+int     fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising);
 
 /* Stock's acquisition GATE: in AUTO, refuse to read without a data-ready
  * edge instead of free-running across the engine's write pointer (EXP-29

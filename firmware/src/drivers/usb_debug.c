@@ -2805,6 +2805,23 @@ static void cmd_fpga_scope_edge(const char *args)
     }
     usb_debug_printf("trigger edge %s (edge filter %s)\r\n", trigger_edge_labels[ss->trigger.edge],
                      fpga_acq_edge_filter_get() ? "ON" : "OFF");
+    if (fpga_acq_hw_edge_get() >= 0)         /* written by the acq task at its next read */
+        usb_debug_printf("FPGA edge select: reg 09 = %02X\r\n", (unsigned)fpga_acq_hw_edge_get());
+}
+
+/* `fpga scope peak [on|off]` -- peak detect (our own bitstream, M67). */
+static void cmd_fpga_scope_peak(const char *args)
+{
+    while (*args == ' ') args++;
+    if (*args) {
+        bool on = (strncmp(args, "on", 2) == 0);
+        if (!on && strncmp(args, "off", 3) != 0) { usb_send_str("usage: fpga scope peak [on|off]\r\n"); return; }
+        if (!fpga_acq_peak_set(on)) { usb_send_str("peak detect: this build's FPGA bitstream has none\r\n"); return; }
+        for (int i = 0; i < 100 && fpga_acq_peak_active() != on; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    usb_debug_printf("peak detect %s in the FPGA%s\r\n", fpga_acq_peak_active() ? "ON" : "OFF",
+                     fpga_acq_peak_requested() && !fpga_acq_peak_active()
+                         ? " (requested; it runs in the time view, while not paused)" : "");
 }
 
 /* `fpga scope source [1|2]` -- the trigger source, reg 0x06 (2026-12-16).
@@ -3471,6 +3488,10 @@ static void cmd_fpga_scope_freq(const char *args)
 
     const volatile uint8_t *ch1 = fpga_get_ch1_buf();
     if (!ch1) { usb_send_str("FPGA not initialized\r\n"); return; }
+    if (fpga_acq_record_peak()) {
+        usb_send_str("peak-detect record (min/max pairs): no frequency is derivable\r\n");
+        return;
+    }
 
     uint32_t answered = 0;
     for (uint32_t i = 0; i < reps; i++) {
@@ -3556,18 +3577,24 @@ static void cmd_fpga_scope_measure(const char *args)
         scope_measure_record(ch2 ? (const uint8_t *)ch2 : NULL,
                              ch2 ? FPGA_ADC_BUF_SIZE : 0u, &m2);
 
+        /* The badges' rule for a peak-detect record: Vpp only, untrimmed. */
+        const bool pk = fpga_acq_record_peak();
+        if (pk) {
+            m1.pp_robust = m1.pp; m2.pp_robust = m2.pp;
+            m1.period_valid = m1.rise_valid = m1.fall_valid = m1.level_valid = false;
+        }
         char vpp1[12] = "-", vrms1[12] = "-", per[12] = "-", f[16] = "-";
         char vpp2[12] = "-";
         if (k1 > 0.0f && !m1.clipped) {
             snprintf(vpp1, sizeof vpp1, "%lu",
                      (unsigned long)((float)m1.pp_robust * k1 * 1e6f + 0.5f));
-            snprintf(vrms1, sizeof vrms1, "%lu",
+            if (!pk) snprintf(vrms1, sizeof vrms1, "%lu",
                      (unsigned long)(m1.ac_rms * k1 * 1e6f + 0.5f));
         }
         if (m1.period_valid)
             snprintf(per, sizeof per, "%lu",
                      (unsigned long)(m1.period_samples * 100.0f + 0.5f));
-        if (tb_ok) {
+        if (tb_ok && !pk) {
             scope_freq_t fr;
             if (scope_freq_estimate((const uint8_t *)ch1, FPGA_ADC_BUF_SIZE,
                                     fs, &fr))
@@ -3591,13 +3618,13 @@ static void cmd_fpga_scope_measure(const char *args)
 
         usb_debug_printf("M %2lu pp1=%u ppr1=%u Vpp1_uV=%s Vrms1_uV=%s duty1_pm=%lu "
                          "per1_smp100=%s f1_mHz=%s rise1_smp100=%s fall1_smp100=%s "
-                         "pp2=%u Vpp2_uV=%s clip1=%u clip2=%u\r\n",
+                         "pp2=%u Vpp2_uV=%s clip1=%u clip2=%u peak=%u\r\n",
                          (unsigned long)i, (unsigned)m1.pp,
                          (unsigned)m1.pp_robust, vpp1, vrms1,
                          (unsigned long)(m1.level_valid
                                          ? m1.duty_pct * 10.0f + 0.5f : 0.0f),
                          per, f, rise, fall, (unsigned)m2.pp, vpp2,
-                         (unsigned)m1.clipped, (unsigned)m2.clipped);
+                         (unsigned)m1.clipped, (unsigned)m2.clipped, (unsigned)pk);
         usb_delay_ms(60);
     }
 }
@@ -8166,6 +8193,7 @@ static void mask_print_cond_diff(uint8_t d)
     if (d & MASK_PF_C_TRIG_LEVEL) usb_send_str(" trig-level");
     if (d & MASK_PF_C_TRIG_EDGE)  usb_send_str(" trig-edge");
     if (d & MASK_PF_C_TRIG_SRC)   usb_send_str(" trig-source");
+    if (d & MASK_PF_C_PEAK)       usb_send_str(" peak-detect");
 }
 
 static void mask_print_status(void)
@@ -8481,6 +8509,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
     CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
           "fpga scope source [1|2]   Trigger source (reg 0x06)\r\n"),
+    CMD_A("fpga scope peak", cmd_fpga_scope_peak, 0,
+          "fpga scope peak [on|off]        Peak detect: min/max of every ADC sample (own bitstream only)\r\n"),
     CMD_A("fpga scope edge", cmd_fpga_scope_edge, 0,
           "fpga scope edge [rising|falling] Trigger edge (display soft trigger + MCU edge filter)\r\n"),
     CMD_A("btn", cmd_btn, SC_NEEDARGS,

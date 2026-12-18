@@ -3058,6 +3058,10 @@ static volatile uint8_t *acq_write_ch2(void)
  * the newest commit against a frame one commit older (2026-09-23). */
 static volatile bool acq_stage_ordered = false;
 static volatile bool acq_pub_ordered = false;
+/* The same for peak detect (M67): the record holds min/max pairs. */
+static volatile bool acq_stage_peak = false;
+static volatile bool acq_pub_peak = false;
+bool fpga_acq_record_peak(void) { return acq_pub_peak; }
 
 static void fpga_acq_frames_commit(void)
 {
@@ -3067,6 +3071,7 @@ static void fpga_acq_frames_commit(void)
     memcpy((void *)fpga.ch1_buf, acq_stage_ch1, FPGA_ADC_BUF_SIZE);
     memcpy((void *)fpga.ch2_buf, acq_stage_ch2, FPGA_ADC_BUF_SIZE);
     acq_pub_ordered = acq_stage_ordered;
+    acq_pub_peak = acq_stage_peak;
     acq_frame_gen++;                                   /* even: stable */
 }
 
@@ -3499,6 +3504,11 @@ static volatile uint16_t acq_auto_wait_ms = 0;
  * fpga_reconcile_trigger_after_arm() hands the register to the UI level
  * right after the arm; fpga_apply_trigger_level() is the ONLY runtime path. */
 static volatile uint8_t acq_trig_code = 0xAD;
+/* Poll start after a handover = one fill + this. Stock's bitstream holds
+ * ~200 ms first, so 100 is early enough there; ours refills at once. */
+#ifndef FPGA_ACQ_POLL_MARGIN_MS
+#define FPGA_ACQ_POLL_MARGIN_MS 100
+#endif
 /* EXP-47: a reg-0x08 or reg-0x01 write drops the capture in flight (NORMAL
  * stayed frozen after level +100 -> 0). The apply entry points raise this;
  * the acq task clears capture_in_flight on it and re-primes. */
@@ -3684,7 +3694,7 @@ uint16_t fpga_acq_post_edge_get(void)
     /* EXP-54: poll START after a handover. The FPGA holds ~189 ms then needs
      * one fill before the next record can be complete (EXP-46's bracket);
      * start polling a little early -- a read before completion is harmless. */
-    float ms = 1024.0f / fs * 1000.0f + 100.0f;
+    float ms = 1024.0f / fs * 1000.0f + (float)FPGA_ACQ_POLL_MARGIN_MS;
     if (ms > 5000.0f) ms = 5000.0f;
     return (uint16_t)ms;
 }
@@ -3700,6 +3710,40 @@ void     fpga_acq_poll_gap_set(uint16_t ms)  { acq_poll_gap_ms = ms ? ms : 30u; 
  * setting means what it says in NORMAL/SINGLE; `fpga edgefilter off` restores
  * the either-edge behaviour for comparison. */
 static bool acq_edge_filter = true;
+/* M66 (2026-12-18): our own bitstream selects the edge itself, reg 0x09:
+ * bits 1..0 = 0 either / 1 rising / 2 falling, bits 7..4 = hysteresis in ADC
+ * counts (unit #1's noise peaks at 2.5). Only builds that carry that bitstream
+ * define FPGA_HW_EDGE_SELECT; stock's has no such register. The MCU filter
+ * stays on behind it, for the one record begun before a change. `fpga
+ * edgefilter off` asks for either edge here too, so it still means "both". */
+#ifndef FPGA_HW_EDGE_SELECT
+#define FPGA_HW_EDGE_SELECT 0
+#endif
+#define FPGA_HW_EDGE_HYST 4u
+/* Peak detect compares every ADC sample, thousands of times more of them, so
+ * rarer noise extremes count. */
+#define FPGA_HW_EDGE_HYST_PEAK 6u
+/* Record format, reg 0x0A (M67): bit 1 = time-ordered by the FPGA (`fpga
+ * unrotate`), bit 0 = peak detect. 0 / -1 = stock's rotated format. */
+static volatile bool    acq_peak = false;
+static volatile int16_t acq_hw_fmt = -1;
+bool fpga_acq_peak_set(bool on)
+{
+    if (!FPGA_HW_EDGE_SELECT) return false;
+    acq_peak = on;
+    return true;
+}
+bool fpga_acq_peak_supported(void) { return FPGA_HW_EDGE_SELECT != 0; }
+bool fpga_acq_peak_requested(void) { return acq_peak; }
+bool fpga_acq_peak_active(void)  { return acq_hw_fmt > 0 && (acq_hw_fmt & 1); }
+static bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
+int fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising)
+{
+    if (fpga_acq_record_peak()) return 512;
+    return trig_edge_anchor(rec, (int)acq_trig_code + (int)FPGA_ADC_OFFSET, rising);
+}
+static volatile int16_t acq_hw_edge_reg = -1;    /* reg 0x09 in force; -1 = not written */
+int16_t  fpga_acq_hw_edge_get(void)          { return acq_hw_edge_reg; }
 void     fpga_acq_edge_filter_set(bool on)   { acq_edge_filter = on; }
 bool     fpga_acq_edge_filter_get(void)      { return acq_edge_filter; }
 uint16_t fpga_acq_poll_gap_get(void)         { return acq_poll_gap_ms; }
@@ -3743,6 +3787,8 @@ static int32_t fpga_acq_unrotate_staging(bool triggered)
 {
     static uint8_t tmp[FPGA_ADC_BUF_SIZE];
     if (!triggered) return -1;
+    if (acq_hw_ordered()) return 0;              /* M67: arrived in time order */
+    if (fpga_acq_peak_active()) return -1;       /* min/max pairs: no seam to find */
     volatile uint8_t *bufs[2] = { acq_write_ch1(), acq_write_ch2() };
     uint32_t k = 0;
     /* Value step first, then linear prediction (fast periodic records whose
@@ -4129,6 +4175,35 @@ static void fpga_warmtest_acq_task(void *pv)
             if ((int32_t)(next_poll - now) > 0)
                 vTaskDelay(pdMS_TO_TICKS(next_poll - now));
         }
+#if FPGA_HW_EDGE_SELECT
+        {   /* this task owns SPI3 here; also rewritten after any re-prime */
+            uint8_t want = 0;
+            /* Time view only: FFT and X-Y need evenly spaced samples. */
+            const bool peak = acq_peak && scope_view == SCOPE_VIEW_TIME;
+            if (acq_edge_filter)
+                want = (uint8_t)(((peak ? FPGA_HW_EDGE_HYST_PEAK : FPGA_HW_EDGE_HYST) << 4) |
+                       (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING ? 1u : 2u));
+            if (!capture_in_flight || acq_hw_edge_reg != (int16_t)want) {
+                fpga_scope_write_reg(0x09, want);
+                acq_hw_edge_reg = (int16_t)want;
+            }
+            /* The FPGA restarts its fill when bit 0 changes, so no record
+             * read after this mixes the two formats. */
+            want = (uint8_t)((acq_unrotate ? 2u : 0u) | (peak ? 1u : 0u));
+            if (!capture_in_flight || acq_hw_fmt != (int16_t)want) {
+                fpga_scope_write_reg(0x0A, want);
+                if (acq_hw_fmt >= 0 && ((acq_hw_fmt ^ (int16_t)want) & 1)) {
+                    /* Until that fill completes the buffer is part old format.
+                     * AUTO's free-run fallback showed it once (bench,
+                     * 2026-12-18: first record after the switch, 202 of 512
+                     * pairs old). Count its budget from the switch. */
+                    last_handover_tick = last_commit_tick = xTaskGetTickCount();
+                    capture_in_flight = true;
+                }
+                acq_hw_fmt = (int16_t)want;
+            }
+        }
+#endif
         if (acq_read_br != 0xFF)
             spi3_set_br(acq_read_br);                       /* EXP-46 (b) */
         uint32_t edges_before = fpga.pc0_edges;
@@ -4217,9 +4292,13 @@ static void fpga_warmtest_acq_task(void *pv)
          * record (reg 0x06; CH1 until 2026-12-16). UNKNOWN (seam not recoverable -- typically a
          * fast periodic signal, whose display the soft trigger already
          * aligns to the chosen edge) is committed unfiltered and counted. */
-        if (triggered && acq_edge_filter) {
-            trig_edge_class_t ec = trig_edge_classify(acq_trig_src ? w2 : w1,
-                                                      (int)acq_trig_code + (int)FPGA_ADC_OFFSET);
+        if (triggered && acq_edge_filter && fpga_acq_peak_active()) {
+            fpga.acq_edge_kept++;                /* chosen in the FPGA; a min/max record has no slope to check */
+        } else if (triggered && acq_edge_filter) {
+            const volatile uint8_t *wt = acq_trig_src ? w2 : w1;
+            const int cross = (int)acq_trig_code + (int)FPGA_ADC_OFFSET;
+            trig_edge_class_t ec = acq_hw_ordered() ? trig_edge_classify_at(wt, 0, cross)
+                                                    : trig_edge_classify(wt, cross);
             bool want_rising = (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING);
             if (ec == TRIG_EDGE_CLASS_UNKNOWN) {
                 fpga.acq_edge_unknown++;
@@ -4272,6 +4351,7 @@ static void fpga_warmtest_acq_task(void *pv)
         if (live && fpga.spi3_hw_timeouts == hw_to_before) {
             fpga.acq_last_rot = fpga_acq_unrotate_staging(triggered);   /* dev plan 2.3: seam-based */
             acq_stage_ordered = acq_unrotate && fpga.acq_last_rot >= 0;
+            acq_stage_peak = fpga_acq_peak_active();
             fpga_acq_frames_commit();
             /* Judge (or teach from) the record just committed: exactly once,
              * from the published buffers, in the only task that writes them. */
