@@ -6,6 +6,10 @@
 > The cells were fine; two other bugs fed them bad inputs. With both fixed,
 > hello passes with carry chains on. See
 > [Constants that weren't](2026-12-17-constants-that-werent.md).
+>
+> **Second follow-up:** apicula didn't leave GSR undriven by design. Its chip
+> database put GSR at tile (0,0), a PLL input, so the tie went there. See
+> [The tie went to the PLL](2026-12-17-the-tie-went-to-the-pll.md).
 
 Earlier today's devlog, [The clock never arrived](2026-12-17-the-clock-never-arrived.md),
 ended with a diagnosis: the open toolchain's flip-flops never clocked because
