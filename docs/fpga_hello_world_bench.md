@@ -204,8 +204,17 @@ Two things were wrong, and between them they hid every earlier attempt:
 2. **CH1 is the bus our readout labels CH2.** The other bus read a constant
    because nothing was connected to that input.
 
-The reported frequency is a steady 2x high: the image's decimated rate is
-half the 25 kS/s the host assumes. Labels and channel order get fixed next.
+**Both channels, in order, at true rates (M64i, same day).** With JDS CH1 =
+1 kHz / 1 Vpp and JDS CH2 = 300 Hz / 2 Vpp:
+
+| Timebase | CH1 | CH2 |
+|---|---|---|
+| 0x10, 12.5 kS/s | 1000 Hz, 1.08 Vpp | 300 Hz, 2.07 Vpp |
+| 0x0F, 25 kS/s | 999.9 Hz, 1.06 Vpp | 300.2 Hz, 2.05 Vpp |
+| 0x0E, 50 kS/s | 1000 Hz, 1.04 Vpp | 300 Hz, 2.07 Vpp |
+
+(The M64h image above had the channels swapped and every rate at half its
+label; M64i fixes both.)
 
 Bench knobs (`openscope shell`): `spi3 xfer 0D 00..07` ADC clock source,
 `spi3 xfer 0C 04` IOR1A = inverted ADC clock (the default on this image),

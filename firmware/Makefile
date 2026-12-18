@@ -1261,7 +1261,7 @@ guest-cap1-coldtrace: clean all
 # {lock, lock_lost, win}, then /1024 edge counts over 2^20 osc cycles (1 count
 # = 24.414 kHz) for CLKOUT, CLKOUTP, CLKOUTD, CLKOUTD3, osc. The header holds
 # whichever M64 variant was built last (FPGA_BITSTREAM_NAME says which);
-# the committed one is M64h: CH1 live, IOR1A = inverted ADC clock.
+# the committed one is M64i: both channels live, in order, true rates.
 guest-cap2-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_cap2_m64.h"' -DSCOPE_DEBUG_OVERLAY
 guest-cap2-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-cap2-coldtrace: clean all
