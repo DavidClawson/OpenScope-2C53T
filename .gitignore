@@ -117,3 +117,4 @@ reverse_engineering/captures/export/
 # Private companion repo (bench data, dumps, notes), nested here as its own git repo.
 # Contains copyrighted vendor firmware: never commit it here.
 /local/
+firmware/gd32f30x

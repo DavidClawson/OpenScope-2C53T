@@ -183,26 +183,35 @@ i & 0xFF), CH2 a slow ramp (i >> 2).
 Check it yourself: `openscope scope --frames 5 --channels 1,2 --out f.csv`,
 then compare against `max(0, pattern - 28)` (the firmware's ADC offset).
 
-## S4 step 2, in progress: CH1 from the ADC (2026-12-17)
+## S4 step 2, passed: CH1 live from the ADC (2026-12-17)
 
-`guest-cap1-coldtrace` loads `rtl/cap1_top.v`, which captures both ADC buses
-into the same records the scope reads. Six images on unit #1, with a JDS6600
-1 kHz sine on CH1:
+`guest-cap2-coldtrace` (M64h bitstream, `rtl/cap2_top.v` in fpga-2c53t) shows
+a JDS6600 sine on CH1 from our own bitstream:
 
-| What | Result |
-|---|---|
-| Readout and PC0 strobe | Work: headers exact, PC0 edges = reads |
-| ADC clock reaches the ADC | Yes: stopping our clock freezes the bus |
-| ADC follows the input | **No.** Mid-scale, low-bit noise, no response to the sine or to DC steps |
-| Same cable, stock bitstream | Sine visible, 1.06 Vpp |
+| JDS on CH1 | Span (counts) | Reported freq |
+|---|---|---|
+| 0.5 Vpp, 2 kHz | 29 | 4000 Hz |
+| 1.0 Vpp, 1 kHz | 54 (stock: 53) | 2000 Hz |
+| 2.0 Vpp, 500 Hz | 123 | 1000 Hz |
 
-Ruled out on the way: long-wire segment routing (a real bug, now avoided),
-1.8 V vs 3.3 V I/O standard, the corner pads stock drives, MSPI pin mode, and
-ADC clock rates of 25 / 12.5 / 6.25 MHz. Left to try: stock's PLL, whose
-frequency nobody has measured. Full log: `fpga-2c53t` docs/06 M63.
+Two things were wrong, and between them they hid every earlier attempt:
 
-Bench knobs on this image (`openscope shell`):
-`spi3 xfer 0D 00..03` ADC clock source, `spi3 xfer 0C 00/02/03` IOR1A,
-`spi3 xfer 0E FF FF FF FF FF FF FF FF FF FF FF FF FF` diagnostics.
-After running a stock-bitstream image, power-cycle before this one: stock
-closes the FPGA's config port.
+1. **IOR1A is CH1's converter clock.** Stock drives it with an ODDR in
+   antiphase to the ADC clock on IOL5B. The open toolchain cannot place an
+   ODDR on that pad (apicula has no IOLOGIC bel there), so the M64h image
+   forwards the inverted clock through the fabric. We had only ever held the
+   pin high or low.
+2. **CH1 is the bus our readout labels CH2.** The other bus read a constant
+   because nothing was connected to that input.
+
+The reported frequency is a steady 2x high: the image's decimated rate is
+half the 25 kS/s the host assumes. Labels and channel order get fixed next.
+
+Bench knobs (`openscope shell`): `spi3 xfer 0D 00..07` ADC clock source,
+`spi3 xfer 0C 04` IOR1A = inverted ADC clock (the default on this image),
+`spi3 xfer 0C 00/02/03` IOR1A off/low/high, `spi3 xfer 0E` + 23 × `FF`
+diagnostics. After running a stock-bitstream image, power-cycle before this
+one: stock closes the FPGA's config port.
+
+History: the `guest-cap1-coldtrace` images (M63) and the PLL work (M64) in
+fpga-2c53t docs/06.
