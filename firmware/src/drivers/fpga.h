@@ -1154,6 +1154,9 @@ void fpga_acq_single_rearm(void);
  * written). The getter is what is in force on the wire. */
 bool    fpga_apply_trigger_source(uint8_t src);
 uint8_t fpga_acq_trig_source_get(void);
+/* Edge-select register 0x09 of our own bitstream (M66) as last written;
+ * -1 on builds whose bitstream has none. */
+int16_t fpga_acq_hw_edge_get(void);
 
 /* Stock's acquisition GATE: in AUTO, refuse to read without a data-ready
  * edge instead of free-running across the engine's write pointer (EXP-29

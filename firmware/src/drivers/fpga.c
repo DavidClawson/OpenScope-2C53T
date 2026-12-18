@@ -3508,6 +3508,11 @@ static volatile uint16_t acq_auto_wait_ms = 0;
  * fpga_reconcile_trigger_after_arm() hands the register to the UI level
  * right after the arm; fpga_apply_trigger_level() is the ONLY runtime path. */
 static volatile uint8_t acq_trig_code = 0xAD;
+/* Poll start after a handover = one fill + this. Stock's bitstream holds
+ * ~200 ms first, so 100 is early enough there; ours refills at once. */
+#ifndef FPGA_ACQ_POLL_MARGIN_MS
+#define FPGA_ACQ_POLL_MARGIN_MS 100
+#endif
 /* EXP-47: a reg-0x08 or reg-0x01 write drops the capture in flight (NORMAL
  * stayed frozen after level +100 -> 0). The apply entry points raise this;
  * the acq task clears capture_in_flight on it and re-primes. */
@@ -3693,7 +3698,7 @@ uint16_t fpga_acq_post_edge_get(void)
     /* EXP-54: poll START after a handover. The FPGA holds ~189 ms then needs
      * one fill before the next record can be complete (EXP-46's bracket);
      * start polling a little early -- a read before completion is harmless. */
-    float ms = 1024.0f / fs * 1000.0f + 100.0f;
+    float ms = 1024.0f / fs * 1000.0f + (float)FPGA_ACQ_POLL_MARGIN_MS;
     if (ms > 5000.0f) ms = 5000.0f;
     return (uint16_t)ms;
 }
@@ -3709,6 +3714,18 @@ void     fpga_acq_poll_gap_set(uint16_t ms)  { acq_poll_gap_ms = ms ? ms : 30u; 
  * setting means what it says in NORMAL/SINGLE; `fpga edgefilter off` restores
  * the either-edge behaviour for comparison. */
 static bool acq_edge_filter = true;
+/* M66 (2026-12-18): our own bitstream selects the edge itself, reg 0x09:
+ * bits 1..0 = 0 either / 1 rising / 2 falling, bits 7..4 = hysteresis in ADC
+ * counts (unit #1's noise peaks at 2.5). Only builds that carry that bitstream
+ * define FPGA_HW_EDGE_SELECT; stock's has no such register. The MCU filter
+ * stays on behind it, for the one record begun before a change. `fpga
+ * edgefilter off` asks for either edge here too, so it still means "both". */
+#ifndef FPGA_HW_EDGE_SELECT
+#define FPGA_HW_EDGE_SELECT 0
+#endif
+#define FPGA_HW_EDGE_HYST 4u
+static volatile int16_t acq_hw_edge_reg = -1;    /* reg 0x09 in force; -1 = not written */
+int16_t  fpga_acq_hw_edge_get(void)          { return acq_hw_edge_reg; }
 void     fpga_acq_edge_filter_set(bool on)   { acq_edge_filter = on; }
 bool     fpga_acq_edge_filter_get(void)      { return acq_edge_filter; }
 uint16_t fpga_acq_poll_gap_get(void)         { return acq_poll_gap_ms; }
@@ -4138,6 +4155,18 @@ static void fpga_warmtest_acq_task(void *pv)
             if ((int32_t)(next_poll - now) > 0)
                 vTaskDelay(pdMS_TO_TICKS(next_poll - now));
         }
+#if FPGA_HW_EDGE_SELECT
+        {   /* this task owns SPI3 here; also rewritten after any re-prime */
+            uint8_t want = 0;
+            if (acq_edge_filter)
+                want = (uint8_t)((FPGA_HW_EDGE_HYST << 4) |
+                       (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING ? 1u : 2u));
+            if (!capture_in_flight || acq_hw_edge_reg != (int16_t)want) {
+                fpga_scope_write_reg(0x09, want);
+                acq_hw_edge_reg = (int16_t)want;
+            }
+        }
+#endif
         if (acq_read_br != 0xFF)
             spi3_set_br(acq_read_br);                       /* EXP-46 (b) */
         uint32_t edges_before = fpga.pc0_edges;

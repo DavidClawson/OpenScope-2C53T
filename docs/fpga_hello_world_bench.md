@@ -222,5 +222,24 @@ Bench knobs (`openscope shell`): `spi3 xfer 0D 00..07` ADC clock source,
 diagnostics. After running a stock-bitstream image, power-cycle before this
 one: stock closes the FPGA's config port.
 
+## Hardware trigger (M66, 2026-12-18)
+
+`guest-cap3-coldtrace` (`rtl/cap3_top.v` in fpga-2c53t): M64i plus a trigger.
+It passes `scripts/exp22_stability.py --trigger-only` 21/21 on unit #1. It also
+fixes CH1's bit 7, which is pad IOR1B and was stuck at 1 in every earlier image.
+
+| Register | Meaning |
+|---|---|
+| `08 xx` | trigger level, raw ADC code |
+| `09 xx` | bits 1..0: 0 either edge, 1 rising, 2 falling; bits 7..4: hysteresis in counts. The firmware writes `41` / `42` |
+| `06 xx` | bit 0: trigger source, 0 CH1, 1 CH2 |
+| `0D 10` / `0D 00` | stock-length ~200 ms hold after each capture on / off (default off) |
+
+Capture interval, 201.2 Hz sine: 31 / 46 / 87 / 210 / 415 ms at 0x0E..0x12
+(stock 223 / 244 / 284 / 408 / 613); `fpga pollgap 10` makes 0x0E 26 ms.
+
+The bitstream is built with `synth_gowin -noalu`. The carry-chain build
+answered SPI with constant bytes on the bench; cause open.
+
 History: the `guest-cap1-coldtrace` images (M63) and the PLL work (M64) in
 fpga-2c53t docs/06.

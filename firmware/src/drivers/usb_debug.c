@@ -2805,6 +2805,8 @@ static void cmd_fpga_scope_edge(const char *args)
     }
     usb_debug_printf("trigger edge %s (edge filter %s)\r\n", trigger_edge_labels[ss->trigger.edge],
                      fpga_acq_edge_filter_get() ? "ON" : "OFF");
+    if (fpga_acq_hw_edge_get() >= 0)         /* written by the acq task at its next read */
+        usb_debug_printf("FPGA edge select: reg 09 = %02X\r\n", (unsigned)fpga_acq_hw_edge_get());
 }
 
 /* `fpga scope source [1|2]` -- the trigger source, reg 0x06 (2026-12-16).

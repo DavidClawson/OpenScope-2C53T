@@ -55,6 +55,7 @@ classifier must say "not held" there or it proves nothing.
 
 Edge: the FPGA fires on either edge and reg 0x02 does not select one
 (EXP-55), so Rising/Falling is an MCU-side filter (src/dsp/trig_edge.c).
+Our own bitstream does it in the FPGA instead (reg 0x09, M66).
 EDGE rising / EDGE falling check that every committed record on a 2 Hz
 triangle has the chosen slope; NEGCTL edge filter off must show both.
 
@@ -395,7 +396,7 @@ def trigger_scenarios():
                 body=False, negctl=False, auto_window=0.0,
                 edge="rising", edgefilter=True, check_edge=None,
                 unrotate=True, check_order=None, check_breaks=None,
-                hpos=160, check_hpos=None)
+                hpos=160, check_hpos=None, alt_f=None)
     def s(name, **kw):
         d = dict(base, name=name); d.update(kw); return d
     return [
@@ -427,8 +428,12 @@ def trigger_scenarios():
         # fires comes in RUNS of 6-11 records (2026-10-06: rrrrrrffffff,
         # ffffrrrrrrrr, fffffrffffff). 12 grabs could land inside one run and
         # fail a correct build (it did once, 2026-10-06 regression).
+        # alt_f: on our own bitstream (M66, no ~200 ms hold) the cycle LOCKS to
+        # the 2 Hz drive, 24/24 one edge (2026-12-18), and mixes at 2.3/2.7 Hz;
+        # a cycle model has stock's locking near 2.7 instead. So this control,
+        # and only this one, may show its mix at either drive.
         s("NEGCTL edge filter off", wave="triangle", f=2.0, amp=2.0, off=0.0, tb=0x12,
-          n=24, gap=1.0, settle=3.0, edgefilter=False, check_edge="mixed"),
+          n=24, gap=1.0, settle=3.0, edgefilter=False, check_edge="mixed", alt_f=2.7),
         # Un-rotation (dev plan 2.3): strobed records in time order, seam at
         # index 0, trigger at 512. Negative control: raw records keep the seam
         # wherever the FPGA's pointer stopped.
@@ -1021,6 +1026,13 @@ def main():
                 saved[key + "__gen"] = np.array([fr["gen"] for fr in run["frames"]])
             lines, ok = eval_trigger_scenario(scen, run, fs)
             print("\n".join(lines))
+            fails = [ln for ln in lines if ln.startswith("  FAIL")]
+            if scen["alt_f"] and len(fails) == 1 and "edge-negctl" in fails[0]:
+                alt = dict(scen, f=scen["alt_f"])
+                print("  one edge only at %.1f Hz (phase lock); the same control at %.1f Hz:" % (scen["f"], alt["f"]))
+                apply_trigger_scenario(sc, sg, alt, tstate)
+                lines, ok = eval_trigger_scenario(alt, run_trigger_scenario(sc, alt), fs)
+                print("\n".join(lines))
             results.append((scen["name"], ok))
         # Restore every knob a scenario may have changed: the negative
         # controls turn un-rotation and the edge filter OFF, and on

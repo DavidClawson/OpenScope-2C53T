@@ -1266,6 +1266,15 @@ guest-cap2-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_
 guest-cap2-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-cap2-coldtrace: clean all
 
+# M66 (FPGA ladder step 3, trigger): fpga-2c53t rtl/cap3_top.v = M64i plus a
+# hardware trigger in stock's record format (trigger 512 samples after the
+# write pointer, one PC0 strobe per 04/05 pair). Beyond stock: rising/falling
+# selected in the FPGA (reg 0x09, with hysteresis) and no ~200 ms hold between
+# captures, so the poll starts one fill + 5 ms after a handover.
+guest-cap3-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_cap3_m65.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5 -DSCOPE_DEBUG_OVERLAY
+guest-cap3-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
+guest-cap3-coldtrace: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD
