@@ -1226,6 +1226,16 @@ guest-hello-strictvcc-cls3-gsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOP
 guest-hello-strictvcc-cls3-gsr: LDSCRIPT = ld/at32f403a_guest.ld
 guest-hello-strictvcc-cls3-gsr: clean all
 
+# M60: the GSR tie made native. apicula's chipdb put the GW1N-2 GSR bel at
+# (0,0)/C4, which is the PLL's PSDA input; nextpnr's default GSR cell therefore
+# tied the PLL instead of GSRI at (0,1)/C4. With the bel moved, nextpnr routes the
+# tie itself and the plain packer packs it (no gsrtie_pack.py). Otherwise the M59b
+# flow (ALUs, strict VCC, 0013); the router took different paths, so this is a
+# fresh P&R, not a 3-bit delta.
+guest-hello-m60-nativegsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_hello_m60_nativegsr.h"' -DFPGA_HELLO=1 -DSCOPE_DEBUG_OVERLAY
+guest-hello-m60-nativegsr: LDSCRIPT = ld/at32f403a_guest.ld
+guest-hello-m60-nativegsr: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD

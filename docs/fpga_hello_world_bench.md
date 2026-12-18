@@ -149,7 +149,19 @@ probe them with `python3 scripts/fpga_probe_diag2.py` (USB shell, not MCP).
 | `guest-hello-strictvcc-gsr` | carry chains, strict VCC, GSR tied | `0003F460 D1` | frames `00000348454C4F00`, `…04…`, counter +1 | Counting works; frames rotated 24 bits |
 | **`guest-hello-strictvcc-cls3-gsr`** | **+ packer fix** | **`0003F460 D1`** | **`HI:OK S:48454C4F D:+1 LB:4/4`, frames `…07/08`, `…09/0A`, `…0B/0C`** | **Hello world, open toolchain, carry chains on** |
 
-The fixes live in `fpga-2c53t`: `hello/diag/gsrtie_pack.py` (GSR), nextpnr's
+5. **The GSR tie, made native.** The real cause of fault 1: apicula's chip
+   database put this chip's GSR input at the wrong tile, (0,0), whose `C4` wire
+   is a PLL input. nextpnr ties GSR high automatically, so it had been tying
+   the PLL. With the location corrected, nextpnr routes the tie itself and the
+   unmodified packer packs it. `guest-hello-m60-nativegsr` passes with no
+   wrapper. It was routed afresh, so it also re-checks fixes 2 and 4.
+
+| Image | Change | `CFG` | Line 4 | Meaning |
+|---|---|---|---|---|
+| **`guest-hello-m60-nativegsr`** | **GSR bel moved in apicula's chipdb; no wrapper** | **`0003F460 D1`** | **`HI:OK S:48454C4F D:+1 LB:4/4`, frames `…07/08`, `…09/0A`, `…0B/0C`** | **Same pass, built by the plain toolchain** |
+
+The fixes live in `fpga-2c53t`: `tools/patches/0014` (GSR bel location; the
+older `hello/diag/gsrtie_pack.py` wrapper is obsolete), nextpnr's
 `gowin_arch_gen.py` behind `NEXTPNR_GOWIN_STRICT_VCC=1`, and
-`tools/patches/0013` (packer). Build: `work/m59_vcc/build.sh`. All the images
+`tools/patches/0013` (packer). Build: `work/m60_gsr/build.sh`. All the images
 above are Makefile targets on this branch.
