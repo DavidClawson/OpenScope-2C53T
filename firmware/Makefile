@@ -48,6 +48,7 @@ C_SOURCES += src/ui/resistor_calc_ui.c
 C_SOURCES += src/ui/bode_ui.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
+C_SOURCES += src/dsp/trig_pos.c
 C_SOURCES += src/ui/scope_measure.c
 C_SOURCES += src/ui/scope_cal.c
 C_SOURCES += src/ui/scope_timebase.c
@@ -873,6 +874,14 @@ $(BUILD_DIR)/test_persistence: tests/test_persistence.c src/ui/persistence.c src
 
 .PHONY: test-persistence
 test-persistence: $(BUILD_DIR)/test_persistence
+	$<
+
+# Trigger position: key steps, reg 0x0B, time kept across timebases, labels.
+$(BUILD_DIR)/test_trig_pos: tests/test_trig_pos.c src/dsp/trig_pos.c src/dsp/trig_pos.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/trig_pos.c -o $@
+
+.PHONY: test-trig-pos
+test-trig-pos: $(BUILD_DIR)/test_trig_pos
 	$<
 
 # Softkeys setting (Always / Auto-hide / Off): when the bar is up, what a press

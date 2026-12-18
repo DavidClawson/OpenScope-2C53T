@@ -674,6 +674,11 @@ uint32_t fpga_cfg_status_word(void);
  * STATUS reads. The acquisition task and the shell's status both ask here. */
 bool fpga_opphase_trusted(void);
 
+/* The FPGA is running another design than the one this build uploaded: it was
+ * not powered off in between (acq_foreign_step()). No record is published
+ * while true. Always false on a build with stock's bitstream. */
+bool fpga_wrong_design(void);
+
 /* ═══════════════════════════════════════════════════════════════════
  * API
  * ═══════════════════════════════════════════════════════════════════ */
@@ -1154,6 +1159,15 @@ bool    fpga_acq_record_peak(void);
  * trig_edge_anchor(), except in peak detect, where it is 512 by construction
  * and a min/max record has no single crossing to search for. */
 int     fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising);
+/* The same for a trigger that may lie outside the record: false = none found,
+ * else *idx, negative when the record starts after the trigger (M68). */
+bool    fpga_acq_trig_index(const volatile uint8_t *rec, bool rising, int32_t *idx);
+/* Trigger position, our own bitstream only (M68, reg 0x0B): whether this build
+ * can record a trigger that is off the screen, and the samples from the trigger
+ * to the end of the record the FPGA was last told (-1 = never). The position
+ * itself is scope_state's (scope_trig_x()); the acquisition task applies it. */
+bool    fpga_acq_pos_supported(void);
+int32_t fpga_acq_pos_samples_after(void);
 
 /* Stock's acquisition GATE: in AUTO, refuse to read without a data-ready
  * edge instead of free-running across the engine's write pointer (EXP-29

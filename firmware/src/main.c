@@ -344,6 +344,9 @@ static uint32_t scope_ui_epoch(const scope_state_t *s)
     h = redraw_epoch_mix(h, (uint32_t)active_channel);
     h = redraw_epoch_mix(h, (uint32_t)s->timebase_idx
                             | ((uint32_t)s->running << 8));
+#ifndef EMULATOR_BUILD
+    h = redraw_epoch_mix(h, (uint32_t)fpga_wrong_design());
+#endif
 
     h = redraw_epoch_mix(h, (uint32_t)s->ch1.enabled
                             | ((uint32_t)s->ch1.vdiv_idx << 1)
@@ -472,6 +475,9 @@ static void scope_render(uint32_t frame, redraw_action_t action)
     drawstat_mark_t m;
     drawstat_begin(&m);
     scope_render_inner(frame, action);
+#ifndef EMULATOR_BUILD
+    if (fpga_wrong_design()) draw_fpga_design_notice();
+#endif
     drawstat_end(k, &m);
 }
 

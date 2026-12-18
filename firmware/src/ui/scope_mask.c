@@ -91,7 +91,12 @@ static void start_teach(uint8_t chans, uint16_t frames)
         g_teach_refusal = "out of heap for the mask (needs ~1.6 KB)";
         return;
     }
-    int16_t pre = ss->trig_x;            /* cover what is on the glass */
+    const int32_t tx = scope_trig_x();
+    if (tx < 0 || tx >= (int32_t)MASK_PF_SPAN) {
+        g_teach_refusal = "the trigger is off the screen";
+        return;
+    }
+    int16_t pre = (int16_t)tx;           /* cover what is on the glass */
     if (pre < 8) pre = 8;
     if (pre > (int16_t)MASK_PF_SPAN - 8) pre = (int16_t)MASK_PF_SPAN - 8;
     g_hold = false;

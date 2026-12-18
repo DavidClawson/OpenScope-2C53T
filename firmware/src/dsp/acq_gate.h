@@ -90,4 +90,25 @@ static inline bool acq_frame_live(uint8_t s1, uint8_t s2,
     return opphase_trusted && s1 != 0xFF && s2 != 0xFF;
 }
 
+/* Is the FPGA running the design this build uploaded? (our own bitstream only)
+ *
+ * A configured part ignores an upload until it loses power, so an image with
+ * our own design flashed over a stock one keeps stock's running. Its records
+ * look plausible and are wrong here: rotated, wrong edges, no moved trigger
+ * (bench, 2026-12-18: an afternoon's measurements of the wrong design). Ours
+ * answers every read with C3 and the opcode in bytes 1 and 2; stock does not.
+ *
+ * Feed each 04/05 pair's bytes; returns the new count of mismatches in a row.
+ * An idle bus (FF) says nothing about the design and leaves it alone. */
+#define ACQ_FOREIGN_LIMIT 3u
+static inline uint8_t acq_foreign_step(uint8_t count, const volatile uint8_t *h04,
+                                       const volatile uint8_t *h05)
+{
+    if (h04[1] == 0xC3 && h04[2] == 0x04 && h05[1] == 0xC3 && h05[2] == 0x05)
+        return 0;
+    if (h04[1] == 0xFF && h04[2] == 0xFF && h05[1] == 0xFF && h05[2] == 0xFF)
+        return count;
+    return count < ACQ_FOREIGN_LIMIT ? (uint8_t)(count + 1u) : count;
+}
+
 #endif /* ACQ_GATE_H */

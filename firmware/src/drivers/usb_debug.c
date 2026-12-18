@@ -60,6 +60,7 @@
 #include "../ui/scope_freq.h"
 #include "../ui/scope_measure.h"
 #include "../ui/scope_timebase.h"
+#include "../dsp/trig_pos.h"
 #include "../ui/scope_mask.h"
 #include "../ui/scope_record.h"
 #include "../ui/meter_voltage_wave.h"
@@ -1011,6 +1012,11 @@ static void cmd_status(void)
                 : (done && sr != 0xFFFFFFFFu)
                     ? "configured by this upload (DONE_FINAL set, port still answers)"
                     : "NOT configured (port still answers, no DONE_FINAL)");
+
+            if (fpga_acq_pos_supported())     /* builds with our own bitstream */
+                usb_debug_printf("FPGA design in use: %s\r\n", fpga_wrong_design()
+                    ? "NOT ours -- power the FPGA off (switch off, unplug USB until dark)"
+                    : fpga_data_ready() ? "ours (signs every read)" : "not read yet");
 
             /* Whether the acquisition gate's third term (dsp/acq_gate.h) is in
              * force: the same call fpga.c makes per frame. Its own short print,
@@ -2778,20 +2784,32 @@ static void cmd_fpga_holdlog(const char *args)
         usb_debug_printf("hl %u %u %u\r\n", (unsigned)e.dt_ms, (unsigned)e.polls, (unsigned)e.edges);
 }
 
-/* `fpga scope hpos [8..312]` — the screen column for the trigger point (the
- * same field MOVE -> Position -> LEFT/RIGHT sets). */
+/* `fpga scope hpos [column]` — the screen column for the trigger point (the
+ * same field MOVE -> Position -> LEFT/RIGHT sets). 8..312, and with our own FPGA
+ * design also off the screen: trig_pos.h. */
 static void cmd_fpga_scope_hpos(const char *args)
 {
     while (*args == ' ') args++;
-    scope_state_t *ss = scope_state_get();
     if (*args) {
         uint32_t v = 0;
-        if (parse_int(args, &v) != 0 || v < 8u || v > 312u) { usb_send_str("usage: fpga scope hpos [8..312]\r\n"); return; }
-        ss->trig_x = (int16_t)v;
+        const bool neg = (*args == '-');
+        const bool ok = parse_int(args + (neg ? 1 : 0), &v) == 0 && v <= 100000u;
+        const int32_t tx = neg ? -(int32_t)v : (int32_t)v;
+        if (!ok || tx != trig_pos_clamp(tx, fpga_acq_pos_supported())) {
+            usb_debug_printf("usage: fpga scope hpos [%ld..%ld]\r\n",
+                             (long)trig_pos_clamp(-100000, fpga_acq_pos_supported()),
+                             (long)trig_pos_clamp(100000, fpga_acq_pos_supported()));
+            return;
+        }
+        scope_trig_x_set(tx);
     }
     usb_debug_printf("trigger position: asked column %d; last window landed at %d (anchor %s)\r\n",
-                     (int)ss->trig_x, (int)scope_ui_trig_x_actual(),
+                     (int)scope_trig_x(), (int)scope_ui_trig_x_actual(),
                      scope_ui_trig_anchor() == 2 ? "hardware" : scope_ui_trig_anchor() == 1 ? "soft" : "none");
+    char lb[24];
+    trig_pos_label(scope_trig_x(), scope_timebase_seconds_per_sample(scope_state_get()->timebase_idx), lb, sizeof lb);
+    usb_debug_printf("mid-screen: %s; FPGA records %ld samples from the trigger on\r\n", lb,
+                     (long)(fpga_acq_pos_samples_after() < 0 ? 512 : fpga_acq_pos_samples_after()));
 }
 
 /* `fpga scope edge [rising|falling]` — the same field Settings -> Trigger Edge
@@ -8518,7 +8536,7 @@ static const shell_cmd_t shell_cmds[] = {
     CMD_A("fpga postedge", cmd_fpga_postedge, 0,
           "fpga postedge [ms]              Poll start after a handover, ms (EXP-54; derived fill + 100)\r\n"),
     CMD_A("fpga scope hpos", cmd_fpga_scope_hpos, 0,
-          "fpga scope hpos [8..312]        Screen column of the trigger point (default 160)\r\n"),
+          "fpga scope hpos [column]        Screen column of the trigger point (default 160)\r\n"),
     CMD_A("fpga scope coupling", cmd_fpga_scope_coupling, 0,
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
     CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
