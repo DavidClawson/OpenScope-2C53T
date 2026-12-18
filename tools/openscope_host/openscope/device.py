@@ -70,7 +70,7 @@ BENCH_SHELL = (
     "fpga scope timebase", "fpga scope range", "fpga scope center", "fpga scope vdiv",
     "fpga scope trigmode", "fpga scope level", "fpga scope edge", "fpga scope peak", "fpga scope hpos",
     "fpga scope softtrig", "fpga scope graticule", "fpga scope source", "trig", "trig2",
-    "mode",
+    "mode", "ui softkeys",
     # waveform pass/fail (EXP-69): teach/tol/clear/run/stop change RAM state only
     "mask",
     # acquisition knobs of the seam/poll experiments (EXP-29..54)
