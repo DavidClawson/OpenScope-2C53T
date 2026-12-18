@@ -165,6 +165,7 @@ static mask_pf_cond_t cond_now(void)
     c.trig_code   = fpga_acq_trig_code_get();
     c.trig_edge   = (ss->trigger.edge == TRIG_RISING) ? 0u : 1u;
     c.trig_src    = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    c.peak        = fpga_acq_record_peak() ? 1u : 0u;
     return c;
 }
 

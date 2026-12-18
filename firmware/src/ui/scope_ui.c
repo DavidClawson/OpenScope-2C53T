@@ -544,11 +544,13 @@ static void strip_gather(const scope_state_t *ss, uint8_t ch, scope_strip_input_
     in->enabled = c->enabled;
     if (!c->enabled)
         return;
+    in->peak = fpga_acq_record_peak();
     in->have = measure_live_channel(buf, &in->m);
+    in->peak = in->peak || fpga_acq_record_peak();   /* either side of the pass */
     in->k  = scope_cal_volts_per_count((uint8_t)(ch + 1u), c->vdiv_idx);
     /* timebase_idx IS the reg-0x01 code; status_bar.c reads it the same way. */
     in->fs = scope_timebase_sample_rate(ss->timebase_idx);
-    in->hz = strip_freq(ch, in->have, buf, in->fs, &in->fs_low);
+    in->hz = strip_freq(ch, in->have && !in->peak, buf, in->fs, &in->fs_low);
 }
 
 static void draw_strip(const scope_state_t *ss, const theme_t *th)
@@ -1980,6 +1982,7 @@ void draw_xy_screen(void)
     const volatile uint8_t *xb = fpga_get_ch1_buf();
     const volatile uint8_t *yb = fpga_get_ch2_buf();
     bool have = fpga_data_ready() && xb != NULL && yb != NULL
+                && !fpga_acq_record_peak()      /* min against min is not X against Y */
                 && persist_is_initialized();
 
     /* Snapshot buffers live on the FreeRTOS heap, not in .bss: these 2 KB
@@ -2508,6 +2511,10 @@ static fft_src_t fft_prepare_input(int16_t *sbuf, uint16_t *n_out,
     *n_out = 0;
     *fs_out = 0.0f;
 
+    /* A peak-detect record still in the buffer (the view changed while paused,
+     * or a moment ago) is not evenly spaced: no spectrum from it. */
+    if (fpga_data_ready() && fpga_acq_record_peak())
+        return FFT_SRC_NONE;
     if (fpga_data_ready() && b != NULL) {
         uint16_t n = 0;
         for (int attempt = 0; attempt < 3; attempt++) {

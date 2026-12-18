@@ -61,6 +61,11 @@ void scope_key_arrows(void)    { actions++; scope_trig_level_focus = !scope_trig
 void scope_key_coupling(void)  { actions++; channel_state_t *c = active_channel ? &scope_state_get()->ch2 : &scope_state_get()->ch1;
                                  c->coupling = (c->coupling == COUPLING_DC) ? COUPLING_AC : COUPLING_DC; }
 void scope_key_probe(void)     { actions++; scope_cycle_probe(active_channel ? &scope_state_get()->ch2 : &scope_state_get()->ch1); }
+static bool g_peak, g_peak_ok = true;
+bool scope_key_peak_supported(void) { return g_peak_ok; }
+bool scope_key_peak_requested(void) { return g_peak; }
+bool scope_key_peak_active(void)    { return g_peak; }
+void scope_key_acquire(void)   { actions++; g_peak = !g_peak; }
 void scope_key_trig_mode(void) { actions++; scope_cycle_trigger_mode(scope_state_get()); }
 void scope_key_trig_slope(void){ actions++; scope_cycle_trigger_edge(scope_state_get()); }
 void scope_key_trig_50(void)   { actions++; }
@@ -198,6 +203,27 @@ int main(void)
             }
         }
     }
+
+    /* Acquire: only where the FPGA can do it, and only in the time view. */
+    for (int ok = 0; ok < 2; ok++)
+        for (int v = 0; v < 2; v++)
+            for (uint8_t ch = 0; ch < 2; ch++) {
+                char pb[24], val[SOFTKEY_VALUE_MAX];
+                reset_world();
+                g_peak_ok = ok; g_peak = false;
+                scope_channel_key(ch, pb, sizeof pb);
+                if (scope_menu_get() != SCOPE_MENU_CHANNEL) scope_channel_key(ch, pb, sizeof pb);
+                scope_view = v ? SCOPE_VIEW_FFT : SCOPE_VIEW_TIME;
+                const softkey_t *k = &scope_softkey_bar()->key[2];
+                CHECK((k->label != NULL) == (ok && !v), "Acquire key: supported %d, fft %d: label %s", ok, v, k->label ? k->label : "none");
+                if (!k->label) continue;
+                k->value(val, sizeof val);
+                CHECK(!strcmp(val, "Normal") && !k->active(), "Acquire starts at '%s'", val);
+                scope_softkey_press(2);
+                k->value(val, sizeof val);
+                CHECK(!strcmp(val, "Peak") && k->active(), "Acquire after a press: '%s'", val);
+            }
+    g_peak_ok = true; g_peak = false;
 
     /* 5: the channel keys. */
     {

@@ -52,6 +52,7 @@ const softkey_bar_t *const *scope_softkey_all_bars(void);
 void    scope_key_arrows(void);      /* cycle what the arrows adjust */
 void    scope_key_coupling(void);    /* active channel: DC <-> AC on the relay */
 void    scope_key_probe(void);       /* active channel: 1X <-> 10X */
+void    scope_key_acquire(void);     /* both channels: Normal <-> Peak detect */
 void    scope_key_trig_mode(void);   /* Auto -> Normal -> Single */
 void    scope_key_trig_slope(void);  /* CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v (source + edge) */
 void    scope_key_trig_50(void);     /* level to the middle of the CH1 record */
@@ -60,6 +61,9 @@ void    scope_key_mask(void);        /* teach / cancel / clear */
 void    scope_key_readout(void);     /* measurement strip preset: Basic -> Levels -> Timing */
 void    scope_key_view(void);        /* next view */
 void    scope_key_fft_window(void);  /* next FFT window */
+bool    scope_key_peak_supported(void);  /* this build's FPGA can peak detect */
+bool    scope_key_peak_requested(void);  /* the setting */
+bool    scope_key_peak_active(void);     /* what the FPGA was told (the wire) */
 uint8_t scope_key_trig_code(void);   /* reg 0x08 code in force (the wire, not the setter) */
 
 #endif /* SCOPE_SOFTKEY_H */

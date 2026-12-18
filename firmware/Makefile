@@ -1273,7 +1273,7 @@ guest-cap2-coldtrace: clean all
 # captures, so the poll starts one fill + 5 ms after a handover.
 # M67 adds peak detect and time-ordered records (reg 0x0A); the header keeps its
 # old file name.
-guest-cap3-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_cap3_m65.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5 -DSCOPE_DEBUG_OVERLAY
+guest-cap3-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_cap3_m65.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5
 guest-cap3-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-cap3-coldtrace: clean all
 

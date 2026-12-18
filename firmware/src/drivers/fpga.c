@@ -3067,6 +3067,10 @@ static volatile uint8_t *acq_write_ch2(void)
  * the newest commit against a frame one commit older (2026-09-23). */
 static volatile bool acq_stage_ordered = false;
 static volatile bool acq_pub_ordered = false;
+/* The same for peak detect (M67): the record holds min/max pairs. */
+static volatile bool acq_stage_peak = false;
+static volatile bool acq_pub_peak = false;
+bool fpga_acq_record_peak(void) { return acq_pub_peak; }
 
 static void fpga_acq_frames_commit(void)
 {
@@ -3076,6 +3080,7 @@ static void fpga_acq_frames_commit(void)
     memcpy((void *)fpga.ch1_buf, acq_stage_ch1, FPGA_ADC_BUF_SIZE);
     memcpy((void *)fpga.ch2_buf, acq_stage_ch2, FPGA_ADC_BUF_SIZE);
     acq_pub_ordered = acq_stage_ordered;
+    acq_pub_peak = acq_stage_peak;
     acq_frame_gen++;                                   /* even: stable */
 }
 
@@ -3737,11 +3742,13 @@ bool fpga_acq_peak_set(bool on)
     acq_peak = on;
     return true;
 }
+bool fpga_acq_peak_supported(void) { return FPGA_HW_EDGE_SELECT != 0; }
+bool fpga_acq_peak_requested(void) { return acq_peak; }
 bool fpga_acq_peak_active(void)  { return acq_hw_fmt > 0 && (acq_hw_fmt & 1); }
 static bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
 int fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising)
 {
-    if (fpga_acq_peak_active()) return 512;
+    if (fpga_acq_record_peak()) return 512;
     return trig_edge_anchor(rec, (int)acq_trig_code + (int)FPGA_ADC_OFFSET, rising);
 }
 static volatile int16_t acq_hw_edge_reg = -1;    /* reg 0x09 in force; -1 = not written */
@@ -4180,8 +4187,10 @@ static void fpga_warmtest_acq_task(void *pv)
 #if FPGA_HW_EDGE_SELECT
         {   /* this task owns SPI3 here; also rewritten after any re-prime */
             uint8_t want = 0;
+            /* Time view only: FFT and X-Y need evenly spaced samples. */
+            const bool peak = acq_peak && scope_view == SCOPE_VIEW_TIME;
             if (acq_edge_filter)
-                want = (uint8_t)(((acq_peak ? FPGA_HW_EDGE_HYST_PEAK : FPGA_HW_EDGE_HYST) << 4) |
+                want = (uint8_t)(((peak ? FPGA_HW_EDGE_HYST_PEAK : FPGA_HW_EDGE_HYST) << 4) |
                        (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING ? 1u : 2u));
             if (!capture_in_flight || acq_hw_edge_reg != (int16_t)want) {
                 fpga_scope_write_reg(0x09, want);
@@ -4189,7 +4198,7 @@ static void fpga_warmtest_acq_task(void *pv)
             }
             /* The FPGA restarts its fill when bit 0 changes, so no record
              * read after this mixes the two formats. */
-            want = (uint8_t)((acq_unrotate ? 2u : 0u) | (acq_peak ? 1u : 0u));
+            want = (uint8_t)((acq_unrotate ? 2u : 0u) | (peak ? 1u : 0u));
             if (!capture_in_flight || acq_hw_fmt != (int16_t)want) {
                 fpga_scope_write_reg(0x0A, want);
                 if (acq_hw_fmt >= 0 && ((acq_hw_fmt ^ (int16_t)want) & 1)) {
@@ -4351,6 +4360,7 @@ static void fpga_warmtest_acq_task(void *pv)
         if (live && fpga.spi3_hw_timeouts == hw_to_before) {
             fpga.acq_last_rot = fpga_acq_unrotate_staging(triggered);   /* dev plan 2.3: seam-based */
             acq_stage_ordered = acq_unrotate && fpga.acq_last_rot >= 0;
+            acq_stage_peak = fpga_acq_peak_active();
             fpga_acq_frames_commit();
             /* Judge (or teach from) the record just committed: exactly once,
              * from the published buffers, in the only task that writes them. */

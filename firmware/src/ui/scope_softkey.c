@@ -152,6 +152,11 @@ static void skv_readout(char *b, uint8_t n)
 static void skv_coupling(char *b, uint8_t n) { snprintf(b, n, "%s", coupling_labels[active_ch()->coupling]); }
 static void skv_probe(char *b, uint8_t n)    { snprintf(b, n, "%s", probe_labels[active_ch()->probe]); }
 
+/* Value = the setting; lit = the FPGA is really doing it (the two differ for
+ * as long as the scope is paused). One setting for both channels. */
+static void skv_acquire(char *b, uint8_t n) { snprintf(b, n, "%s", scope_key_peak_requested() ? "Peak" : "Normal"); }
+static bool ska_acquire(void) { return scope_key_peak_active(); }
+
 #ifdef FEATURE_FFT
 static void skv_window(char *b, uint8_t n)
 {
@@ -231,6 +236,21 @@ static const softkey_bar_t bar_ch2 = {{
     BACK_KEY,
 }};
 
+/* With our own FPGA bitstream, in the time view: the third key is Acquire. */
+static const softkey_bar_t bar_ch1_acq = {{
+    { "CH1 Coupling", skv_coupling, scope_key_coupling, NULL },
+    { "Probe",        skv_probe,    scope_key_probe,    NULL },
+    { "Acquire",      skv_acquire,  scope_key_acquire,  ska_acquire },
+    BACK_KEY,
+}};
+
+static const softkey_bar_t bar_ch2_acq = {{
+    { "CH2 Coupling", skv_coupling, scope_key_coupling, NULL },
+    { "Probe",        skv_probe,    scope_key_probe,    NULL },
+    { "Acquire",      skv_acquire,  scope_key_acquire,  ska_acquire },
+    BACK_KEY,
+}};
+
 const softkey_bar_t *const *scope_softkey_all_bars(void)
 {
     static const softkey_bar_t *const all[] = {
@@ -239,7 +259,7 @@ const softkey_bar_t *const *scope_softkey_all_bars(void)
         &bar_fft,
 #endif
         &bar_xy, &bar_trigger, &bar_measure,
-        &bar_ch1, &bar_ch2, NULL
+        &bar_ch1, &bar_ch2, &bar_ch1_acq, &bar_ch2_acq, NULL
     };
     return all;
 }
@@ -250,7 +270,10 @@ const softkey_bar_t *scope_softkey_bar(void)
     case SCOPE_MENU_TRIGGER: return &bar_trigger;
     case SCOPE_MENU_MEASURE:
         return &bar_measure;
-    case SCOPE_MENU_CHANNEL: return (active_channel == 0) ? &bar_ch1 : &bar_ch2;
+    case SCOPE_MENU_CHANNEL:
+        if (scope_key_peak_supported() && time_view())
+            return (active_channel == 0) ? &bar_ch1_acq : &bar_ch2_acq;
+        return (active_channel == 0) ? &bar_ch1 : &bar_ch2;
     default: break;
     }
     if (scope_view == SCOPE_VIEW_XY) return &bar_xy;

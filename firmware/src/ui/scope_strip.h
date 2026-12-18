@@ -67,6 +67,9 @@ typedef struct {
     float k;                      /* volts per count; 0 = show ADC counts */
     float hz;                     /* spectral estimate (held); 0 = none */
     float fs;                     /* sample rate of the code in force; 0 = unmeasured */
+    bool  peak;                   /* a peak-detect record: min/max pairs, so only
+                                   * Vpp means anything (and it is max - min,
+                                   * untrimmed: the glitch is the point) */
     bool  fs_low;                 /* hz == 0 because the estimator refused FS_LOW */
 } scope_strip_input_t;
 

@@ -314,6 +314,9 @@ int main(void)
     fr.cond.trig_code = 140;
     CHECK(mask_pf_frame(&M, &fr).cond_diff == MASK_PF_C_TRIG_LEVEL, "level change");
     fr = frame_of(good, good_gen);
+    fr.cond.peak = 1;                      /* min/max pairs against a normal mask */
+    CHECK(mask_pf_frame(&M, &fr).cond_diff == MASK_PF_C_PEAK, "peak-detect record against a normal mask");
+    fr = frame_of(good, good_gen);
     fr.cond.range[1] = 7;                  /* CH2 is not in this mask */
     CHECK(mask_pf_frame(&M, &fr).verdict == MASK_PF_V_PASS, "CH2 range change ignored for a CH1 mask");
     fr = frame_of(good, good_gen);
@@ -321,7 +324,7 @@ int main(void)
     CHECK(mask_pf_frame(&M, &fr).reason == MASK_PF_R_SPAN, "span off record");
     CHECK(M.tested == 1 && M.passed == 1, "refusals must not count as tested: tested %u", M.tested);
     CHECK(M.skipped[MASK_PF_R_UNTRIGGERED] == 1 && M.skipped[MASK_PF_R_NOT_ORDERED] == 1 &&
-          M.skipped[MASK_PF_R_SETTINGS] == 2 && M.skipped[MASK_PF_R_SPAN] == 1 &&
+          M.skipped[MASK_PF_R_SETTINGS] == 3 && M.skipped[MASK_PF_R_SPAN] == 1 &&
           M.skipped[MASK_PF_R_STALE] == 1,
           "skip counters");
 

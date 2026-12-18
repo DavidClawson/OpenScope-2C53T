@@ -1163,6 +1163,13 @@ int16_t fpga_acq_hw_edge_get(void);
  * FPGA was last told, not the request. */
 bool    fpga_acq_peak_set(bool on);
 bool    fpga_acq_peak_active(void);
+/* The request (it takes effect in the time view only: FFT and X-Y need evenly
+ * spaced samples), whether this build can do it at all, and the format of the
+ * record now in the CH1/CH2 buffers. Readouts must ask about the RECORD: a
+ * paused screen keeps a peak record after the setting has changed. */
+bool    fpga_acq_peak_requested(void);
+bool    fpga_acq_peak_supported(void);
+bool    fpga_acq_record_peak(void);
 /* Index of the hardware trigger in a time-ordered record, or -1:
  * trig_edge_anchor(), except in peak detect, where it is 512 by construction
  * and a min/max record has no single crossing to search for. */
