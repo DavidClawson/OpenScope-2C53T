@@ -165,3 +165,20 @@ older `hello/diag/gsrtie_pack.py` wrapper is obsolete), nextpnr's
 `gowin_arch_gen.py` behind `NEXTPNR_GOWIN_STRICT_VCC=1`, and
 `tools/patches/0013` (packer). Build: `work/m60_gsr/build.sh`. All the images
 above are Makefile targets on this branch.
+
+## S4 step 1: a test pattern over the real readout protocol (2026-12-17)
+
+`guest-tp-coldtrace` is the normal `guest-coldtrace` firmware, unmodified,
+loading an open-toolchain image (`fpga-2c53t` `rtl/tp_top.v`) that answers the
+scope's own channel reads with a known pattern: CH1 a sawtooth (sample i =
+i & 0xFF), CH2 a slow ramp (i >> 2).
+
+| Check | Result |
+|---|---|
+| Every sample, 5 frames × CH1+CH2, read at 60 MHz | **10,240/10,240 exact** |
+| Reads / timeouts | 487 pairs in 88 s, 0 timeouts |
+| Header bytes | `xx C3 04`, `xx C3 05`; frame counter advances |
+| PC0 edges vs reads | **487 = 487: FPGA pin 32 drives the MCU's PC0** |
+
+Check it yourself: `openscope scope --frames 5 --channels 1,2 --out f.csv`,
+then compare against `max(0, pattern - 28)` (the firmware's ADC offset).

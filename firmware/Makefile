@@ -1236,6 +1236,15 @@ guest-hello-m60-nativegsr: CFLAGS += -DGUEST_BUILD -DFPGA_USART_SILENT_SCOPE=1 -
 guest-hello-m60-nativegsr: LDSCRIPT = ld/at32f403a_guest.ld
 guest-hello-m60-nativegsr: clean all
 
+# M62 (FPGA S4 step 1): guest-coldtrace, unchanged, loading the open-toolchain
+# test-pattern image (fpga-2c53t rtl/tp_top.v). The acquisition loop reads it
+# exactly as it reads stock's: CH1 = four sawtooth teeth (sample i = i & 0xFF),
+# CH2 = one ramp (i >> 2), header bytes {0,frames} C3 <opcode>. Pin 32 strobes
+# low after each CH1 read: if pc0_edges climbs, pin 32 is PC0.
+guest-tp-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_tp_m62.h"' -DSCOPE_DEBUG_OVERLAY
+guest-tp-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
+guest-tp-coldtrace: clean all
+
 # Build B + engine-arm (bench plan item 4, 2026-08-13). After the bit-bang config
 # breaks the wall (DONE_FINAL set) the capture engine is UNARMED. This layers
 # stock's post-config sequence (600ms -> five writes 01 08/02 03/06 00/07 00/08 AD
