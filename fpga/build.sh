@@ -27,7 +27,9 @@ sim tb_hold +holdonly -Ptb.HOLD=4950000 & T2=$!      # the real 198 ms hold
 
 # -noalu: the carry-chain build simulates correctly but answers SPI with a
 # constant on the real chip. Cause unknown; see README.md, "Open questions".
-"$B/yosys" -q -p "read_verilog -DIOR1A_CLK_DEFAULT rtl/cap3_top.v; synth_gowin -top cap3_top -noalu -json out/synth.json"
+# -nowidelut: without it the mapper spends hundreds of LUTs feeding wide muxes:
+# 1824 LUTs against 1099 for this design, and slower.
+"$B/yosys" -q -p "read_verilog -DIOR1A_CLK_DEFAULT rtl/cap3_top.v; synth_gowin -top cap3_top -noalu -nowidelut -json out/synth.json"
 NEXTPNR_GOWIN_NO_SEGMENTS=1 NEXTPNR_GOWIN_PLL_SPINES="TRPLL0CLK1:SPINE18,SPINE26;TRPLL0CLK2:SPINE21,SPINE29" \
 "$NP" --device GW1N-UV1P5QN48XFC7/I6 --vopt family=GW1N-2 --vopt sspi_as_gpio --vopt cst=cap3.cst --freq 60 \
     --json out/synth.json --write out/pnr.json > out/pnr.log 2>&1 || { tail -20 out/pnr.log; exit 1; }

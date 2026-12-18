@@ -24,6 +24,7 @@
 #include "scope_layout.h"
 #include "scope_cal.h"
 #include "../ui/scope_timebase.h"
+#include "../dsp/trig_pos.h"
 #include "signal_gen.h"
 #include "theme.h"
 #include "math_channel.h"
@@ -246,6 +247,16 @@ static void popup_and_redraw(QueueHandle_t q, const char *text)
     scope_show_popup(text);
     uint8_t cmd = DCMD_REDRAW_ALL;
     send_cmd(q, cmd);
+}
+
+/* Arrows > Position: move the trigger one step. The popup gives the time from
+ * the trigger to the middle of the screen; the marker at the top shows where
+ * the trigger actually landed. Off the screen only with our own FPGA design. */
+static void trig_position_move(int dir, char *pb, size_t n)
+{
+    scope_trig_x_set(trig_pos_step(scope_trig_x(), dir, fpga_acq_pos_supported()));
+    trig_pos_label(scope_trig_x(), scope_timebase_seconds_per_sample(scope_state_get()->timebase_idx),
+                   pb, (uint32_t)n);
 }
 
 /* CH1/CH2: DC <-> AC on the real relay. The label changes only if the relay
@@ -1244,14 +1255,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_hpos_focus) {
-            /* Move the trigger point across the screen, 16 px per press.
-             * The popup reports the column it was ASKED for; the marker at
-             * the top shows where it actually landed. */
-            int tx = ss->trig_x + (-16);
-            if (tx < 8) tx = 8;
-            if (tx > 312) tx = 312;
-            ss->trig_x = (int16_t)tx;
-            snprintf(pb, sizeof(pb), "Trig at x=%d", tx);
+            trig_position_move(-1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {
@@ -1328,14 +1332,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_hpos_focus) {
-            /* Move the trigger point across the screen, 16 px per press.
-             * The popup reports the column it was ASKED for; the marker at
-             * the top shows where it actually landed. */
-            int tx = ss->trig_x + (16);
-            if (tx < 8) tx = 8;
-            if (tx > 312) tx = 312;
-            ss->trig_x = (int16_t)tx;
-            snprintf(pb, sizeof(pb), "Trig at x=%d", tx);
+            trig_position_move(+1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {

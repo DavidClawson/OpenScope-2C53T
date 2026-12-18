@@ -160,6 +160,21 @@ int main(void)
     fill(ch1, 5);
     CHECK(!acq_samples_vary(ch1, N), "flat record");
 
+    /* Which design answers: ours signs every read, stock does not. */
+    {
+        const uint8_t a4[3] = { 0x00, 0xC3, 0x04 }, a5[3] = { 0x7F, 0xC3, 0x05 };
+        const uint8_t s4[3] = { 0x80, 0x00, 0x60 }, ff[3] = { 0xFF, 0xFF, 0xFF };
+        uint8_t n = 0;
+        CHECK((n = acq_foreign_step(n, a4, a5)) == 0, "our design accepted");
+        n = acq_foreign_step(n, s4, s4);
+        CHECK(n == 1 && n < ACQ_FOREIGN_LIMIT, "one odd read is not a verdict");
+        CHECK(acq_foreign_step(n, a4, a5) == 0, "a good read clears it");
+        for (int i = 0; i < 300; i++) n = acq_foreign_step(n, s4, s4);
+        CHECK(n == ACQ_FOREIGN_LIMIT, "stock's design named, and the count does not wrap");
+        CHECK(acq_foreign_step(0, ff, ff) == 0, "a dead bus is not a foreign design");
+        CHECK(acq_foreign_step(0, a4, a4) == 1, "the 05 read is checked too");
+    }
+
     printf("test_acq_gate: %d/%d checks passed\n", checks - fails, checks);
     return fails ? 1 : 0;
 }

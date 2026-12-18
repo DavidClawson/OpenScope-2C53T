@@ -35,7 +35,7 @@ testbenches beside the build and leaves no bitstream if one fails.
 `./build.sh` should print this checksum for an unchanged design:
 
 ```
-2bd20b83df89bd7c5ea8aa80e0a6de92bd968673140a7d1d7760bd61c8994e54
+195cb9f6ff5ce867c3d71b1d307fa08bc0ed75d64394fc5b6afff2206f1b4dd6
 ```
 
 To run it on a scope, put the result into the firmware and build that:
@@ -74,6 +74,7 @@ Stock's own registers keep their meaning; the rest are ours.
 | `08 xx` | trigger level, raw ADC code |
 | `09 xx` | bits 1..0: 0 either edge, 1 rising, 2 falling. Bits 7..4: hysteresis in ADC counts |
 | `0A xx` | bit 0: peak detect. Bit 1: send records in time order |
+| `0B hh ll` | trigger position: samples from the trigger to the end of the record, even, 2 to 65534, boots 512. The trigger is at index 1024 minus this; above 1024 the record starts after the trigger. Restarts the fill |
 | `0D xx` | bits 2..0: ADC clock source. Bit 3: raw capture. Bit 4: stock's ~200 ms pause |
 
 Opcodes `04` and `05` read the two channels, `03` reads a status, and `0E` reads
@@ -81,7 +82,7 @@ diagnostics. The header of `rtl/cap3_top.v` has the details.
 
 ## Size
 
-1534 of 2304 LUTs (66%), 638 of 1728 flip-flops, and 2 of 4 block RAMs.
+1099 of 2304 LUTs (47%), 663 of 1728 flip-flops, and 2 of 4 block RAMs.
 
 ## Open questions
 

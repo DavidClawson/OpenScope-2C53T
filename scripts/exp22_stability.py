@@ -382,7 +382,13 @@ def centre_ch1_host(sc, target=114.0, tol=4.0, dac=2400, slope=0.125, iters=8):
         v = np.asarray(fresh_frame(sc)["ch1"], float)
         mid = (np.percentile(v, 0.5) + np.percentile(v, 99.5)) / 2.0
         if abs(mid - target) <= tol:
-            return dac, mid
+            # Once more: a reading from before the DAC settled passed here at
+            # 112 with the signal really at 104 (2026-12-18), and the soft-
+            # anchor control then had no margin left to fail by.
+            v = np.asarray(fresh_frame(sc)["ch1"], float)
+            mid = (np.percentile(v, 0.5) + np.percentile(v, 99.5)) / 2.0
+            if abs(mid - target) <= tol:
+                return dac, mid
         dac = int(max(0, min(4095, dac + (target - mid) / slope)))
     return dac, mid
 
