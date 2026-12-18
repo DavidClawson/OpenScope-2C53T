@@ -27,6 +27,12 @@ void scope_menu_reset(void)
     g_menu = SCOPE_MENU_MAIN;
 }
 
+void scope_softkeys_timeout(void)
+{
+    scope_menu_reset();
+    arrows_to_vdiv();
+}
+
 static void open_menu(scope_menu_t m)
 {
     if (g_menu == SCOPE_MENU_TRIGGER && m != SCOPE_MENU_TRIGGER)

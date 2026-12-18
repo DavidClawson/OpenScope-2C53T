@@ -16,6 +16,7 @@
 #include "theme.h"
 #include "scope_state.h"
 #include "scope_geom.h"
+#include "scope_layout.h"
 #include "scope_strip.h"
 #include "softkey.h"
 #include "scope_measure.h"
@@ -48,7 +49,7 @@
 
 #define SCOPE_TOP       SCOPE_PLOT_TOP     /* below the status bar (scope_geom.h) */
 #define SCOPE_BOT       SCOPE_PLOT_BOT     /* above the measurement strip */
-#define SCOPE_H         SCOPE_PLOT_H       /* 168 px = 8 x 21 px divisions */
+#define SCOPE_H         SCOPE_PLOT_H       /* 168 or 216 px = 8 x 21 or 27 px */
 #define SCOPE_MID_Y     (SCOPE_TOP + SCOPE_H / 2)
 #ifdef SCOPE_DEBUG_OVERLAY
 #define SCOPE_DBG_Y     (SCOPE_BOT - 44)   /* top of the debug strip */
@@ -61,7 +62,7 @@
 #ifdef SCOPE_DEBUG_OVERLAY
 #define LIVE_BAND_BOT   SCOPE_DBG_Y
 #else
-#define LIVE_BAND_BOT   SCOPE_BOT
+#define LIVE_BAND_BOT   SCOPE_VIS_BOT      /* above the bar when it covers the plot */
 #endif
 
 /*
@@ -363,16 +364,16 @@ static bool measure_live_channel(const volatile uint8_t *buf,
  * 206 before). If either changes, the label silently
  * starts meaning something else, so make that a build failure instead.
  */
-_Static_assert((SCOPE_GRID_PX * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_COUNTS_PER_DIV,
-               "grid pitch no longer matches SCOPE_CAL_COUNTS_PER_DIV — "
-               "the volts/div labels in the status bar would be wrong");
-_Static_assert(SCOPE_GRID_PX * SCOPE_GRID_DIVS == SCOPE_H,
-               "the grid must divide the plot exactly, or the centre line "
-               "falls between two grid lines");
-_Static_assert(SCOPE_BOT + SCOPE_STRIP_H == SOFTKEY_BAR_Y,
+#define PLOT_H_OK(h) ((h) % SCOPE_GRID_DIVS == 0 && \
+                      ((h) / SCOPE_GRID_DIVS * 256 + (h) / 2) / (h) == (int)SCOPE_CAL_COUNTS_PER_DIV)
+_Static_assert(PLOT_H_OK(SCOPE_PLOT_BOT_SHORT - SCOPE_PLOT_TOP) && PLOT_H_OK(SCOPE_PLOT_H_MAX),
+               "the grid must divide the plot exactly, and its pitch match "
+               "SCOPE_CAL_COUNTS_PER_DIV — or the volts/div labels are wrong");
+_Static_assert(SCOPE_PLOT_BOT_TALL <= LCD_HEIGHT, "the tall plot must fit the screen");
+_Static_assert(SCOPE_PLOT_BOT_SHORT + SCOPE_STRIP_H == SOFTKEY_BAR_Y,
                "the plot and the measurement strip must end where the softkey bar starts");
-_Static_assert(PERSIST_HEIGHT == SCOPE_H,
-               "persistence rows would draw into the softkey bar");
+_Static_assert(PERSIST_HEIGHT == SCOPE_PLOT_H_MAX,
+               "persistence rows must cover the tallest plot and no more");
 
 /* The cal table is indexed by the frontend range index, so its length and
  * the UI's range count are the same quantity counted twice. */
@@ -555,6 +556,7 @@ static void strip_gather(const scope_state_t *ss, uint8_t ch, scope_strip_input_
 
 static void draw_strip(const scope_state_t *ss, const theme_t *th)
 {
+    if (!scope_bars_shown()) return;        /* it comes and goes with the softkey bar */
     scope_strip_input_t in;
     const bool mask = (scope_mask_state() != MASK_PF_EMPTY);
     strip_gather(ss, 0, &in);
@@ -567,6 +569,7 @@ static void draw_strip(const scope_state_t *ss, const theme_t *th)
 
 void scope_ui_mask_slot_refresh(void)
 {
+    if (!scope_bars_shown()) return;
     if (scope_mask_state() == MASK_PF_EMPTY)
         draw_strip(scope_state_get(), theme_get());   /* mask just cleared: the CH2 row's cells come back */
     else
@@ -772,7 +775,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
 static int16_t trigger_marker_y(const scope_state_t *ss, const autofit_t *a)
 {
     if (a == NULL || !a->on)
-        return (int16_t)(SCOPE_MID_Y - ss->trigger.level);
+        return (int16_t)(SCOPE_MID_Y - ss->trigger.level * SCOPE_H / SCOPE_LEVEL_SPAN);
     int rec = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
     if (rec < 0)   rec = 0;
     if (rec > 255) rec = 255;
@@ -1086,7 +1089,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
     if ((int)mx - (int)mn < 8)
         return 0;                                 /* ~flat: nothing to lock to */
 
-    int thr = ((int)mn + (int)mx) / 2 + ((int)ss->trigger.level * 256) / SCOPE_H;
+    int thr = ((int)mn + (int)mx) / 2 + ((int)ss->trigger.level * 256) / SCOPE_LEVEL_SPAN;
     if (thr < (int)mn + 1) thr = (int)mn + 1;     /* keep it inside the signal */
     if (thr > (int)mx - 1) thr = (int)mx - 1;
 
@@ -1368,7 +1371,7 @@ static void draw_cursors(void)
      * but left it disconnected from the tables that had just been measured.
      * The floats are gone; there is no second copy of either constant now.
      */
-    uint16_t badge_y = SCOPE_BOT - 28;
+    uint16_t badge_y = SCOPE_VIS_BOT - 28;
     uint16_t badge_x = 4;
     char buf[24];
     char label[40];
@@ -1444,7 +1447,7 @@ static void draw_cursors(void)
         case CURSOR_BOTH:        mode_str = "CUR:TV"; break;
         default:                 mode_str = ""; break;
         }
-        font_draw_string_right(LCD_WIDTH - 4, SCOPE_BOT - 13,
+        font_draw_string_right(LCD_WIDTH - 4, SCOPE_VIS_BOT - 13,
                                mode_str, th->highlight, th->highlight, &font_small);
     }
 }
@@ -1921,7 +1924,7 @@ void scope_xy_note_view(bool xy)
 void draw_xy_screen(void)
 {
     const theme_t *th = theme_get();
-    const uint16_t side = SCOPE_H;                 /* square side, 168 px */
+    const uint16_t side = SCOPE_H;                 /* square side, 168 or 216 px */
     const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 76 */
     const uint16_t y0   = SCOPE_TOP;               /* 18 */
     const uint16_t cx   = x0 + side / 2;
@@ -2056,7 +2059,7 @@ void draw_xy_screen(void)
      * axes. Empty pixels -> background, so faded points erase cleanly and the
      * square is repainted with no blank phase (no flash). */
     const uint8_t *pb = persist_get_buffer();
-    uint16_t xy_row[SCOPE_H];            /* stack, not BSS — one row of the square */
+    uint16_t xy_row[SCOPE_PLOT_H_MAX];            /* stack, not BSS — one row of the square */
     const int cxr = (int)cx - (int)x0;      /* centre col within the square */
     const int cyr = (int)cy - (int)y0;      /* centre row within the square */
     for (int ry = 0; ry < (int)side; ry++) {
@@ -2084,6 +2087,10 @@ void draw_scope_screen(uint32_t frame)
 {
     const theme_t *th = theme_get();
     const scope_state_t *ss = scope_state_get();
+
+    /* Everything below draws in the plot; with the bar over it, the covered
+     * rows are left alone so the bar never blinks. */
+    lcd_clip_bottom = (uint16_t)SCOPE_VIS_BOT;
 
     /* Clear waveform area */
     lcd_fill_rect(0, SCOPE_TOP, LCD_WIDTH, SCOPE_H, th->background);
@@ -2130,8 +2137,9 @@ void draw_scope_screen(uint32_t frame)
 
     /* Layer 9: Run/Stop */
     draw_run_stop(ss, th);
+    lcd_clip_bottom = LCD_HEIGHT;
 
-    /* Layer 10: Measurement strip, below the plot (U03) */
+    /* Layer 10: Measurement strip, below or over the plot (U03) */
     draw_strip(ss, th);
 
     /* Layer 11: Quick-change popup (on top of everything) */
@@ -2225,9 +2233,10 @@ void draw_scope_live_frame(void)
      * to stop above them -- two occlusion bugs in a row came from getting
      * that wrong (2026-08-14). The strip below the plot removes the case. */
     const uint16_t band_bot = LIVE_BAND_BOT;
-    const uint16_t band_h = band_bot - SCOPE_TOP;
-    (void)band_h;
-
+    /* Read once: a runtime geometry in the pixel loop costs a load and a
+     * divide for every pixel (the height was a constant until 2026-12-18). */
+    const uint16_t mid_y   = (uint16_t)SCOPE_MID_Y;
+    const uint16_t grid_px = (uint16_t)SCOPE_GRID_PX;
 
     /* Autofit exactly as the full path does, including its band split, so a
      * change of renderer never moves the trace. The transform runs against
@@ -2332,8 +2341,11 @@ void draw_scope_live_frame(void)
          * other tasks taking under 1 ms of it. lcd_blit_rect does the
          * shadow a run at a time, as the FFT columns already do. */
         uint16_t *cp = live_col;
+        uint16_t gr = (uint16_t)((seg_top[sg] - SCOPE_TOP) % grid_px);   /* rows past a grid line */
         for (uint16_t y = seg_top[sg]; y < seg_bot[sg]; y++) {
             uint16_t c;
+            const bool grid_row = (gr == 0);
+            if (++gr == grid_px) gr = 0;
             /* Z-order matches the full path: CH2 painted after CH1 there,
              * so CH2 wins here; trace over trigger line over grid. */
             int mr = (int)y - (int)SCOPE_TOP;          /* trigger-position marker */
@@ -2352,10 +2364,10 @@ void draw_scope_live_frame(void)
                 c = th->text_secondary;
             else if ((int16_t)y == trig_y && (x & trig_step) == 0 && x < LCD_WIDTH - 6)
                 c = th->trigger;
-            else if (y == SCOPE_MID_Y || x == LCD_WIDTH / 2)
+            else if (y == mid_y || x == LCD_WIDTH / 2)
                 c = th->grid_center;
             else if (((x & 31u) == 0 && (y & 1u) == 0) ||
-                     (((y - SCOPE_TOP) % SCOPE_GRID_PX) == 0 && (x & 1u) == 0))
+                     (grid_row && (x & 1u) == 0))
                 c = th->grid;
             else
                 c = th->background;
@@ -3086,7 +3098,7 @@ void draw_waterfall_screen(void)
     if (row_height < 1) row_height = 1;
 
     uint16_t rows_drawn = WATERFALL_ROWS;
-    if ((uint32_t)rows_drawn * row_height > SCOPE_H)
+    if ((uint32_t)rows_drawn * row_height > (uint32_t)SCOPE_H)
         rows_drawn = (uint16_t)(SCOPE_H / row_height);
     uint16_t block_h = (uint16_t)(rows_drawn * row_height);
 

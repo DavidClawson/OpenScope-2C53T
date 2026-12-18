@@ -2,6 +2,8 @@
  * OpenScope 2C53T - Status Bar and Splash Screen UI
  */
 
+#include "scope_geom.h"
+#include "scope_layout.h"
 #include "ui.h"
 #include "lcd.h"
 #include "font.h"
@@ -207,7 +209,11 @@ void draw_info_bar(void)
     /* The scope's too (P2): the readout that used to sit here is in the top
      * bar now, so both are repainted together whenever either changes. */
     if (current_mode == MODE_OSCILLOSCOPE) {
-        scope_softkeys_draw();
+        if (scope_bars_shown())
+            scope_softkeys_draw();
+        else                            /* the spare rows under the tall plot */
+            lcd_fill_rect(0, SCOPE_PLOT_BOT_TALL, LCD_WIDTH,
+                          LCD_HEIGHT - SCOPE_PLOT_BOT_TALL, th->background);
         scope_status_draw();
         return;
     }

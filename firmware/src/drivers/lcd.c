@@ -725,9 +725,11 @@ void lcd_set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
  * Drawing primitives
  * ======================================================================== */
 
+uint16_t lcd_clip_bottom = LCD_HEIGHT;
+
 void lcd_set_pixel(uint16_t x, uint16_t y, uint16_t color)
 {
-    if (x >= LCD_WIDTH || y >= LCD_HEIGHT) return;
+    if (x >= LCD_WIDTH || y >= lcd_clip_bottom) return;
     lcd_set_window(x, y, 1, 1);
     lcd_write_data(color);
 }
@@ -736,10 +738,10 @@ void lcd_blit_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 {
     if (pixels == 0) return;
     if (w == 0 || h == 0) return;
-    if (x >= LCD_WIDTH || y >= LCD_HEIGHT) return;
+    if (x >= LCD_WIDTH || y >= lcd_clip_bottom) return;
     uint16_t src_w = w;
     if (w > LCD_WIDTH - x) w = LCD_WIDTH - x;
-    if (h > LCD_HEIGHT - y) h = LCD_HEIGHT - y;
+    if (h > lcd_clip_bottom - y) h = lcd_clip_bottom - y;
     if (w == 0 || h == 0) return;
 
     lcd_set_window(x, y, w, h);
@@ -785,9 +787,9 @@ void lcd_blit_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 
 void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
-    if (x >= LCD_WIDTH || y >= LCD_HEIGHT) return;
+    if (x >= LCD_WIDTH || y >= lcd_clip_bottom) return;
     if (w > LCD_WIDTH - x) w = LCD_WIDTH - x;
-    if (h > LCD_HEIGHT - y) h = LCD_HEIGHT - y;
+    if (h > lcd_clip_bottom - y) h = lcd_clip_bottom - y;
 
     if (w == 0 || h == 0) return;
 

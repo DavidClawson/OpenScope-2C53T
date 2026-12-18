@@ -52,6 +52,8 @@
 #include "scope_softkey.h"
 #include "scope_strip.h"
 #include "drawstat.h"
+#include "scope_geom.h"
+#include "scope_layout.h"
 #include "../ui/scope_state.h"
 #include "../util/settings_store.h"
 #include "../ui/scope_cal.h"
@@ -6051,6 +6053,18 @@ static void cmd_ui_drawstat(const char *args)
     }
 }
 
+/* `ui softkeys [always|auto|off]` -- the Softkeys setting (scope_layout.h).
+ * With no argument it also says what is on screen now. */
+static void cmd_ui_softkeys(const char *args)
+{
+    if      (strcmp(args, "always") == 0) scope_bars_mode_set(SCOPE_BARS_ALWAYS);
+    else if (strcmp(args, "auto") == 0)   scope_bars_mode_set(SCOPE_BARS_AUTO);
+    else if (strcmp(args, "off") == 0)    scope_bars_mode_set(SCOPE_BARS_OFF);
+    else if (*args) { usb_send_str("usage: ui softkeys [always|auto|off]\r\n"); return; }
+    usb_debug_printf("softkeys: %s, bar %s, plot %d px\r\n", scope_bars_mode_name(),
+                     scope_bars_shown() ? "shown" : "hidden", SCOPE_PLOT_H);
+}
+
 static void cmd_ui_dump(void)
 {
     meter_autoselect_status_t auto_st;
@@ -8608,6 +8622,8 @@ static const shell_cmd_t shell_cmds[] = {
           "ui flashbench                   MCU flash read cost by address (zero-wait boundary)\r\n"),
     CMD_A("ui drawstat", cmd_ui_drawstat, 0,
           "ui drawstat [reset|selftest]    Display cost per repaint kind (us, pixels, windows, away)\r\n"),
+    CMD_A("ui softkeys", cmd_ui_softkeys, 0,
+          "ui softkeys [always|auto|off]   Scope softkey bar: always on, auto-hide, off\r\n"),
     CMD_V("ui dump", cmd_ui_dump, SC_EXACT,
           "ui dump                         Show current UI mode/redraw state\r\n"),
     CMD_A("meter wave", cmd_meter_wave_args, 0,

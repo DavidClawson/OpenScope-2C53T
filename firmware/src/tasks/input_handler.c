@@ -21,6 +21,7 @@
 #include "lcd.h"
 #include "font.h"
 #include "scope_state.h"
+#include "scope_layout.h"
 #include "scope_cal.h"
 #include "../ui/scope_timebase.h"
 #include "signal_gen.h"
@@ -97,6 +98,10 @@ static void osc_settings_adjust(int dir)
     case 7: /* Trigger Edge */
         ss->trigger.edge = (trigger_edge_t)((ss->trigger.edge + TRIG_EDGE_COUNT + dir) % TRIG_EDGE_COUNT);
         break;
+    case 8: /* Softkeys: Always / Auto-hide / Off (scope_layout.h) */
+        scope_bars_mode_set((scope_bars_mode_t)((scope_bars_mode_get() + SCOPE_BARS_MODE_COUNT + dir)
+                                                % SCOPE_BARS_MODE_COUNT));
+        break;
     }
 }
 
@@ -171,6 +176,7 @@ void input_handle_settings_ok(void)
         case 5: ss->ch2.bw_limit = false; break;
         case 6: scope_cycle_trigger_mode(ss); break;
         case 7: scope_cycle_trigger_edge(ss); break;
+        case 8: osc_settings_adjust(1); break;
         default: break;
         }
     } else if (settings_depth == 2) {
@@ -766,7 +772,13 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     if (current_mode == MODE_OSCILLOSCOPE) {
         int8_t sk = softkey_slot_for_button(button);
         if (sk >= 0) {
+            /* Auto-hide, bar hidden: this press only brings the bar up; the
+             * display task sees that itself, without a full redraw. */
+            if (!scope_bars_softkey(settings_now_ms()))
+                return DCMD_NONE_MODAL_DROP;
+            const bool menu_was = scope_menu_get() != SCOPE_MENU_MAIN;
             (void)scope_softkey_press(sk);
+            scope_bars_after_key(menu_was, scope_menu_get() != SCOPE_MENU_MAIN, settings_now_ms());
             send_cmd(dq, cmd);              /* DCMD_REDRAW_ALL, as every scope key sent */
             uint32_t now = settings_now_ms();
             settings_store_note_change(now);
@@ -774,6 +786,8 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             return cmd;
         }
     }
+
+    const bool scope_menu_was = scope_menu_get() != SCOPE_MENU_MAIN;
 
     switch (button) {
 
@@ -787,6 +801,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
         } else {
             if (current_mode == MODE_OSCILLOSCOPE)
                 scope_menu_reset();         /* come back to the main bar */
+            scope_bars_hide();
             current_mode = (device_mode_t)((current_mode + 1) % MODE_COUNT);
             if (current_mode == MODE_SETTINGS) {
                 settings_selected = 0;
@@ -1447,6 +1462,11 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     default:
         break;
     }
+
+    /* Any scope key keeps the softkey bar up; CH1/CH2 open a menu, which
+     * brings it up (scope_layout.h). */
+    if (current_mode == MODE_OSCILLOSCOPE && button != BTN_MENU)
+        scope_bars_after_key(scope_menu_was, scope_menu_get() != SCOPE_MENU_MAIN, settings_now_ms());
 
     /* Settings persistence, once per button, after the handler has had its
      * effect. note_change() is a struct compare — no flash access at all when

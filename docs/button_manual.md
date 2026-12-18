@@ -63,6 +63,25 @@ absolute 0 V reference yet, so the strip has no Max/Min/Mean in volts.
 FFT, Split and Waterfall views show **Window** (FFT window function) on SELECT,
 **Trigger >** and **View**. X-Y shows **Trigger >** and **View**.
 
+#### Hiding the softkeys
+
+The bar and the measurement strip can get out of the way. Settings ->
+Oscilloscope Settings -> **Softkeys** (experimental, 2026-12-18):
+
+| Setting | What happens |
+|---------|--------------|
+| **Always** (default) | Bar and strip stay on screen |
+| **Auto-hide** | The plot uses the full height. The first softkey press only brings up the bar; with it up, the keys do what it says |
+| **Off** | The plot uses the full height. Softkeys act at the first press, and labels appear only while a menu is open |
+
+In Auto-hide and Off, the bar and strip go away about 5 seconds after the last
+key press, or when you leave a menu. The arrow keys then go back to V/div.
+In the time view they cover the bottom of the trace, which doesn't move or
+change size. FFT, Split and X-Y shrink to make room. Waterfall always keeps the
+bar. The setting survives a power cycle.
+
+![The softkey bar appearing over a full-height trace](screenshots/scope-softkeys-autohide.gif)
+
 ### Channels
 
 | Button | Action |
@@ -294,6 +313,7 @@ saved (a new or erased unit) the release image (`guest-coldtrace`) starts in
   CH2 20M Limit     [ON / OFF]
   Trigger Mode      [Auto / Normal / Single]
   Trigger Edge      [Rising / Falling]
+  Softkeys          [Always / Auto-hide / Off]
 ```
 
 Press **OK** on any item to cycle its value. **MENU** to go back.

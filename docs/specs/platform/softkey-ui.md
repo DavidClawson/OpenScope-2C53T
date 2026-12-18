@@ -154,7 +154,7 @@ round. Moved items keep their row, with the date and the reason.
 - Trigger and Measure menus: what did you reach for and not find?
 - FFT and Split views: readable, steady, fast enough?
 - Single, Stop and Run: is it clear which state the scope is in?
-- Screen space (from #146, 2026-12-17): must the bar and strip always be shown? Ideas on the table: auto-hide drawn over a full-height 216 px plot; a Softkeys setting (Always / Auto-hide / Off); a long press on one softkey to toggle. Also: with labels hidden, does the first press act or only show the bar?
+- Screen space (from #146, 2026-12-17): must the bar and strip always be shown? Ideas on the table: auto-hide drawn over a full-height 216 px plot; a Softkeys setting (Always / Auto-hide / Off); a long press on one softkey to toggle. Also: with labels hidden, does the first press act or only show the bar? **Prototype 2026-12-18:** Settings -> Oscilloscope Settings -> Softkeys, with both answers to try (Auto-hide shows first, Off acts at once; `scope_layout.h`, [manual](../../button_manual.md#hiding-the-softkeys)). Still to settle: should the strip hide with the bar, and is 5 s right?
 
 **Parked** (planned, not now)
 
