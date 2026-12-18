@@ -241,5 +241,27 @@ Capture interval, 201.2 Hz sine: 31 / 46 / 87 / 210 / 415 ms at 0x0E..0x12
 The bitstream is built with `synth_gowin -noalu`. The carry-chain build
 answered SPI with constant bytes on the bench; cause open.
 
+## Peak detect and time-ordered records (M67, 2026-12-18)
+
+Same target, `guest-cap3-coldtrace`; bitstream `firmware/fpga/cap3_m67_peak.fs`.
+Register `0A xx`: bit 0 = peak detect, bit 1 = records in time order (both 0 at
+power-on). Shell: `fpga scope peak on|off`.
+
+With peak detect on, samples come in pairs holding the lowest (even) and highest
+(odd) ADC reading of two sample intervals, and the trigger compares every ADC
+reading. Changing it restarts the capture, so no held record mixes formats.
+
+Bench, unit #1, 2.5 kS/s:
+
+| | off | on |
+|---|---|---|
+| 100 Hz pulses, 0.1 % duty (width not measured), found per record | 0 of 41 | 41 of 41 |
+| 250 kHz sine, record span in counts | 10-14 | 109 |
+| 50 Hz sine, record span in counts | 103 | 105 |
+| first record after the switch mixed (10 switches each way) | 0 | 0 (8 before the AUTO fix) |
+
+Trigger suite 21/21 with peak detect off (the edge-filter control on its 2.7 Hz
+retry).
+
 History: the `guest-cap1-coldtrace` images (M63) and the PLL work (M64) in
 fpga-2c53t docs/06.

@@ -2809,6 +2809,19 @@ static void cmd_fpga_scope_edge(const char *args)
         usb_debug_printf("FPGA edge select: reg 09 = %02X\r\n", (unsigned)fpga_acq_hw_edge_get());
 }
 
+/* `fpga scope peak [on|off]` -- peak detect (our own bitstream, M67). */
+static void cmd_fpga_scope_peak(const char *args)
+{
+    while (*args == ' ') args++;
+    if (*args) {
+        bool on = (strncmp(args, "on", 2) == 0);
+        if (!on && strncmp(args, "off", 3) != 0) { usb_send_str("usage: fpga scope peak [on|off]\r\n"); return; }
+        if (!fpga_acq_peak_set(on)) { usb_send_str("peak detect: this build's FPGA bitstream has none\r\n"); return; }
+        for (int i = 0; i < 100 && fpga_acq_peak_active() != on; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    usb_debug_printf("peak detect %s in the FPGA\r\n", fpga_acq_peak_active() ? "ON" : "OFF");
+}
+
 /* `fpga scope source [1|2]` -- the trigger source, reg 0x06 (2026-12-16).
  * Same writer as the Slope softkey: the register first, the setting only if
  * it took. Prints the setting AND what is in force on the wire. */
@@ -8504,6 +8517,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
     CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
           "fpga scope source [1|2]   Trigger source (reg 0x06)\r\n"),
+    CMD_A("fpga scope peak", cmd_fpga_scope_peak, 0,
+          "fpga scope peak [on|off]        Peak detect: min/max of every ADC sample (own bitstream only)\r\n"),
     CMD_A("fpga scope edge", cmd_fpga_scope_edge, 0,
           "fpga scope edge [rising|falling] Trigger edge (display soft trigger + MCU edge filter)\r\n"),
     CMD_A("btn", cmd_btn, SC_NEEDARGS,

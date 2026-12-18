@@ -109,6 +109,30 @@ int main(void)
     CHECK(off == 0, "every confident seam is the true rotation (%d found, %d exact, %d off)", found, exact, off);
     CHECK(found >= 900, "finds the seam on >= 75%% of 1200 fractional-period records (%d)", found);
 
+    /* M67: records our own bitstream delivers in time order (oldest at 0). */
+    printf("[4b] known start index (trig_edge_classify_at)\n");
+    {
+        int same = 0, n_known = 0, sq_ok = 0, wrong_k = 0;
+        static uint8_t ord[1024];
+        for (unsigned i = 0; i < EDGE_FIXTURE_N; i++) {
+            uint32_t k = 0;
+            if (!trig_edge_find_seam(EDGE_FIXTURES[i].rec, &k)) continue;
+            for (uint32_t j = 0; j < 1024u; j++) ord[j] = EDGE_FIXTURES[i].rec[(j + k) & 1023u];
+            n_known++;
+            if (trig_edge_classify_at(ord, 0, EDGE_FIXTURES[i].crossing) ==
+                trig_edge_classify(EDGE_FIXTURES[i].rec, EDGE_FIXTURES[i].crossing)) same++;
+        }
+        CHECK(n_known >= 40 && same == n_known, "ordered real records classify as their rotated form (%d/%d)", same, n_known);
+        for (int up = 0; up < 2; up++) {             /* one clean step at the trigger */
+            for (int j = 0; j < 1024; j++) ord[j] = ((j >= 512) == (up != 0)) ? 180 : 60;
+            trig_edge_class_t want = up ? TRIG_EDGE_CLASS_RISING : TRIG_EDGE_CLASS_FALLING;
+            if (trig_edge_classify_at(ord, 0, 128) == want) sq_ok++;
+            if (trig_edge_classify(ord, 128) == want) wrong_k++;
+        }
+        CHECK(sq_ok == 2, "a single step at the trigger: both directions right (%d/2)", sq_ok);
+        CHECK(wrong_k < 2, "control: the seam search gets that step wrong or refuses (%d/2 right)", wrong_k);
+    }
+
     printf("[5] seam by linear prediction (fast periodic records)\n");
     static const double fast[] = { 0.3, 1.3, 4.4, 9.1, 16.5, 31.3, 41.3, 60.6, 82.6 };
     int l_exact = 0, l_late = 0, l_early = 0, l_off = 0, l_ref = 0, v_found = 0, any_found = 0;

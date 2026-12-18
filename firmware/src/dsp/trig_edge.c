@@ -51,7 +51,13 @@ trig_edge_class_t trig_edge_classify(const volatile uint8_t *rec, int crossing)
     uint32_t k = 0;
     if (!trig_edge_find_seam(rec, &k))
         return TRIG_EDGE_CLASS_UNKNOWN;
+    return trig_edge_classify_at(rec, k, crossing);
+}
 
+trig_edge_class_t trig_edge_classify_at(const volatile uint8_t *rec, uint32_t k, int crossing)
+{
+    if (rec == 0)
+        return TRIG_EDGE_CLASS_UNKNOWN;
     /* 2. The crossing nearest the trigger index, on a 4-sample running sum
      *    (r = the un-rotated record, r[0] oldest). */
     int c4 = 4 * crossing;

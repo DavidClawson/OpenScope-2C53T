@@ -196,9 +196,7 @@ void scope_mask_on_commit(const volatile uint8_t *ch1, const volatile uint8_t *c
     f.cond = cond_now();
     f.anchor = -1;
     if (ch1 != NULL && ss->trigger.source != TRIG_SRC_CH2)
-        f.anchor = (int16_t)trig_edge_anchor(ch1,
-                        (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET,
-                        ss->trigger.edge == TRIG_RISING);
+        f.anchor = (int16_t)fpga_acq_trig_anchor(ch1, ss->trigger.edge == TRIG_RISING);
 
     mask_pf_state_t before = m->state;
     mask_pf_result_t r = mask_pf_frame(m, &f);

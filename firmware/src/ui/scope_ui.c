@@ -1000,8 +1000,7 @@ static int hw_trigger_anchor(const scope_state_t *ss, const volatile uint8_t *bu
 {
     /* Moved to trig_edge_anchor() 2026-10-03 so the mask test aligns on the
      * same crossing the glass does; behaviour unchanged. */
-    int c = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
-    return trig_edge_anchor(buf, c, ss->trigger.edge == TRIG_RISING);
+    return fpga_acq_trig_anchor(buf, ss->trigger.edge == TRIG_RISING);
 }
 
 static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,

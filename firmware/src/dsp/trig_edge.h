@@ -36,6 +36,11 @@ typedef enum {
  * crossing: the level in record units (reg 0x08 code - 28). */
 trig_edge_class_t trig_edge_classify(const volatile uint8_t *rec, int crossing);
 
+/* The same classifier for a record whose oldest sample is known to be at k:
+ * 0 for our own bitstream, which delivers records in time order (M67). It does
+ * not look for a seam, so a square's own step cannot be taken for one. */
+trig_edge_class_t trig_edge_classify_at(const volatile uint8_t *rec, uint32_t k, int crossing);
+
 /* The seam of a committed record: the largest circular step, accepted only
  * when it is >= 2x every other step and >= 6 counts. On success *k is the
  * index of the OLDEST sample (the newer side of the step), so rotating the
