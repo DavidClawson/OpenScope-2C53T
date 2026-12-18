@@ -943,6 +943,10 @@ def main():
     sg.freq(500, 1);        sg.freq(500, 2)
     sg.amp(2.0, 1);         sg.amp(2.0, 2)
     sg.offset(0.0, 1);      sg.offset(0.0, 2)
+    # Duty also skews the JDS triangle: left at 0.1 % by a pulse demo it is a
+    # falling sawtooth, and the EDGE scenarios saw falling slopes only
+    # (2026-12-18, a correct build at 19/21).
+    sg.duty(50.0, 1);       sg.duty(50.0, 2)
     sg.phase(0.0)
     sg.output(True, True)
 
