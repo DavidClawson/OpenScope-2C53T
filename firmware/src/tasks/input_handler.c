@@ -429,6 +429,19 @@ void scope_key_probe(void)
     scope_show_popup(pb);
 }
 
+bool scope_key_peak_supported(void) { return fpga_acq_peak_supported(); }
+bool scope_key_peak_requested(void) { return fpga_acq_peak_requested(); }
+bool scope_key_peak_active(void)    { return fpga_acq_peak_active(); }
+
+/* Peak detect on/off, both channels (the FPGA has one setting). Present only
+ * where the bitstream supports it (scope_softkey.c). */
+void scope_key_acquire(void)
+{
+    const bool on = !fpga_acq_peak_requested();
+    if (!fpga_acq_peak_set(on)) { scope_show_popup("Peak: n/a"); return; }
+    scope_show_popup(on ? "Peak detect" : "Normal acquire");
+}
+
 /* The acquisition task reads trigger.mode on every poll (fpga.c), so the
  * state IS the control; there is no register to push. */
 void scope_key_trig_mode(void)

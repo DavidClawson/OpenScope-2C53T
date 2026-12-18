@@ -61,7 +61,7 @@ BSRAM 4/4 and "PLL 1/1" remain maxed — though the stock PLL is unconfigured
 | R19C18_A = IOB18A | pin 23 (SSPI_CS_N) | in | SPI chip-select (receiver gate; LB21/UNK167 source) | strong | M29/M31 |
 | R19C5_B = IOB5B | pin 17 (SO) | io | SPI readback (IOBUF; OEN ← R16C5 flop) | prov | M34 |
 | R13C20 (right edge) | — | out | live OBUF ← DFFRE:R12C7_DFFE_4 — role unknown (trigger/status/clock?) | fact, role TBD | M35 add. |
-| R1C20, R5C1 OBUFs | — | out | **dead** (inputs floating) — do not replicate | prov | M35 add. |
+| R1C20, R5C1 OBUFs | — | out | ~~dead~~ **M63: R1C20_A = IOR1A is a live LVCMOS33/16 mA output in stock (its fabric input is undriven, the pad is not). Driving it 0 or 1 did not change the ADC.** | fact | M35 add., M63 |
 | IOR1B (pin 35), IOB7B (pin 19) | — | in | "gate" pins feeding window cone (M14 gate40/gate10). **M47 wrinkle**: chipdb package table lists IOR1A/B at pins 35/36 but loc2bank rejects BOTH sites — either the table over-lists or stock's IOR1B gate input floats on this package; joins the ask#5 board-question family (pins 35/36) | fact + open Q | M34, M47 |
 | top edge (~34 IBUF) | — | in | MCU control/data bus **[H]** | med | doc07 |
 | pins 2/3 (LPLL_T/C_FB), 37/38 (DONE/READY), 44-48 (JTAG) | — | — | config/JTAG/PLL-FB — leave untouched | prov | M31 pinout |

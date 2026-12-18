@@ -3748,3 +3748,714 @@ the same). Suite: scripts/run_adc_front_sim.sh, now 4 layers T-A..T-D.
 Queue unchanged in priority: synthesis smoke for adc_front (next run_s2_syn
 extension), CH2 bottom-lane semantics, parity-breaking stimulus for the
 degenerate four, then window-CDC composition. Bench bundle still king.
+
+### M54 addendum (2026-12-15): community sync pushed (OpenScope main 03f94d3)
+M50-M54 published: rtl/adc_front.v + tb/tb_adc_front.v, with the four small
+golden streams shipped as tb/golden/ (observed gate-sim data only, provenance
+table in tb/README; the TB runs standalone via -DGOLDEN_HEX). Re-verified from
+the public tree before commit: all four TBs PASS (receiver 79/79, protocol
+T1-T6, pipeline T-P1..T-P8, adc_front 18/18); negative control (10 corrupted
+golden lines) fails T-B as expected. Tools m50/m50_golden_decode/m51/m51b/m52/
+m54 + updated m_capture.py; docs 06/09 + rtl/README synced; fpga-bitstream
+README status carries the S3 summary; devlog part five "The buffer was never
+empty" (index row added). NOT published: work/ bulk dumps and generated
+tb_cap.v/prims_cap.v (netlist-derived), and the Dec 12 stray scripts
+(bsram_init_decode.py, r1_build_validator.py). Link check clean.
+
+> From here on the log covers our own designs. The current one lives in
+> [`fpga/`](../../../fpga/) with its testbench and build. Paths such as `work/m65_*`
+> point into the private working repo the log was written in.
+
+## 2026-12-15 — M55: S1 "hello world" image built (bench pending)
+
+First image authored end-to-end for the real board, staged for silicon.
+`hello/hello_top.v`: SSPI pins only (SCLK 16 / SO 17 / CS_N 23 / SI 24, apicula
+QN48XF numbering = m45 census), FPGA drives SO only. CS low + 64 clocks →
+`48454C4F` ("HELO") + frame counter (+1/frame); CS high → SO = ~SI. No clock
+source / PLL / BSRAM.
+
+### Findings en route
+- **SSPI_AS_GPIO = one fuse bit** (frame 3, byte 148, bit 1; isolated by packing
+  the same P&R with and without `--sspi_as_gpio`). **Stock has the same bit
+  set** — fuse location confirmed and consistent with Exp L (stock's config
+  port closes after configuration).
+- **Stock's 722 frames = 466 fabric + 256 BSRAM-init frames** (all zero in
+  stock). apicula appends the init region only when the design has BSRAM, so a
+  RAM-less design packs to 466 (`3b80 01d2`). Not a bug — but never yet fed to
+  this chip.
+- **apicula's 0x10 flags word `…ae…` is a generic default** (`gen_hdr`,
+  "flags?"); stock writes all zeros. 0x0A footer = 16-bit BE sum of every
+  frame's 152 data bytes (reproduces stock's `0x2377`); apicula already
+  computes it (the chipdb template's zeros are a placeholder). Side note: the
+  June R1 validator carries a stale 0x0A (`2377`; its own sum is `ae77`).
+- `stockshape.py` reproduces stock byte-identically (CRC-16/ARC model: frame 0
+  covers the post-preamble header minus 0xD2; frame n covers 6×FF + data), then
+  gives our design stock's shape: 722 frames, flags 00. Both packings unpack to
+  identical netlists; every frame CRC passes.
+- **Two design traps caught on the desk:** (1) a 32-bit counter clocked by CS
+  failed hold timing over general routing (skew ate the data path) → moved to
+  SCLK; (2) a slave shifting on the RISING edge races the firmware's
+  `bb_xfer()`, which reads MISO a few ns after raising SCK → shifts on FALLING
+  edges now; `tb_hello.v` samples late (+20 ns) and its rising-edge negative
+  control fails.
+- P&R needs `--vopt disable_gp_clock_routing`: our GW1N-2 global-clock routing
+  cannot route a pad clock on dedicated wiring yet; slow SCLK on general routing
+  is fine.
+- **Recovery/procedure fact:** with SSPI_AS_GPIO set (stock and hello alike) a
+  configured part's config port stays closed until power loss, so every bench
+  load needs a true FPGA power cycle after the IAP flash.
+
+Firmware: OpenScope branch `fpga-hello` (`make guest-hello` stock-shaped,
+`make guest-hello-native`), verdict on overlay line 4. Bench checklist:
+OpenScope `docs/fpga_hello_world_bench.md`.
+
+### M55 bench result (2026-12-16): loads, but no flip-flop ever clocks
+Unit #1, `guest-hello` (stock-shaped): `CFG:0003F460 D1`, the first
+open-toolchain image accepted by the chip (control before the power cycle:
+`CFG:00000000 D0`, as predicted). The combinational path works (CS high → SO =
+~SI, by hand over the GPIO shell) and loopback is 4/4, but every frame reads
+`0000000000000000`. **⚠ The bullet above, "slow SCLK on general routing is
+fine", is WRONG on silicon. See M56.**
+
+## 2026-12-16/17 — M56: the open toolchain's flops never clock; vendor-built S1 PASSES on silicon
+
+Bench bisect on unit #1, read by hand over the GPIO shell (`fpga busrelease`
++ `gpio`). Sources in `hello/diag/`.
+
+| image | built by | tests | result |
+|---|---|---|---|
+| diag | apicula | toggle flops clocked from SI and from SCLK (X-wire clocks) | SCLK reaches logic (CS-high map 4/4); 0/8 and 0/8 toggles |
+| diag2 | apicula | DFFP/DFFC, async from SI, D loaded on SCLK | frozen at power-up values |
+| diag3 | apicula | diag2 + GSRI tied 0 (stock's VSS onto X0Y0/C4) | frozen |
+| diag4 | apicula + `transplant_pack.py` | diag2 + stock's tiles (0,0)(1,0)(0,19)(9,10) bit-for-bit | frozen |
+| **vdiag2** | **Gowin EDA** | **diag2's exact Verilog** | **6/6 checks OK: preset, clear, clock edge** |
+| **vhello** | **Gowin EDA** | **hello_top** | **`HI:OK S:48454C4F D:+1 LB:4/4`; frames `48454C4F0000000{7,8,…}`; 3/3 runs** |
+
+**S1 IS REACHED ON SILICON**, with a vendor-built bitstream: our firmware's
+loader configured our own design and it runs, flops included. Board, pins,
+loader, stockshape packaging and the designs are all good. **The fault is in
+what the open toolchain writes.**
+
+### The vendor oracle loads on our part
+Gowin EDA Education V1.9.11.03, `set_device GW1N-UV1P5QN48XFC7/I6`,
+`set_option -use_sspi_as_gpio 1`, IDCODE `0x0120681B`. Headless recipe:
+`source tools/gowin-env.sh`, then `env -u DISPLAY -u XDG_SESSION_TYPE -u
+WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH=… LD_PRELOAD=…
+gw_sh run.tcl` (it aborts on GLX/Qt with DISPLAY set). 466 frames;
+stockshape takes it to 722. Builds of record: `work/m56_vendor/` (diag2),
+`work/m56_vendor_hello/` (hello). The vendor's pin report agrees with the
+apicula QN48XF numbering (16/17/23/24).
+
+### What differs
+- **Clock path.** The vendor puts SCLK on the global network (`GB00`; it warns
+  TA1132/PR1014 and drives the spine from general routing). Stock clocks flops
+  only from GB/LB. **Ours clock via X wires (X01/X03) into CLK, a path no
+  known-working bitstream uses.** Enabling global clock routing in nextpnr
+  still fails ("Can't route the sclk_IBUF_I_O net … using dedicated routing").
+- **Slice config matches.** For the same design the vendor's flop slice
+  decodes to the same CLS attributes as ours (LSRONMUX=LSRMUX, SRMODE=ASYNC,
+  REGSET as expected). Every set bit in all three bitstreams (vendor, ours,
+  stock) maps to a known chipdb fuse, so there are no hidden vendor-only fuses
+  on these tiles.
+- **Not the cause (checked):** chip-wide config (diag4 transplant); GSR (diag3);
+  CE. Stock's 266 working clocked slices set no CE bits either, so "no bits =
+  CE high" is right. The vendor fills every unused slice with DFFSE
+  (CLK←X03, LSR/CE←X07). Stock doesn't, so the fill is a newer-tool habit.
+- **gowin_unpack decode bug:** CLS bit (22,3) alone decodes as LATCH, but it is
+  also "REGMODE=FF & CLKMUX_CLK=INV", so falling-edge flops read back as
+  latches (stock shows 0 DFFN and 44 "latches"). The packing was right.
+
+### Retraction
+diag2 was first reported as "async preset/clear ignored". **Unproven:** on
+this family a flop's power-up value equals its async value (REGSET serves
+both), so preset/clear are only observable after a clock edge has loaded the
+opposite value. With the clock dead, diag2 never tested them. The proven fault
+is the clock alone.
+
+### Next
+Teach nextpnr/apicula the GW1N-2 path from a general-routing (or pad) source
+onto the global network, using the vendor build as the reference, then
+re-bench apicula's diag2 (the same probe, `probe_diag2.py`). Secondary: find
+out whether X→CLK is wrong in the chipdb or simply unusable.
+Bench scaffolding (images, probe scripts, openscope target patch):
+`~/projects/fpga-support/m56/`. Firmware targets: OpenScope `fpga-hello`.
+
+## 2026-12-17 — M57/M58: S1 PASSES ON THE OPEN TOOLCHAIN (GSR tie + no carry chains)
+
+Bench on unit #1, same loop as M56 (IAP flash, true power cycle, `fpga hello`
+over the CLI shell). Firmware targets on OpenScope `fpga-hello`.
+
+| image | toolchain change | result |
+|---|---|---|
+| diag2-gclkpin (B) | M57: BUFG, every clock hop bit-identical to vendor vdiag2 | `D1`, **still frozen** (qp 1/1/1, qn 0/0/0) |
+| hello-gsr | M55 hello (X-wire clocks) + GSR tie | `S:48450000`, frames `4845000048450000`: **flops clock**, counters wrong |
+| hello-gclk-gsr | M57 hello (global clock) + GSR tie | `S:08400840`, frames `0840…` repeating: counters wrong, `D:+0` |
+| **hello-noalu-gsr** | **`synth_gowin -noalu`, global clock, GSR tie** | **`HI:OK S:48454C4F D:+1 LB:4/4`; frames `…07/08`, `…09/0A`, `…0B/0C`, 3/3 runs** |
+
+**S1 is reached with yosys + nextpnr + apicula.** Two toolchain faults, plus
+one real timing limit:
+
+### 1. GSR input never tied high (the cause of every frozen result)
+The GSR bel's GSRI (active low) is wire **C4 of tile (0,1)**. Stock and the
+vendor both drive it from VCC with the same 8 bits: `S220 <- VCC`
+[(16,38),(16,41),(18,37),(18,38)] and `C4 <- S220` [(20,42),(20,43),(21,46),
+(23,43)]. apicula treats the empty mux as VCC and sets none. On silicon that
+holds GSR asserted, so every flop sits at its init value. Candidate B, with a
+vendor-identical clock path, still froze. A desk diff of B against vendor
+vdiag2 outside the logic tiles found the tie.
+**Correction to M56:** "Not the cause: GSR (diag3)" was wrong. diag3 drove
+X0Y0/C4, which is the PLL's PSDA input, not GSRI, and drove it to 0. diag4's
+transplant covered tiles (0,0)(1,0)(0,19)(9,10) but not (0,1). M56's "the
+proven fault is the clock alone" is withdrawn: the clock path was not what
+froze the flops.
+Workaround: `hello/diag/gsrtie_pack.py` wraps gowin_pack and sets the 8 bits.
+It refuses if either mux is already in use. `work/m57_gsr/build.sh` re-packs
+the M55/M56/M57 P&R results with the tie. Each output is its predecessor plus
+exactly those 8 bits, all 0→1, verified by diff, and the script reproduces
+the benched files byte for byte.
+
+### 2. ALU carry chains miscount
+With the GSR tie, ALU builds clock but count wrong. In hello-gsr the 6-bit
+`idx` goes 0..15 then 48..63, so bit 5 flips with bit 4 on the 15→16 carry,
+and the 32-bit frame counter never advances. Moving to the global clock
+changes the pattern (`0840`) but not the verdict. nextpnr reports **no** hold
+violations on the gclk ALU build, so timing does not explain it. The
+vendor's passing hello uses 38 ALUs, so carry chains work on this die and
+**apicula's GW1N-2 ALU/carry encoding differs from the vendor's**. Both
+counter chains cross tile boundaries (`idx` X5Y15→X6Y15, frames X1Y14→X6Y14),
+so the inter-tile carry is the first suspect, not yet established.
+Workaround: `synth_gowin -noalu`, which builds the counters from LUTs (0 ALU
+cells). Build: `work/m58_noalu/build.sh`.
+
+### 3. X-wire clocks really do fail hold timing
+The `-noalu` build placed with `disable_gp_clock_routing` fails nextpnr's own
+hold check (clock skew up to 2.0 ns, slack −0.87 ns), so that variant was
+never benched. Keep pad clocks on the global network, via the M42-rebuilt
+nextpnr (`work/m57_gclk/build.sh`).
+
+### Untested
+guest-diag2-gsr, guest-diag2-gclkpin-gsr, guest-diag2-gclk (A), and
+guest-hello-gclk without the tie were built but not benched. They are moot
+after the noalu pass.
+
+### Next
+1. Bit-diff the ALU tiles, vendor vhello against ours, to find the carry
+   encoding fault, then fix it in apicula.
+2. Make the GSR tie native in gowin_pack for GW1N-2 (emit `S220<-VCC`,
+   `C4<-S220` whenever a GSR bel is present), then drop the wrapper.
+3. Fold the global-clock nextpnr into the default build.
+
+## 2026-12-17 — M59: S1 passes WITH carry chains; the "carry-chain bug" was two other bugs
+
+Bench on unit #1, same loop. Firmware targets on OpenScope `fpga-hello`.
+
+| image | change | result |
+|---|---|---|
+| hello-gclk-gsr (M57, for reference) | ALUs, global clock, GSR tie | `S:08400840`, counters wrong |
+| hello-strictvcc-gsr | + strict-VCC chipdb (same placement) | **counter +1 every frame**, full `HELO`, but every frame rotated 24 bits (`00000348454C4F00`) |
+| **hello-strictvcc-cls3-gsr** | + gowin_pack CLS3/CLS2 fix (3 bits in 1 tile) | **`HI:OK S:48454C4F D:+1 LB:4/4`, frames `…07/08`, `…09/0A`, `…0B/0C`, 3/3 runs** |
+
+M58's "apicula's ALU encoding differs from the vendor's" is **withdrawn**. The ALU
+cells were right; their inputs were not.
+
+### 1. Zero-bit "VCC" pips don't give a 1
+The vendor's counter cell is `F000` (apicula's hadder: P = D, the counter bit on D).
+Ours is nextpnr's optimised ADDSUB, `C03C` (P = D ? B : !B, G = B). That is an
+equally valid half adder, **provided C and D are held at 1**. nextpnr routes those
+constants through VCC pips, and 26 of them in the M57 build have **no fuse bits**
+in the chipdb: `X03/X04/X07/X08 <- VCC` and `S/N/E/W260`, `S/N/E/W270 <- VCC`.
+apicula and nextpnr treat such a wire as 1. The vendor never uses them. It ties
+constants through `N220/W220/S220/E220/N200… <- VCC`, which have real 4-bit
+encodings. The same zero-bit set exists in GW1NZ-1's chipdb, so the assumption
+is upstream-wide.
+A cell-level model of both ALU builds (`work/m59_vcc/analysis/`) reproduces the
+bench frames only if the zero-bit W260/E260 inputs read **0** and N260 reads 1
+(once fault 2 below is modelled too). So these wires carry whatever the
+routing defaults to, not a guaranteed 1.
+Fix: `NEXTPNR_GOWIN_STRICT_VCC=1` in nextpnr's `gowin_arch_gen.py` drops
+zero-bit VCC pips, except on CE/CLK/LSR/SEL where stock's 320 working flops prove
+the default. The switch defaults off. The control chipdb (same generator, switch
+off) reproduces the benched M57 image byte for byte. nextpnr is git-ignored here;
+its working tree is saved as `tools/patches/nextpnr-gw1n2-working-tree.diff`
+(base commit in the file).
+
+### 2. CLS3 defaults overwrite CLS2's flop config (placement-dependent)
+A LUT in LUT6/LUT7 makes gowin_pack create slice entry 3 with no attributes and
+write CLS3's "no flops" defaults (`LSRONMUX=0`, `REGSET=RESET`). On GW1N-2, three
+of those fuses, (20,35)(21,35)(22,36), are CLS2's LSR/REGSET bits. So CLS2's
+preset flops silently became LSR-off RESET flops, and idx[3:4] never preset:
+idx started at 39, hence the 24-bit rotation. Gowin EDA sets those bits only in
+tiles where CLS2 has no preset flops (5 tiles in vhello, all such). Fix:
+`tools/patches/0013-m59-cls3-cls2-fuse-overlap.patch`. When slice 2 holds flops,
+CLS3 does not write bits that belong to CLS2's table. Repacking changes exactly
+those 3 bits in X3Y13.
+The M55/M57 ALU images had this too (X5Y15 / X3Y13), so their failures mixed
+both faults. The controlled pair still separates them: VCC fix alone gives
+correct counting with the rotation, and adding 0013 passes. apicula's unpacker
+also misreads CLS2 there (it showed RESET/no-LSR where the packer had written
+SET/LSRMUX), so check CLS2 attributes against raw bits.
+
+### Where things stand
+Open toolchain + three fixes (GSR tie wrapper, strict-VCC chipdb, 0013) builds
+hello normally, ALUs included. `-noalu` is no longer needed. Build:
+`work/m59_vcc/build.sh` (reproduces the passing image, SHA256SUMS).
+
+### Next
+1. Make the GSR tie native in gowin_pack and drop the wrapper.
+2. Make strict VCC the default for GW1N-2 and fold it into the normal build.
+3. Consider upstream reports: zero-bit VCC pips (also in GW1NZ-1) and the CLS3/CLS2 overlap.
+
+## 2026-12-17 — M60: GSR tie made native (chipdb bel location)
+
+Bench on unit #1: `guest-hello-m60-nativegsr` (OpenScope `fpga-hello`) reads
+`HI:OK S:48454C4F D:+1 LB:4/4`, frames `…07/08`, `…09/0A`, `…0B/0C`, 3/3 runs.
+It was packed by plain gowin_pack, with no `gsrtie_pack.py`.
+
+M57's "apicula sets none of the GSR bits" was the symptom, not the cause.
+`fse_create_gsr` gives every device not listed the generic location (0,0)/C4.
+On GW1N-2 that wire is the PLL's PSDA input. GSRI is C4 of tile (0,1), where the
+fse data also puts a GSR bel. nextpnr always adds a GSR cell tied to
+`$PACKER_VCC` when the design has none (`pack.cc`). So every design got VCC
+routed into the PLL and an undriven GSRI. Fix: `tools/patches/0014`, one branch
+moving GW1N-2's bel to (0,1).
+
+- Control: the chipdb rebuilt from unchanged sources decodes identical to the
+  installed (Dec 9) one. With 0014 it differs only in `extra_func` (0,0)→(0,1).
+- The hello P&R places identically except the GSR cell (X0Y0→X1Y0). The router
+  ties C4 ← N222 from `N220 ← VCC` two rows down (real 4-bit pip), not the
+  vendor's S220 path; the stray (0,0)/(0,2) bits are gone. Other nets routed
+  differently, so this bench also re-validates strict VCC + 0013 on a second
+  routing.
+- The msgpack is git-ignored and `chipdb_builder` needs `msgspec`, which no
+  local python has (a venv works). `work/m60_gsr/build.sh` refuses a stale
+  msgpack and gives the rebuild command. The build is deterministic (3 runs).
+
+`hello/diag/gsrtie_pack.py` is now obsolete, kept to reproduce M57–M59.
+Next: strict VCC as the GW1N-2 default.
+
+## 2026-12-17 — M61: strict VCC moved into apicula; the plain toolchain builds the passing image
+
+No bench needed: the output is **byte-identical** to the benched M60 image
+(`286d2c4b…`, HI:OK 3/3).
+
+The zero-bit VCC pips come from apicula, not nextpnr. `fse_alonenode` lists each
+mux's default sources. `create_vcc_pips` renames `Q6`/`Q7` in that list to `VCC`
+(its comment: their fuses "look suspiciously similar" to VCC). Then
+`create_default_pips` adds every listed source as a pip with no fuses. Result:
+in all 288 GW1N-2 logic tiles (types 17/18/19), `X03/X04/X07/X08` and
+`N/S/E/W 260/270` offer "VCC" for free, and M59 showed that reads 0 or 1
+depending on the wire. `tools/patches/0015` adds `drop_default_vcc_pips`
+(GW1N-2 only), which removes exactly those 36 pips (12 wires × 3 tile types),
+keeping CE/CLK/LSR/SEL. The chipdb diff is only those 36 pips.
+
+GW1NZ-1 rebuilt with the current builder has the same zero-bit pips in all 144
+of its logic tiles. So the M59 note stands: it is not GW1N-2-specific in the
+database. Whether it is harmless on that silicon is unknown, so 0015 does not
+touch other devices.
+
+- `work/m61_default/build.sh`: nextpnr WITHOUT `NEXTPNR_GOWIN_STRICT_VCC`;
+  reproduces M60. The nextpnr switch is now redundant (left in, default off).
+- nextpnr's installed `chipdb-GW1N-2.bin`/`.bba` regenerated from the patched
+  apicula (Dec 10 copies kept outside the repo). A run with no `--chipdb`
+  also reproduces M60.
+
+**All three S1 fixes are now in tracked apicula sources (0013, 0014, 0015).**
+yosys → nextpnr → gowin_pack, stock invocations, builds a working GW1N-2 image.
+Reproducing M57–M60 exactly needs the msgpack/packer they were built with
+(see each build script).
+
+## 2026-12-17 — M62: S4 step 1 PASS — test pattern over the real readout protocol
+
+New milestone ladder (agreed): (1) test pattern over the real protocol →
+(2) CH1 live from the ADC → (3) dual-channel parity, defined by OpenScope's
+own regression suite → (4) better than stock (no ~189 ms hold, hardware edge
+select, adjustable trigger position) → (5) sample-rate uplift.
+
+`rtl/tp_top.v`: SPI mode-3 slave on the SSPI pins speaking coldtrace's read
+protocol (1027-byte windows: byte 0 `{0,frames}`, byte 1 `C3`, byte 2 opcode
+echo, then 1024 samples; CH1 `i&FF`, CH2 `i>>2`; other opcodes "TP01").
+SO launches on the RISING edge (full SCLK period for the next bit). DRDY on
+pin 32 (IOR13A, stock's R13C20 OBUF) falls on the last bit of a full 0x04
+window. `tb/tb_tp_top.v` plays the MCU side, with two negative controls (1-byte
+sample offset → 5900 errors; no strobe → 4). Plain open toolchain (0013–0015,
+installed chipdb, no wrappers), sclk Fmax 176 MHz vs a 60 MHz target. Build:
+`work/m62_tp/build.sh`.
+
+Bench, unit #1, OpenScope `guest-tp-coldtrace` (unmodified coldtrace + this
+image):
+- **10,240/10,240 samples exact** (5 frames × CH1+CH2, `openscope scope`),
+  read at SPI3 `/2` = 60 MHz; 487 pairs in 88 s, 0 timeouts. Headers `xx C3
+  04` / `xx C3 05`, frame counter advancing; status read `C3 03 54 50`.
+- **PC0 edges == SPI3 OK (487/487): FPGA pin 32 is the MCU's PC0** data-ready
+  input. That closes the R13C20 "role TBD" item (docs/09 §6).
+- The display shows the pattern and the demo trace is gone. Rate ~5.5 pairs/s
+  is the MCU waiting out stock's hold after each strobe, not the FPGA.
+
+Next: step 2, CH1 from the ADC (adc_front.v + BSRAM capture + ADC clock).
+
+## 2026-12-17 — M63: S4 step 2 in progress — readout on silicon, ADC not yet sampling the input
+
+`rtl/cap1_top.v` (+ `tb/tb_cap1_top.v`, `work/m63_cap1/`): the M62 protocol
+with real capture — 25 MHz osc on IOL5A, ADC clock out on IOL5B, left-edge bus
+(IOL6A/B, 11A/B, 15A/B, 17A/B) → 1024-sample BSRAM record (CH1, opcode 04),
+right-edge bus (IOR3A/B, 5A/B, 11A/B, 13B + IOR15A placeholder) → CH2 (05),
+decimation by reg 0x01, fill/hold/DRDY handshake. Runtime knobs: `0D xx` ADC
+clock source (0 osc/2, 1 osc/4, 2 held low, 3 held high); `0C xx` drives IOR1A
+(bit1 enable, bit0 level); `0E` reads diagnostics (A5, seen-1/seen-0 masks per
+bus, mode, last raw bytes, fill count, corner pads). Testbench PASS with
+negative controls (crossed buses, decimation off by one, re-arm while full,
+held-clock mode that still clocks).
+
+Bench, unit #1, OpenScope `guest-cap1-coldtrace` (fpga-hello), JDS6600 1 kHz
+1 Vpp sine into CH1. Image sequence and what each settled:
+
+- **a: SPI counter never cleared.** Reads came back as the fill pattern
+  shifted by 3 (+8k) bits, opcode never decoded, PC0 silent. The CS async clear
+  had been routed onto a long-wire segment (index 0); M62 had landed on index
+  1. apicula's GW1N-2 `_segment_data` is copied from GW1N-1 and marked
+  UNVALIDATED (M13). **b: nextpnr `NEXTPNR_GOWIN_NO_SEGMENTS=1`** (new switch
+  in `globals.cc`, recorded in `tools/patches/nextpnr-gw1n2-working-tree.diff`)
+  plus a LUT1 on the clear: headers exact, PC0 edges == reads. Segments stay
+  off until the map is validated.
+- **c: ADC clock confirmed reaching the ADC.** Fabric-flop ADC clock (no
+  ODDR). Clocked → bus toggles; held low/high → bus freezes (0x84 / 0x8B).
+- **Left bus does not follow the input.** Bits 7..4 constant `1000`, bits
+  3..0 noise (codes 0x84/0x89/0x8B). No response to DC steps −1..+2 V, to
+  output on/off, or to 500/1000/2000 Hz (spectra flat). Same at 25 MHz (ODDR),
+  12.5 and 6.25 MHz.
+- **d: right bus static** (0xD8, later 0xC0 with keeper) in every mode.
+  `--mspi_as_gpio` added: stock's config bits match it (IOR5A/B are MSPI).
+- **Positive control** (stock bitstream, same firmware, same cable): CH1 shows
+  the sine, 1.06 Vpp, raw 57..110. Analog path is fine.
+- **e: I/O standard.** apicula defaults every bank to 1.8 V; stock's are
+  LVCMOS33 + KEEPER (+ PCI clamp on inputs). CST now sets LVCMOS33/KEEPER on
+  every port and DRIVE=16 on outputs (without it the output tiles decoded with
+  no drive at all). No change at the ADC. NB: after a STOCK-bitstream boot the
+  next image needs a real power cycle — stock closes the config port.
+- **f: corner pads.** Stock drives IOR1A (pin 36) as an LVCMOS33/16 mA output
+  and reads IOR1B and IOB7B (docs/09 had written R1C20 off as "dead"). Driving
+  IOR1A 0 or 1 from here: pad follows (board pulls it low when undriven), ADC
+  unchanged. IOB7B reads 1, IOR1B 0.
+
+**Packer bug fixed (0016):** the M47 `--allow_pinless_io` path ended in
+`return` inside `place()`'s cell loop, so every cell after the first pinless pad
+was silently dropped (caught by decoding the bitstream before flashing; this was
+the first build to use the flag). Pinless pads are now filed under the bank of
+their nearest bonded neighbour and get the full attribute pass. M62 repacks
+byte-identical.
+
+**State:** the ADC converts and is clocked by us, but sits mid-scale and
+ignores its input; the right bus does not move. The unreplicated stock feature
+is the PLL (zero config fuses, power-on defaults, dedicated input from the osc
+pin; ADC clock = CLKOUTD on GB50, IDDR = CLKOUTD3 on GB20). docs/09 S0 said to
+measure that frequency before fixing a clock plan; step 2 skipped S0. Next:
+an image that instantiates the PLL stock's way and counts its outputs against
+the 25 MHz osc in-fabric, forwarding CLKOUTD to the ADC as stock does.
+
+## 2026-12-17 — M64: stock's PLL measured on silicon (S0 done); the ADC still converts a constant with everything bitstream-visible matching stock
+
+`rtl/cap2_top.v` (+ `tb/tb_cap2_top.v`, `tb/sim_rpll.v`): cap1 plus an rPLL
+carrying stock's 39 decoded fields (M42 RAW_* injection), ripple /1024
+frequency counters on every output + LOCK (diag 0x0E bytes 13..23), "0D xx"
+widened (bits 2..0: 0-3 fabric clocks, 4-7 PLL outputs; bit 3 raw capture:
+every osc cycle, CH2 record = phase tags), and `-DADC_ODDR` for stock's ODDR
+forwarding. TB PASS incl. all cap1 checks; 3 negative controls fail as they
+must (counter on the wrong output, raw mode off, mux ignoring mode 4).
+Builds: `work/m64_cap2/` (fabric ADC clock), `work/m64e_oddr/` (ODDR + stock
+CFG; reproduces the flashed cap2f byte-for-byte). OpenScope fpga-hello:
+`guest-cap2-coldtrace`.
+
+### Stock's clocks, measured (cap2c, unit #1) — docs/09 S0 is DONE
+
+LOCK = 1, no loss; counts are exact multiples of the 25 MHz osc:
+
+| output | wire / stock route | MHz |
+|---|---|---|
+| CLKOUT  | F4 / TRPLL0CLK0 (stock: P46A tap) | 50 |
+| CLKOUTP | F7 / TRPLL0CLK3 (stock: unused)   | 125 |
+| CLKOUTD | F6 / TRPLL0CLK2 -> SPINE21 -> GB50 -> IOL5B ODDR (stock's ADC clock) | **225** |
+| CLKOUTD3| F5 / TRPLL0CLK1 -> SPINE18 -> GB20 (stock's IDDR capture clock) | **125** (x2 edges = 250 MS/s, the marketed rate) |
+
+Caveat: the F-wire port names are still the M19 hypothesis; the routes are
+fuse facts. 225 MHz is far above an AD9288's rating, so either the part is
+something faster or the ODDR path does not forward 1:1. Unresolved.
+
+### Four things the PLL needed (each found on silicon, each now in tools)
+
+1. **Spine pairings** (nextpnr, `NEXTPNR_GOWIN_PLL_SPINES`): apicula offers
+   every TRPLL0CLKx on every SPINE16-21 (inherited table); on silicon only
+   stock's pairings carried a clock. First image: three outputs dead, one
+   reading an impossible 60x osc on a mis-paired spine. The filter had to
+   cover relaxed (non-clock) sinks too and match on PIP names (the source
+   wire of the pip is the PLL's F node, not "TRPLL0CLKx").
+2. **PLLREG boilerplate** (packer): attrs 106/107/108 = 3 in the interface
+   tile, which every vendor image carries and the M41 raw path never wrote.
+3. **Constant ties on the PLL's dynamic inputs** (packer,
+   `GOWIN_PACK_STOCK_TIES=<stock.fs>`): stock ties all of them (B0/B1 to VCC,
+   the rest to VSS); ours floated (M42's workaround). With 2+3 but floating
+   inputs: no lock, every output 0. With the ties: locked, all four running.
+   H-TRIM-REQUIRED / the M42 tie-off trap are therefore answered: floating is
+   NOT acceptable on silicon.
+4. (stock global CFG, below, did not matter to the PLL.)
+
+### Other packer fixes (0017)
+
+- **Input-only banks were packed at 1.2 V**: a bank's VCCIO came only from its
+  outputs; banks 3/4 (pure ADC data inputs) fell back to LVCMOS12, so 6 of 8
+  left-bus bits were read through 1.2 V receivers in every image to date.
+  Inputs' explicit IO_TYPE now sets it.
+- **Corner pads**: IOR1A/B (pinless, on two edges) were filed under the top
+  bank by a distance tie and moved its VCCIO; now their own pin_bank entry wins.
+- CLAMP=PCI on inputs (stock's). After these, all six banks and every ADC
+  pad decode identical to stock.
+
+### The negative, now very tightly bounded
+
+With the 1 kHz / 1 Vpp (and 5 Vpp / 100 Hz) sine on CH1, the left bus reads
+0x8B +- a few LSB, bits 7..4 = 1000 constant, no tone in any bit's spectrum,
+on every image:
+- cap1g: banks/pads = stock. cap2c: PLL running, ADC clocked from each PLL
+  output via fabric. cap2e: ADC clock chain = stock's link for link
+  (TRPLL0CLK2 -> SPINE21 -> GB50 -> CLK1 -> IOLOGICB MODDRX1, attrs = stock).
+  cap2f: + all of stock's global CFG (DONE/READY/I2C as GPIO, JTAG_EN, code
+  11, POR=9) — pin-role bits no pad comparison can see.
+- **The ADC drives the bus** (cap2d: left pulled UP, right pulled DOWN: bits
+  6..4 stay 0, right bit 6 stays 1). Only IOR15A (placeholder) floated.
+- **MCU state is identical** (full GPIO/AFIO/DAC/TMR13/TMR3/SPI3/USART2/CRM
+  dump under stock's bitstream vs cap2d, same firmware build): only live
+  inputs and a free-running counter differ. The bitstream alone decides it.
+- IOR1A 0/1 makes no difference under either clock.
+- Earlier "DC step" tests were INVALID: PC12 LOW = AC coupled (~9 Hz).
+- Right bus reacts to the ADC clock (C0 with fabric clocks, A0 with the
+  ODDR) but never to the input either.
+
+What still differs from stock: logic + routing (BSRAM, IDDR capture instead
+of plain inputs, stock's CLKOUTP/CLKOUT taps), the tile (0,0) PLL inputs
+stock drives from F1/F3/F5/F7 (not copied: non-constant), and any part of
+stock's design whose effect leaves the chip through a pin we do not know is
+an output. Next candidates: replicate stock's (0,0) A*/B* PLL-input routing
+(may change the frequencies), IDDR capture on GB20 like stock, and a
+stock-bitstream negative control (stock with its ADC clock ODDR removed).
+
+## 2026-12-17 — M64h: CH1 LIVE FROM THE ADC (S4 step 2 reached). IOR1A is CH1's converter clock.
+
+**Result (unit #1, `guest-cap2h-coldtrace`, JDS6600 sine into CH1):** the
+right-bus record (our readout calls it "CH2") tracks the generator —
+0.5 Vpp/2 kHz → 29 counts, 1.0 Vpp/1 kHz → 54 counts (stock: 53 for the same
+signal), 2.0 Vpp/500 Hz → 123 counts; frequency follows at a constant 2.000×
+the true value (the decimated rate is half what the host assumes — a labelling
+fix, not a capture fault).
+
+**The cause of the whole M63/M64 "ADC ignores the input" chase:**
+1. **IOR1A is a clock, not a control pin.** Stock puts an IOLOGIC **ODDR**
+   (`MODDRX1`, CLK0 <- GB50 = CLKOUTD, D0 <- VSS, D1 <- VCC) on R1C20_A: the
+   converter clock in ANTIPHASE to the IOL5B ODDR (D0 = 1, D1 = 0, verified
+   on stock's (4,0) ties). The M63 pad audit called its fabric input
+   "undriven" — true, the IOLOGIC drives the pad — and we only ever held it
+   static (0C 02/03). With no encode clock, that converter's outputs sat at a
+   constant. IOR1B is likewise an IDDR data input (on GB20), not a "gate".
+2. **apicula has no IOLOGIC bel at (0,19)** (only BANK1/IOBA/IOBB; the
+   shortval IOLOGICA/B tables exist and stock sets them), so nextpnr could
+   never place that ODDR. M64h forwards `~adc_mux` through the fabric instead
+   (`0C` bit 2; `-DIOR1A_CLK_DEFAULT` turns it on from boot), 12.5 MHz.
+3. **The bus-to-channel mapping was backwards.** The physical CH1 input is
+   the RIGHT bus (adc2_d), clocked by IOR1A. The LEFT bus (adc_d, IOL5B
+   clock) is the other channel — it read a constant because NOTHING WAS
+   CONNECTED TO IT, which every M63/M64 test then mis-read as "the ADC
+   ignores the input". Its pull test (driven, constant) is exactly what an
+   idle, correctly clocked converter looks like. To confirm: put the
+   generator on the CH2 input and expect it on the left bus.
+
+**Retractions:** M64's "the ADC still converts a constant with everything
+bitstream-visible matching stock" — wrong channel; and the claim that the
+PLL ties / CFG / bank work were needed for capture is unproven (M64h uses the
+fabric clock, not the PLL). The packer fixes stand as fidelity fixes. The PLL
+frequency counters are unreliable (CLKOUTD reads ~1 GHz since the ODDR
+builds); the "225 MHz" is withdrawn pending a better measurement.
+
+**Lesson (same family as the project's earlier ones):** a stable constant on
+a bus was read as "input ignored" for two milestones because the test never
+had a positive control on the SAME bus — the one channel with a signal was
+the one whose clock we never drove. The cheap test that would have caught it
+on day one: the generator on each input in turn.
+
+Next: CH2 confirm on the left bus; proper IOR1A ODDR (add the IOLOGIC bels at
+(0,19) to the chipdb, or inject at pack time) and the PLL clock; fix the
+channel labels in the readout; then dual-channel parity (ladder step 3).
+
+### M64h addendum — both channels confirmed (same image, no reflash)
+
+JDS CH1 = 1 kHz / 1 Vpp into scope CH1, JDS CH2 = 300 Hz / 2 Vpp into scope
+CH2. Left bus (readout "CH1") = 105-count span at 600 Hz reported → the
+300 Hz / 2 Vpp signal = **physical CH2**; right bus (readout "CH2") = 53-count
+span at 2000 Hz → the 1 kHz / 1 Vpp = **physical CH1**. Amplitude ratio 2:1
+as driven, both frequencies at the same 2.000× label factor, every bit of
+both buses toggling (diag seen masks FF/FF/FF/7F). The left bus therefore
+worked throughout M63-M64; it simply had no signal. Dual-channel capture
+works; fixes needed are the channel order and the rate label (ladder step 3).
+
+## 2026-12-17 — M64i: both channels in order at true rates (unit #1)
+
+`rtl/cap2_top.v`: CH1's record now comes from the right bus (IOR1A-clocked)
+and CH2's from the left; the decimator is scaled to the real sample stream
+(one sample per ADC clock = 12.5 MS/s, or 6.25 at osc/4), so record rates
+match the timebase labels. TB: right bus carries the counter, step 100 at
+0x0D (125 kS/s); one extra handover in the raw test (fills are 2x faster now).
+Negative controls: undo the swap → 3 FAILs; undo the scaling → every step
+misses. Build `work/m64i_order/`.
+
+Bench (`guest-cap2-coldtrace`, M64i; JDS CH1 1 kHz/1 Vpp, CH2 300 Hz/2 Vpp):
+
+| timebase | CH1 | CH2 |
+|---|---|---|
+| 0x10, 12.5 kS/s | 1000 Hz, 1.08 Vpp | 300 Hz, 2.07 Vpp |
+| 0x0F, 25 kS/s | 999.9 Hz, 1.06 Vpp | 300.2 Hz, 2.05 Vpp |
+| 0x0E, 50 kS/s | 1000 Hz, 1.04 Vpp | 300 Hz, 2.07 Vpp |
+
+(Vpp through the host's existing per-range gain table, unchanged.) Both
+channels live, in order, at true frequencies, from our own bitstream — the
+substance of ladder step 2 for both channels. Step 3 = OpenScope's own
+regression suite against this image (trigger, timebase, vertical cal).
+
+## 2026-12-17 — M65 (in progress): hardware trigger; CH1's bit 7 was stuck in every image to date
+
+`rtl/cap3_top.v` + `tb/tb_cap3_top.v`: M64i plus a trigger in stock's record
+format (ring buffer, 512 fresh samples, CH1 crossing either edge, 512 more,
+hold; PC0 strobe per 04/05 read; refill after the 05, acknowledged across the
+clock domains). Firmware target `guest-cap3-coldtrace` (OpenScope fpga-hello).
+
+**CORRECTION to M64h/M64i: CH1 was captured with bit 7 stuck at 1.** The M64h
+addendum says "every bit of both buses toggling (diag seen masks
+FF/FF/FF/7F)". The 7F says the opposite: the right bus's bit 7 was never seen
+0. `adc2_d[7]` sits on IOR15A, the M63d placeholder; the real pad is **IOR1B**
+(stock's IDDR input, R1C20_B). Proof, DAC1 sweep on unit #1, generator off:
+{IOR1B, low 7 bits} runs 0, 53, 105, 142, 168, 193, 221, 255 for DAC1 1200,
+1800, 2200, 2500, 2700, 2900, 3100, 3400, while the recorded byte never drops
+below 128. The M64h/i amplitudes and frequencies stand (those signals stayed
+above mid-scale, raw 187..240); any CH1 signal crossing mid-scale was folded.
+Fixed in M65c (`adc2 = {ior1b, adc2_d[6:0]}`); the TB now ties pad 7 high, and
+the old wiring fails 25 checks.
+
+**Trigger level (M65b):** the comparator is the RAW ADC byte against reg 0x08.
+EXP-56's "-28" is the firmware's own record offset (FPGA_ADC_OFFSET), so M65
+subtracted it twice. With a level that compensated, M65 strobed on silicon:
+62 PC0 edges over 31 pairs.
+
+**OPEN, toolchain: the carry-chain build of M65 is broken on silicon.** It
+configures (DONE) but answers every SPI command with a fixed
+`04 85 42 25 42 25`; the RTL simulates correctly, and the same RTL built with
+`synth_gowin -noalu` answers correctly on the bench. Not the M59 zero-bit VCC
+pips (none new) and not the sclk global route (same as M64i). The reseeded
+carry-chain build (`work/m65_seed2`) has not been benched, so whether it
+depends on placement is unknown. `work/m65_noalu` is the working build.
+
+### M65c on the bench: 19 of 21 trigger scenarios (`exp22_stability.py --trigger-only`)
+
+Image `guest-cap3c-coldtrace`, log + frames `fpga-support/snapshots/exp22_cap3c.*`.
+CH1 bit 7 fix confirmed: DAC1 1200..3400 gives raw 0, 52, 105, 143, 168, 220, 255.
+PASS: NORMAL on sines and slow squares at 0x0E..0x12, hold above level,
+resume, SINGLE, AUTO, un-rotation, trigger position, every negative control.
+FAIL: EDGE rising, EDGE falling. In each, the only wrong record is the first
+one grabbed, left on screen from before the settings change.
+
+**Cause: our cycle beats with the test's 2 Hz triangle; not a mistrigger.** We
+re-arm at once (cycle ~510 ms at 0x12, drive 500 ms), stock waits ~200 ms. The
+same edge then wins ~6-9 records in a row, and the firmware's edge filter
+rejects all of them for up to ~5 s; the suite settles for 3 s. Tested on the
+same image (`exp22_cap3c_beat.*`): 2.3 and 2.7 Hz pass 4/4; 2.0 Hz fails 1/4
+(phase dependent; it failed 2/2 in the suite run). Not tested: adding stock's
+wait, which the model says would fix 2.0 Hz. A user would see the same stall
+on a slow signal near the beat, so it is a real difference from stock.
+
+**Second difference: PC0 strobes.** edges/(kept+dropped) = 2.00 here in every
+scenario, 1.00 in three stock-bitstream regression logs (2026-10-06, 12-15,
+12-16). M65 strobes after the 04 and the 05; stock gives one per pair in those
+logs. EXP-54's text says two, so which read stock strobes on needs checking.
+
+### M66 (2026-12-18, benched): edge select in the FPGA, no hold
+
+`work/m66_edge` (`-noalu`), firmware `guest-cap3e-coldtrace`. Decision (the maintainer,
+2026-12-18): do what is best for the project, not what copies stock. The EDGE
+scenarios stay (a user who picks rising must see rising, promptly); stock's
+~200 ms wait, which would only have moved the stall, does not.
+- **Edge select, reg 0x09:** bits 1..0 = either / rising / falling, bits 7..4 =
+  hysteresis in counts. Needed: in the M65c records one level is crossed 2-12
+  times per record where 2 are real (noise sd 0.59, max 2.5 counts). The
+  firmware writes 4 counts; its own edge filter stays on as a backstop.
+- **Source, reg 0x06 bit 0:** CH1 / CH2. M65 ignored the firmware's setting.
+- **Hold:** off at boot. `0D 10` gives a 198 ms one, for comparisons.
+- **Strobe:** one per pair, on the 04. Settles the question above: EXP-72
+  measured 1 per handover on stock and withdrew EXP-54's 2:1.
+- **Firmware poll start:** fill + 5 ms on this image (fill + 100 for stock's).
+- **Timing:** the diagnostic byte is registered one edge early; without that the
+  mux into `so_q` limited SCLK to ~63 MHz against the 60 MHz bus. Now 163 MHz
+  (osc domain 99 MHz against 25). Earlier logs' 140-220 MHz did not list that
+  path. 1604 LUT4 (69 %).
+
+TB negative controls all fail as they should: edge bits ignored (3 checks), no
+hysteresis (wrong edge on the noisy ramp), source ignored, two strobes.
+
+**CORRECTION to the beat explanation above.** "Stock's wait makes the edges
+alternate" was too simple: stock's own filter-off logs have long runs
+(`rrrrrrrrrrrr`, `ffffffffffffffrrr...`). The level is off the triangle's
+centre, so the crossings are ~178 / ~322 ms apart. An event model
+(`work/m66_edge/beat_sim.py`) gives, per EDGE scenario at 2.0 Hz, ~0.89 passing
+without the hold and ~1.00 with it; averaged over asymmetries of 0 and +/-40 ms,
+the hold drops 2.3 Hz from 1.00 to 0.76 and 2.7 Hz from 1.00 to 0.50.
+
+**M66 on the bench** (unit #1, `guest-cap3e-coldtrace`, image sha256 b951ee01;
+logs `fpga-support/snapshots/exp22_cap3e*.log`, `m66_bench.log`):
+- Edge: rising and falling 8/8 at 2.0 (twice), 2.3 and 2.7 Hz; the MCU filter
+  dropped 0 records in every scenario.
+- Source CH2 (CH1 2.0 Hz, CH2 2.7 Hz triangles): anchored 8/8 rising, 8/8
+  falling; the other channel 0/8. Source CH1: 8/8, 8/8, other 1-2/8.
+- Handover interval, 201.2 Hz sine, NORMAL (stock = EXP-72): 0x0E 31 ms (26 at
+  pollgap 10) vs 223; 0x0F 46 vs 244; 0x10 87 vs 284; 0x11 210 vs 408; 0x12 415
+  vs 613. I.e. fill + 5 ms. 1.00 strobes per handover, 0 timeouts.
+- Hold on (`0D 10`, EXP-72's polling): 228 and 612 ms at 0x0E / 0x12, against
+  stock's 223 and 613.
+- First suite run 20/21. The failure was the edge-filter-off control: either
+  edge at 2.0 Hz gave 24/24 falling (cycle locked to the drive, as the model
+  says), and both edges at 2.3 and 2.7 Hz. The control now falls back to 2.7 Hz
+  (`alt_f`); no other scenario changed.
+- Full suite rerun on the same image: **21/21**, exit 0
+  (`exp22_cap3e_full.log`; the control took the 2.7 Hz path).
+
+## 2026-12-18 — M67: peak detect and time-ordered records (reg 0x0A)
+
+`work/m67_peak` (`-noalu`, 1534 LUT4 = 66 %, sclk 141 MHz, osc 99 MHz).
+- **bit 0, peak detect:** sample pairs hold min (even) and max (odd) over every
+  ADC sample of two sample intervals. The trigger compares every ADC sample and
+  the event's pair is 512/513. A min/max stream can't be the trigger input: it
+  reads a falling step as low-then-high (TB negative control "slowtrig").
+- **bit 1, time order:** a held record is read oldest first, trigger at 512. The
+  firmware stops looking for the seam; `fpga unrotate off` clears the bit.
+- Changing bit 0 restarts the fill. The TB first missed this (the mutation
+  passed); T13 now covers it.
+
+Bench, unit #1, first image (`guest-cap4-peak-coldtrace`, log `m67_bench.log`):
+100 Hz pulses at 0.1 % duty (nominal 10 us, width not measured) at 2.5 kS/s:
+0/41 per record without, 41/41 with. 250 kHz sine at 2.5 kS/s: spans 8-20
+counts without, 109 with. NORMAL triggers on the pulse, pair 512/513, 5/5.
+50 Hz sine 102 vs 105 counts. **Bug found:** in AUTO the first record after
+switching on was part old format (free-run fallback during the refill). Fixed
+in the firmware by restarting AUTO's budget at the switch. Benched on
+`guest-cap4b-peak-coldtrace` with the same toggle test (250 kHz sine, 0x12):
+mixed first records 8/10 before, 0/10 after; switching off 0/10 both times.
+All peak-detect bench checks then pass (`m67b_bench.log`), 41/41 pulses in 6/6.
+
+## 2026-12-18 — the build is reproducible (public `fpga/` folder)
+
+The design now builds from a fresh clone in an empty Ubuntu 24.04 container with
+no vendor software. First attempts gave a different bitstream per toolchain
+install: nextpnr itself is deterministic (40/40 runs identical), but
+`gowin_arch_gen.py` iterates over Python sets, so the chip database depended on
+the hash seed. With `PYTHONHASHSEED=0` the container (gcc 13) and this host
+(gcc 15) give the same file, sha256 `2bd20b83...`. That is a new placement of the
+M67 design; the one benched earlier was `efcd6825...`.
+
+Benched the same day, unit #1 (`guest-cap4d-peak-coldtrace`): peak detect tests all
+pass (41/41 narrow pulses in 6/6 records, 0 without; 250 kHz sine at least 106
+counts in every pair; 0 SPI3 timeouts), no mixed record in 20 format switches, the
+Acquire key and readout checks all pass, trigger suite 21/21 (its edge-filter-off
+control phase-locked at 2.0 Hz and showed its mix at 2.7 Hz, as built in).

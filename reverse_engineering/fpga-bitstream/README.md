@@ -13,13 +13,16 @@ grid, 2304 LUT / 1728 FF / 1728 ALU slots (chipdb bel census), 4 BSRAM,
 one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
 **PLLO**; the unpacker names it rPLL), no DSP.
 
+> **This led to our own design.** It runs on the scope, and you can build it
+> yourself: see [`fpga/`](../../fpga/) and the [guide](../../docs/fpga_guide.md).
+
 ## Contents
 
 - `docs/00-background.md` — the device, the "wall" (no GW1N-2 support in
   apicula 0.32), and the differential-fuzzing methodology overview.
 - `docs/02-methodology.md` — how the oracle campaigns work (one variable at
   a time, twin designs, bit-level diffs).
-- `docs/06-progress-log.md` — **the full honest record, M0–M54**: every
+- `docs/06-progress-log.md` — **the full honest record, M0–M67**: every
   finding, every falsified hypothesis, every method trap, with repro commands.
 - `docs/07-architecture-headroom.md` — utilization, spatial layout, the
   four-independent-channels dataflow finding, dual-bitstream model.

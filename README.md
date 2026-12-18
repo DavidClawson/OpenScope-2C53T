@@ -375,6 +375,7 @@ Start with the [Documentation Index](docs/README.md). Key documents:
 
 - [Architecture Overview](reverse_engineering/ARCHITECTURE.md) — How the hardware works
 - [FPGA Protocol](reverse_engineering/FPGA_PROTOCOL_COMPLETE.md) — ADC sampling and command interface
+- [The scope's FPGA: a guide](docs/fpga_guide.md) — Our own FPGA design (experimental), how to build and change it, and ideas to pick up
 - [FPGA Bitstream RE](reverse_engineering/fpga-bitstream/README.md) — The stock bitstream decoded from the inside: clock tree, receiver FSM, BSRAM architecture, custom-bitstream plan
 - [Hardware Pinout](reverse_engineering/HARDWARE_PINOUT.md) — Every MCU pin mapped
 - [Roadmap](docs/roadmap.md) — What's done, what's next, future plans

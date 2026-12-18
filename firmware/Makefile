@@ -831,7 +831,7 @@ $(BUILD_DIR)/test_continuity_veto: tests/test_continuity_veto.c src/drivers/cont
 test-continuity-veto: $(BUILD_DIR)/test_continuity_veto
 	$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
 
 # Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
 # bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result
@@ -909,6 +909,7 @@ test-shmem-layout: $(BUILD_DIR)/test_shmem_layout $(BUILD_DIR)/test_shmem_layout
 #   guest-coldtrace    cold boot -> configured FPGA -> live trace (the rig)
 #   guest-coldtrace-slow  same, AUTO read cadence 500 ms (acq starvation test)
 #   guest-coldtrace-la    same, bit-bang config SCK slowed for 24 MS/s logic analyzers
+#   guest-ownfpga-coldtrace  coldtrace with OUR FPGA design (fpga/), experimental
 #   guest-debugclk     coldtrace but loads the debugclk_hw_top DIAGNOSTIC bitstream
 #   guest-configB      config only; also the queued CDC single-variable test
 #   guest-configB-arm  config + engine arm, no live readout
@@ -1204,6 +1205,20 @@ guest-coldtrace-usart: clean all
 guest-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1
 guest-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-coldtrace: clean all
+
+# [LIVE] guest-ownfpga-coldtrace -- guest-coldtrace with our own FPGA design
+# (../fpga/) in place of stock's bitstream. EXPERIMENTAL, tested on one unit.
+# The FPGA picks the trigger edge (reg 0x09) and needs no ~200 ms pause between
+# captures, so the poll starts one fill + 5 ms after a handover; peak detect is
+# the Acquire key in the CH1/CH2 menus. After a stock-bitstream boot the FPGA
+# needs a real power cycle first (docs/fpga_guide.md).
+guest-ownfpga-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_own.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5
+guest-ownfpga-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
+guest-ownfpga-coldtrace: clean all
+
+# Turn a fresh ../fpga/out/scope.fs into the header the target above compiles in.
+ownfpga-header:
+	python3 ../scripts/fs2header.py ../fpga/out/scope.fs src/drivers/fpga_bitstream_own.h --name openscope-scope
 
 # [M1 2026-09-04] guest-coldtrace-meter — coldtrace plus reachable meter submodes.
 #
