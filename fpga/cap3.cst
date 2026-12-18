@@ -1,0 +1,63 @@
+// cap1_top pin map. Pin numbers from the apicula QFN48XF table; IOL5A/B and
+// IOL15A/B are absent from that table but live on the board (docs/06 M45),
+// so they are given by site.
+IO_LOC "sclk"     16;
+IO_LOC "so"       17;
+IO_LOC "csn"      23;
+IO_LOC "si"       24;
+IO_LOC "drdy_n"   32;
+IO_LOC "osc"      IOL5A;
+IO_LOC "adc_clk"  IOL5B;
+IO_LOC "adc_d[7]" 4;
+IO_LOC "adc_d[6]" 5;
+IO_LOC "adc_d[5]" 7;
+IO_LOC "adc_d[4]" 8;
+IO_LOC "adc_d[3]" IOL15A;
+IO_LOC "adc_d[2]" IOL15B;
+IO_LOC "adc_d[1]" 11;
+IO_LOC "adc_d[0]" 12;
+// M63d: right-edge bus (stock's channel-3 IDDRC sites + IOR1B gate pad).
+// Order is a GUESS (top->bottom = bit 7->0, like the left bus); the bench
+// reads which bits move with the probe signal.
+IO_LOC "adc2_d[7]" IOR15A;   // IOR1B is rejected by the package (M47); placeholder input
+IO_LOC "adc2_d[6]" IOR3A;
+IO_LOC "adc2_d[5]" IOR3B;
+IO_LOC "adc2_d[4]" IOR5A;
+IO_LOC "adc2_d[3]" IOR5B;
+IO_LOC "adc2_d[2]" IOR11A;
+IO_LOC "adc2_d[1]" IOR11B;
+IO_LOC "adc2_d[0]" IOR13B;
+
+// M63e: stock's I/O standard (decoded from scope.fs: BANK_VCCIO 3.3, PULLMODE KEEPER).
+// Without these apicula defaults every bank to 1.8 V; the ADC bus then read as noise.
+IO_PORT "sclk" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER;
+IO_PORT "si" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER;
+IO_PORT "csn" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER;
+IO_PORT "so" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER DRIVE=16;
+IO_PORT "drdy_n" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER DRIVE=16;
+IO_PORT "osc" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_clk" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER DRIVE=16;
+IO_PORT "adc_d[0]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[0]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[1]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[1]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[2]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[2]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[3]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[3]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[4]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[4]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[5]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[5]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[6]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[6]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc_d[7]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "adc2_d[7]" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+
+// M63f: stock's corner pads (absent from pin_bank -> needs --allow_pinless_io)
+IO_LOC "ior1a" IOR1A;
+IO_LOC "ior1b" IOR1B;
+IO_LOC "iob7b" 19;
+IO_PORT "ior1a" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER DRIVE=16;
+IO_PORT "ior1b" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
+IO_PORT "iob7b" IO_TYPE=LVCMOS33 PULL_MODE=KEEPER CLAMP=PCI;
