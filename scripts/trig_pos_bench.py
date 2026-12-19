@@ -24,6 +24,11 @@ from exp22_stability import fresh_frame, grab_frame, load_rates  # noqa: E402
 
 TONES = (37.0, 101.0, 487.0)
 LEVEL_SPAN = 168                       # SCOPE_LEVEL_SPAN
+# Standard deviation of the trigger's position over STILL_N records of the
+# 101 Hz sine. Measured 2026-12-18: 0.47 and 0.48 samples with the trigger on
+# the screen, 0.42 and 0.39 with it 1280 samples off. The check used to allow a
+# spread of 1.5 over 6 records, which that noise alone breaks 1 time in 6.
+STILL_N, STILL_SD = 20, 0.75
 
 
 def fit(rec, f, fs, at):
@@ -55,6 +60,12 @@ def selftest():
                 bad += not ok
                 if not ok:
                     print("FAIL f=%g at=%d shift=%d: err %.2f value %.1f" % (f, at, shift, e, v))
+    # the stillness limit: passes the measured noise, catches a trigger that jumps by 2 samples
+    runs = lambda jump: [np.std(rng.normal(0, 0.45, STILL_N) + jump * rng.integers(0, 2, STILL_N), ddof=1)
+                         > STILL_SD for _ in range(2000)]
+    false, caught = np.mean(runs(0)), np.mean(runs(2))
+    print("stillness limit: %.1f%% false alarms, catches %.0f%% of 2-sample jumps" % (100 * false, 100 * caught))
+    bad += false > 0.005 or caught < 0.95
     print("selftest:", "FAILED" if bad else "passed")
     return bad
 
@@ -127,10 +138,11 @@ def main():
         ref = check("reference", f, 160, 0x10, None)
         hpos(-1120)
         ps = []
-        for _ in range(6):
+        for _ in range(STILL_N):
             fr = fresh_frame(sc, commits=1)
             ps.append(phase_err(fit(fr["ch1"], f, 12500.0, fr["off"])[2], ref, f, 12500.0))
-        rec("stands still off the screen", max(ps) - min(ps) <= 1.5, "spread %.2f smp" % (max(ps) - min(ps)))
+        rec("stands still off the screen", np.std(ps, ddof=1) <= STILL_SD,
+            "wanders by %.2f smp over %d records" % (np.std(ps, ddof=1), STILL_N))
 
         sc.trigger_level(-20); check("level moved while off the screen", f, -1120, 0x10, None, level=-20)
         sc.trigger_level(0); sc.cmd("fpga scope edge falling")

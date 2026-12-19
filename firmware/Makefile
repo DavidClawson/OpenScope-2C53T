@@ -49,6 +49,7 @@ C_SOURCES += src/ui/bode_ui.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
 C_SOURCES += src/dsp/trig_pos.c
+C_SOURCES += src/dsp/trig_level.c
 C_SOURCES += src/ui/scope_measure.c
 C_SOURCES += src/ui/scope_cal.c
 C_SOURCES += src/ui/scope_timebase.c
@@ -888,6 +889,14 @@ $(BUILD_DIR)/test_trig_pos: tests/test_trig_pos.c src/dsp/trig_pos.c src/dsp/tri
 
 .PHONY: test-trig-pos
 test-trig-pos: $(BUILD_DIR)/test_trig_pos
+	$<
+
+# Trigger level: sixteenths of an ADC code, saved levels, key steps.
+$(BUILD_DIR)/test_trig_level: tests/test_trig_level.c src/dsp/trig_level.c src/dsp/trig_level.h src/ui/scope_geom.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp -Isrc/drivers $< src/dsp/trig_level.c -o $@
+
+.PHONY: test-trig-level
+test-trig-level: $(BUILD_DIR)/test_trig_level
 	$<
 
 # Softkeys setting (Always / Auto-hide / Off): when the bar is up, what a press

@@ -57,7 +57,7 @@ absolute 0 V reference yet, so the strip has no Max/Min/Mean in volts.
 |--------|-----------|--------------|--------------|----------------|
 | **MOVE** | **Arrows**: what the arrow keys adjust (table below) | **Mode**: Auto -> Normal -> Single | **Cursors**: Off -> Time -> Volt -> Both | **Coupling**: DC <-> AC (the relay, read back) |
 | **SELECT** | **Measure >**: open the Measure menu | **Slope**: CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v (source and edge; a channel that is off is skipped) | **Mask**: Off -> Teach -> Stop (hold on a fail) -> On (keep testing) -> Off; pressed while teaching, cancels | **Probe**: 1X <-> 10X |
-| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open; press = 50% (the middle of the trigger source's signal) | **Readout**: Basic -> Levels -> Timing | — |
+| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open, one converter step a press and faster while held (1/8 step in Average); press = 50% (the middle of the trigger source's signal) | **Readout**: Basic -> Levels -> Timing | — |
 | **PRM** | **View**: Time -> FFT -> Split -> Waterfall -> X-Y | **< Back** | **< Back** | **< Back** |
 
 FFT, Split and Waterfall views show **Window** (FFT window function) on SELECT,

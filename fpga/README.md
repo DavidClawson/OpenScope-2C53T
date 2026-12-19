@@ -66,15 +66,16 @@ and for the fixed configuration bits we don't understand yet.
 
 ## Registers
 
-The firmware talks to the design over SPI, one register byte and one data byte.
+The firmware talks to the design over SPI, one register byte and one or two data
+bytes.
 Stock's own registers keep their meaning; the rest are ours.
 
 | Write | Meaning |
 |---|---|
 | `01 xx` | sample rate code |
 | `06 xx` | bit 0: trigger source, 0 = CH1, 1 = CH2 |
-| `08 xx` | trigger level, raw ADC code |
-| `09 xx` | bits 1..0: 0 either edge, 1 rising, 2 falling. Bits 7..4: hysteresis in ADC counts |
+| `08 cc ff` | trigger level: raw ADC code `cc`, plus bits 7..4 of `ff` in sixteenths of a code. `ff` is optional; `08 cc` alone clears the sixteenths. Only averaged samples have fractions to compare |
+| `09 xx` | bits 1..0: 0 either edge, 1 rising, 2 falling. Bits 7..4: hysteresis in ADC counts, or in eighths of a count while averaging |
 | `0A xx` | bit 0: peak detect. Bit 1: send records in time order. Bit 2: averaging. Changing bit 0 or 2 restarts the fill |
 | `0B hh ll` | trigger position: samples from the trigger to the end of the record, even, 2 to 65534, boots 512. The trigger is at index 1024 minus this; above 1024 the record starts after the trigger. Restarts the fill |
 | `0D xx` | bits 2..0: ADC clock source. Bit 3: raw capture. Bit 4: stock's ~200 ms pause |

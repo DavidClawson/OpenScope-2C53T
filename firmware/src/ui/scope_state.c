@@ -76,6 +76,7 @@ void scope_state_init(scope_state_t *s)
     s->trigger.edge   = TRIG_RISING;
     s->trigger.source = TRIG_SRC_CH1;
     s->trigger.level  = 0;
+    s->trigger.fine   = 0;
 
     /* Timebase: 50us/div */
     s->timebase_idx = 12;     /* 50us */
@@ -165,13 +166,6 @@ void scope_adjust_timebase(scope_state_t *s, int direction)
     if (idx < 0) idx = 0;
     if (idx >= TIMEBASE_COUNT) idx = TIMEBASE_COUNT - 1;
     s->timebase_idx = (uint8_t)idx;
-}
-
-void scope_adjust_trigger_level(scope_state_t *s, int direction)
-{
-    s->trigger.level += direction * 5;
-    if (s->trigger.level < -100) s->trigger.level = -100;
-    if (s->trigger.level > 100) s->trigger.level = 100;
 }
 
 void scope_toggle_running(scope_state_t *s)

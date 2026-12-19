@@ -1199,6 +1199,11 @@ bool    fpga_apply_timebase(uint8_t code);
 bool    fpga_apply_trigger_level(int level);
 uint8_t fpga_trigger_code_from_level(int level);
 uint8_t fpga_acq_trig_code_get(void);
+/* The same in 1/16 ADC codes (trig_level.h); stores it in scope_state too, but
+ * only if it was written. Stock's FPGA design gets the nearest whole code. */
+bool    fpga_apply_trigger_q4(int32_t q4);
+int32_t fpga_acq_trig_q4_get(void);
+bool    fpga_acq_fine_level(void);      /* levels between two codes mean something now */
 bool    fpga_acq_auto_wait_is_override(void);
 void     fpga_acq_pair_gap_set(uint16_t ms);
 void     fpga_acq_post_edge_set(uint16_t ms);

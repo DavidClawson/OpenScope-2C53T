@@ -21,6 +21,8 @@
 /* A config record must fit the append log's per-record limit. If someone grows
  * the struct past 1 KB this fails at compile time rather than at the first
  * save on a user's device. */
+_Static_assert(offsetof(device_config_t, scope_trigger_level) == 12,
+               "scope_trigger_fine must sit in what was padding");
 _Static_assert(sizeof(device_config_t) <= FLASH_REGION_RECORD_MAX,
                "device_config_t no longer fits an append record");
 

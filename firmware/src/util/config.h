@@ -76,6 +76,7 @@ typedef struct {
     uint8_t  scope_timebase;     /* Timebase index (0-20) */
     uint8_t  scope_trigger_mode; /* 0=auto, 1=normal, 2=single */
     uint8_t  scope_trigger_edge; /* 0=rising, 1=falling */
+    uint8_t  scope_trigger_fine; /* 1/16 ADC codes on top of the level; a former padding byte, as scope_bars_mode */
     int16_t  scope_trigger_level;
     uint8_t  scope_ch1_coupling; /* 0=DC, 1=AC, 2=GND */
     uint8_t  scope_ch2_coupling;

@@ -30,6 +30,7 @@
 #include "scope_trigger.h"
 #include "../dsp/trig_edge.h"
 #include "../dsp/trig_pos.h"
+#include "../dsp/trig_level.h"
 #include "../ui/ui.h"
 #include "../ui/scope_state.h"
 #include "../ui/scope_timebase.h"
@@ -3533,6 +3534,7 @@ static volatile uint16_t acq_auto_wait_ms = 0;
  * fpga_reconcile_trigger_after_arm() hands the register to the UI level
  * right after the arm; fpga_apply_trigger_level() is the ONLY runtime path. */
 static volatile uint8_t acq_trig_code = 0xAD;
+static volatile int32_t acq_trig_q4 = 0xAD * 16;     /* the same, in 1/16 codes (trig_level.h) */
 /* Poll start after a handover = one fill + this. Stock's bitstream holds
  * ~200 ms first, so 100 is early enough there; ours refills at once. */
 #ifndef FPGA_ACQ_POLL_MARGIN_MS
@@ -3756,8 +3758,9 @@ static bool acq_edge_filter = true;
 /* Peak detect compares every ADC sample, thousands of times more of them, so
  * rarer noise extremes count. */
 #define FPGA_HW_EDGE_HYST_PEAK 6u
-/* Averaging takes the noise well below a count, so small signals can trigger. */
-#define FPGA_HW_EDGE_HYST_AVG 1u
+/* Averaging takes the noise well below a count, so small signals can trigger.
+ * The FPGA counts this one in eighths: half a count. */
+#define FPGA_HW_EDGE_HYST_AVG 4u
 /* Record format, reg 0x0A (M67): bit 1 = time-ordered by the FPGA (`fpga
  * unrotate`), bit 0 = peak detect. 0 / -1 = stock's rotated format. */
 static volatile fpga_acquire_t acq_mode = FPGA_ACQ_PLAIN;
@@ -3884,12 +3887,7 @@ uint8_t fpga_acq_trig_code_get(void)      { return acq_trig_code; }
  * bar changed it to 192 and the measurement strip to 168. */
 uint8_t fpga_trigger_code_from_level(int level)
 {
-    if (level < -100) level = -100;
-    if (level >  100) level =  100;
-    int code = 128 + (level * 256) / SCOPE_LEVEL_SPAN;
-    if (code < 1)   code = 1;
-    if (code > 254) code = 254;
-    return (uint8_t)code;
+    return trig_level_code(trig_level_q4(level, 0));
 }
 uint16_t fpga_acq_rearm_wait_get(void)  { return acq_rearm_wait_ms; }
 bool fpga_acq_gate_get(void)          { return acq_gate_enable; }
@@ -3945,11 +3943,39 @@ bool fpga_apply_timebase(uint8_t code)
  * acquisition task would not park, in which case nothing was written. */
 bool fpga_apply_trigger_level(int level)
 {
-    uint8_t code = fpga_trigger_code_from_level(level);
+    return fpga_apply_trigger_q4(trig_level_q4(level, 0));
+}
+
+/* Reg 0x08 and the record of it; the caller owns SPI3. Our design takes the
+ * sixteenths in a third byte (M70). */
+static void trig_level_write(int32_t q4)
+{
+#if FPGA_HW_EDGE_SELECT
+    SPI3_CS_ASSERT();
+    spi3_xfer(0x08);
+    spi3_xfer((uint8_t)(q4 >> 4));
+    spi3_xfer((uint8_t)(q4 << 4));
+    SPI3_CS_DEASSERT();
+#else
+    q4 = (q4 + 8) & ~15;
+    fpga_scope_write_reg(0x08, (uint8_t)(q4 >> 4));
+#endif
+    acq_trig_q4 = q4;
+    acq_trig_code = trig_level_code(q4);
+}
+
+int32_t fpga_acq_trig_q4_get(void) { return acq_trig_q4; }
+bool    fpga_acq_fine_level(void)  { return FPGA_HW_EDGE_SELECT && acq_mode == FPGA_ACQ_AVERAGE; }
+
+bool fpga_apply_trigger_q4(int32_t q4)
+{
+    scope_state_t *ss = scope_state_get();
+    if (q4 < TRIG_LEVEL_Q4_MIN) q4 = TRIG_LEVEL_Q4_MIN;
+    if (q4 > TRIG_LEVEL_Q4_MAX) q4 = TRIG_LEVEL_Q4_MAX;
     if (!fpga_acq_pause())
         return false;
-    fpga_scope_write_reg(0x08, code);
-    acq_trig_code = code;
+    trig_level_write(q4);
+    trig_level_split(acq_trig_q4, &ss->trigger.level, &ss->trigger.fine);
     acq_reprime_req = true;
     fpga_acq_resume();
     return true;
@@ -5178,13 +5204,8 @@ uint8_t fpga_trigger_reconcile_code(void) { return fpga_trig_reconcile_code; }
 void fpga_reconcile_trigger_after_arm(void)
 {
     scope_state_t *ss = scope_state_get();
-    uint8_t code = fpga_trigger_code_from_level(ss->trigger.level);
-    SPI3_CS_ASSERT();
-    spi3_xfer(0x08);
-    spi3_xfer(code);
-    SPI3_CS_DEASSERT();
-    acq_trig_code = code;
-    fpga_trig_reconcile_code = code;
+    trig_level_write(trig_level_q4(ss->trigger.level, ss->trigger.fine));
+    fpga_trig_reconcile_code = acq_trig_code;
     /* And the source, which the arm burst leaves at 0x00 (CH1). */
     const uint8_t src = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
     SPI3_CS_ASSERT();

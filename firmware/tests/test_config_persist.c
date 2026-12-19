@@ -1182,6 +1182,7 @@ static void test_capture_apply_round_trip_is_symmetric(void)
     ss->trigger.edge = TRIG_FALLING;
     ss->trigger.source = TRIG_SRC_CH2;
     ss->trigger.level = 42;
+    ss->trigger.fine = 13;
     theme_set(THEME_HIGH_CONTRAST);
     math_enabled = true;
     math_op = MATH_SUB;
@@ -1210,6 +1211,7 @@ static void test_capture_apply_round_trip_is_symmetric(void)
     CHECK(ss->trigger.edge == TRIG_FALLING, "trigger edge lost");
     CHECK(ss->trigger.source == TRIG_SRC_CH2, "trigger source lost");
     CHECK(ss->trigger.level == 42, "trigger level lost");
+    CHECK(ss->trigger.fine == 13, "trigger level sixteenths lost");
     CHECK(theme_get_id() == THEME_HIGH_CONTRAST, "theme lost");
     CHECK(math_enabled && math_op == MATH_SUB, "math settings lost");
     CHECK(meter_submode == 7, "meter submode lost");

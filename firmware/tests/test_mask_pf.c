@@ -41,7 +41,7 @@ static mask_pf_cond_t cond0(void)
     memset(&c, 0, sizeof(c));
     c.range[0] = 5; c.range[1] = 5;
     c.timebase = 0x10;
-    c.trig_code = 128;
+    c.trig_q4 = 128 * 16;
     return c;
 }
 
@@ -311,7 +311,7 @@ int main(void)
     CHECK(rr.reason == MASK_PF_R_SETTINGS && rr.cond_diff == MASK_PF_C_TIMEBASE,
           "timebase change: reason %d diff 0x%02x", rr.reason, rr.cond_diff);
     fr = frame_of(good, good_gen);
-    fr.cond.trig_code = 140;
+    fr.cond.trig_q4 = 128 * 16 + 1;
     CHECK(mask_pf_frame(&M, &fr).cond_diff == MASK_PF_C_TRIG_LEVEL, "level change");
     fr = frame_of(good, good_gen);
     fr.cond.peak = 1;                      /* min/max pairs against a normal mask */
