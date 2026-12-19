@@ -241,10 +241,22 @@ static const scope_tb_tier_t tier_by_code[SCOPE_TIMEBASE_CODE_COUNT] = {
     SCOPE_TB_MEASURED,
 };
 
+/* Our own FPGA design (../fpga/, M71/M72) keeps the ladder above except code
+ * 0x05: its 125 MHz clock divides to 62.5 MS/s, not stock's 50. All 21 were
+ * measured with it on 2026-12-19 (scripts/speed_bench.py), and
+ * scripts/test_ownfpga_rates.py holds this to the RTL. */
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+#define OWN_FPGA 1
+#else
+#define OWN_FPGA 0
+#endif
+
 float scope_timebase_sample_rate(uint8_t code)
 {
     if (code >= SCOPE_TIMEBASE_CODE_COUNT)
         return 0.0f;
+    if (OWN_FPGA && code == 0x05u)
+        return 62500000.0f;
     return sample_rate[code];
 }
 

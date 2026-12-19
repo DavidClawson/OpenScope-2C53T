@@ -25,7 +25,7 @@ index dccd34b..372e946 100644
                          padding = 0
                          compress_padding = 8
 diff --git a/apycula/chipdb.py b/apycula/chipdb.py
-index 17aee0c..5fd696d 100644
+index 17aee0c..c351dc0 100644
 --- a/apycula/chipdb.py
 +++ b/apycula/chipdb.py
 @@ -470,6 +470,20 @@ def create_default_pips(tiles):
@@ -129,7 +129,19 @@ index 17aee0c..5fd696d 100644
                              if w_src in _pll_loc[device]:
                                  db.nodes.setdefault(w_src, ("PLL_O", set()))[1].add((row, col, w_src))
  
-@@ -2474,6 +2520,18 @@ def fse_iologic(device, fse, ttyp):
+@@ -2331,6 +2377,11 @@ def fse_create_pll_clock_aliases(db, device):
+ # would allow placing IOLOGIC there.
+ def fse_iologic(device, fse, ttyp):
+     bels = {}
++    # GW1N-2 does have one at IOR1A: FNIRSI's 2C53T design clocks a converter
++    # through it (an ODDR).
++    if device == 'GW1N-2' and ttyp == 51:
++        bels['IOLOGICA'] = Bel()
++        return bels
+     # some iocells nave no iologic
+     if ttyp in {48, 49, 50, 51}:
+         return bels
+@@ -2474,6 +2525,18 @@ def fse_iologic(device, fse, ttyp):
  _clock_data = {
          'GW1N-1':  { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 11, 2, 3)}},
          'GW1NZ-1': { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 11, 2, 3)}},
@@ -148,7 +160,7 @@ index 17aee0c..5fd696d 100644
          'GW1NS-2': { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 15, 2, 3)}},
          'GW1N-4':  { 'tap_start': [[2, 1, 0, 3], [3, 2, 1, 0]], 'quads': {(10, 0, 20, 2, 3)}},
          'GW1NS-4': { 'tap_start': [[2, 1, 0, 3], [3, 2, 1, 0]], 'quads': {(10, 0, 20, 2, 3)}},
-@@ -2967,6 +3025,30 @@ _segment_data = {
+@@ -2967,6 +3030,30 @@ _segment_data = {
                       'bottom_gate_wires': [[('A6', 'A7')], [('B6', 'B7')]],
                       'reserved_wires': {(0, 17, 'A6'), (0, 18, 'A6'), (0, 17, 'A7'), (0, 18, 'A7'),
                                          (0, 17, 'B6'), (0, 18, 'B6'), (0, 17, 'B7'), (0, 18, 'B7')}},
@@ -179,7 +191,7 @@ index 17aee0c..5fd696d 100644
          'GW1N-4':  { 'tap_start':  [2, 1, 0, 3], 'rows': [(0, 19)],
                       'top_wires': [('LT02', 'LT13')], 'bottom_wires': [('LT02', 'LT13')],
                       'top_gate_wires':    [[('A6', 'A7')], [('B6', 'B7')]],
-@@ -3299,6 +3381,10 @@ _osc_ports = {('OSCZ', 'GW1NZ-1'): ({}, {'OSCOUT' : (0, 5, 'OF3'), 'OSCEN': (0,
+@@ -3299,6 +3386,10 @@ _osc_ports = {('OSCZ', 'GW1NZ-1'): ({}, {'OSCOUT' : (0, 5, 'OF3'), 'OSCEN': (0,
                ('OSC',  'GW2A-18'):  ({'OSCOUT': 'Q4'}, {}),
                ('OSC',  'GW2A-18C'):  ({'OSCOUT': 'Q4'}, {}),
                ('OSCA', 'GW5A-25A'):  ({}, {'OSCOUT': (19, 91, 'MPLL3CLKIN2'), 'OSCEN': (19, 90, 'SEL4')}),
@@ -190,7 +202,7 @@ index 17aee0c..5fd696d 100644
                }
  
  # from logic to global clocks. An interesting piece of dat['CmuxIns'], it was
-@@ -3452,6 +3538,13 @@ def fse_create_gsr(dev, device):
+@@ -3452,6 +3543,13 @@ def fse_create_gsr(dev, device):
      elif device in {'GW5AST-138C'}:
          row, col = (108, 165)
          wire = 'D7'
@@ -204,7 +216,7 @@ index 17aee0c..5fd696d 100644
      dev.extra_func.setdefault((row, col), {}).update(
          {'gsr': {'wire': wire}})
  
-@@ -3981,6 +4074,8 @@ def from_fse(device, fse, dat: Datfile):
+@@ -3981,6 +4079,8 @@ def from_fse(device, fse, dat: Datfile):
      if device not in {'GW5A-25A', 'GW5AST-138C'}:
          create_vcc_pips(dev, tiles)
      create_default_pips(tiles)
@@ -213,7 +225,7 @@ index 17aee0c..5fd696d 100644
  
      fse_create_diff_types(dev, device)
      fse_create_hclk_nodes(dev, device, fse, dat)
-@@ -4070,7 +4165,7 @@ def add_attr_val(dev, logic_table, attrs, attr, val):
+@@ -4070,7 +4170,7 @@ def add_attr_val(dev, logic_table, attrs, attr, val):
          attrs.add(attrval)
  
  def get_pins(device):
@@ -222,7 +234,7 @@ index 17aee0c..5fd696d 100644
          raise Exception(f"unsupported device {device}")
      pkgs = pindef.all_packages(device)
      res = {}
-@@ -4172,10 +4267,19 @@ def json_pinout(device):
+@@ -4172,10 +4272,19 @@ def json_pinout(device):
          return (res, {
              "GW5AST-138C": pins,
          }, res_bank_pins)
@@ -243,7 +255,7 @@ index 17aee0c..5fd696d 100644
                 (6, 'DRSTN'), (7, 'ADCREQI'), (8, 'MDRP_CLK'), (10, 'MDRP_WDATA0'), (11, 'MDRP_WDATA1'),
                 (12, 'MDRP_WDATA2'), (13, 'MDRP_WDATA3'), (14, 'MDRP_WDATA4'), (15, 'MDRP_WDATA5'),
                 (16, 'MDRP_WDATA6'), (17, 'MDRP_WDATA7'), (18, 'MDRP_A_INC'), (20, 'MDRP_OPCODE0'),
-@@ -5614,7 +5718,36 @@ def dat_portmap(dat, dev, device):
+@@ -5614,7 +5723,36 @@ def dat_portmap(dat, dev, device):
                          # two mirrored PLLs
                          if col > dat.grid.center_x - 1:
                              offx = -1
@@ -280,7 +292,7 @@ index 17aee0c..5fd696d 100644
                          wire = wnames.wirenames[dat.portmap['PllIn'][idx]]
                          off = dat.portmap['PllInDlt'][idx] * offx
                          if device in {'GW1NS-2'}:
-@@ -5632,6 +5765,8 @@ def dat_portmap(dat, dev, device):
+@@ -5632,6 +5770,8 @@ def dat_portmap(dat, dev, device):
                              dev.nodes.setdefault(f'X{col}Y{row}/rPLL{nam}{wire}', ("PLL_I", {(row, col, f'rPLL{nam}{wire}')}))[1].add((row, col + off, wire))
  
                      for idx, nam in _pll_outputs:

@@ -631,12 +631,17 @@ test-remote-proto: $(BUILD_DIR)/test_remote_proto test-esp-comm
 $(BUILD_DIR)/test_scope_timebase: tests/test_scope_timebase.c src/ui/scope_timebase.c src/ui/scope_timebase.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_timebase.c -lm -o $@
 
+# The same table as the firmware for our own FPGA design has it.
+$(BUILD_DIR)/test_scope_timebase_own: tests/test_scope_timebase.c src/ui/scope_timebase.c src/ui/scope_timebase.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -DFPGA_HW_EDGE_SELECT=1 -Isrc/ui $< src/ui/scope_timebase.c -lm -o $@
+
 # Horizontal calibration. Guards the same failure shape as the vertical table,
 # plus one specific to this axis: code 0x08 has had THREE published sample
 # rates and all three were fitted to an incoherent record, so the test fails
 # the build if any of them is re-entered.
-test-scope-timebase: $(BUILD_DIR)/test_scope_timebase
-	$<
+test-scope-timebase: $(BUILD_DIR)/test_scope_timebase $(BUILD_DIR)/test_scope_timebase_own
+	$(BUILD_DIR)/test_scope_timebase
+	$(BUILD_DIR)/test_scope_timebase_own
 
 $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c src/ui/scope_cursor.h \
                                 src/ui/scope_cal.c src/ui/scope_timebase.c | $(BUILD_DIR)

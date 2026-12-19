@@ -45,6 +45,22 @@
 //     fraction (0 in the other formats); read 14/15 before the 05, which ends
 //     the handover. The trigger compares the averaged samples.
 //   * A timebase change restarts the fill (M69): no record mixes two rates.
+//   * Rates (M71). The engine below takes every converter reading at 12.5 MS/s
+//     and gives codes 07 and 09..14 (12.5 MS/s .. 500 S/s). Averaging needs an
+//     interval of 25 readings, so it starts at 0B (500 kS/s); above that the
+//     samples are plain ones and 14/15 read 0.
+//   * Fast engine (M72), codes 00..06 and 08: module fastcap, its own clock
+//     (the PLL's CLKOUTD, which also clocks the converters in stock) and its own
+//     two block RAMs. CLKOUTD3 is 62.5 MHz, measured on the bench 2026-12-18:
+//     stock records on both of its edges.
+//     125, 62.5 (05), 25 (06) and 5 MS/s (08). No peak detect or averaging.
+//     "0F xx" (boots 03): bit 0 / 1 = take CH1 / CH2 on the falling clock edge.
+//     Both channels are clean there and neither is on the rising edge (bench, 2026-12-19).
+//     The converters run in antiphase, as in stock: in phase at 125 MHz CH1's
+//     returns garbage whatever its input (bench, 2026-12-18).
+//     Simple steps only: counters of 3 bits with registered carries, compares
+//     over 3 clocks. With ordinary ones (3.4 ns according to nextpnr) single
+//     bits of the pre-trigger count came out wrong on the chip at 8 ns.
 //   * Source (M66), "06 xx" bit 0: 0 = CH1, 1 = CH2 (stock's register).
 //   * Raw mode ("0D" bit 3) keeps cap2's linear records: waddr restarts at 0
 //     and the trigger fires on the first armed sample.
@@ -123,11 +139,9 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     output wire       adc_clk,
     input  wire [7:0] adc_d,
     input  wire [7:0] adc2_d,                    // M63d: right-edge bus, order unknown
-    // M63f: stock drives IOR1A (pin 36) as an output (R1C20_OBUF_A, input
-    // undriven in the unpacked netlist, so some fixed level) and reads IOR1B
-    // and IOB7B. Candidate ADC/front-end control. "0C xx": bit1 = drive,
-    // bit0 = level; boots undriven.
-    inout  wire       ior1a,
+    // Converter clocks: adc_clk (IOL5B) is CH2's, ior1a (IOR1A) is CH1's.
+    // Measured 2026-12-18: hold one still and only its channel stops.
+    output wire       ior1a,
     input  wire       ior1b,
     input  wire       iob7b
 );
@@ -168,23 +182,17 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     reg       src;                                // M66: "06 xx" bit 0
     reg [2:0] reg0a;                              // M67: {M69 average, time order, peak detect}
     initial reg0a = 3'd0;
+    reg        fast;                              // M72: the fast engine's codes
+    reg [1:0]  reg0f;
+    initial begin fast = 1'b0; reg0f = 2'b11; end
+    wire       f_full, f_hit, f_armed;
+    wire [9:0] f_waddr;
+    wire [7:0] f_rd1, f_rd2;
     reg [15:1] npost;                             // M68: "0B hh ll", bit 0 is always 0
     reg        pos_tog;                           // toggles with every write of it
     initial begin npost = 15'd256; pos_tog = 1'b0; end
     initial begin mode = 4'd0; holden = 1'b0; reg09 = 8'h00; src = 1'b0; end
-    // M63f: IOR1A {drive, level}. M64h: bit 2 = drive IOR1A with the INVERSE
-    // of the ADC clock. Stock makes IOR1A an ODDR (D0=0, D1=1) on CLKOUTD, the
-    // same clock as the IOL5B ODDR (D0=1, D1=0): an antiphase converter clock,
-    // presumably the AD9288's second encode input. apicula has no IOLOGIC bel
-    // at (0,19), so this forwards it through the fabric instead.
-    reg [2:0] ctl0c;
-`ifdef IOR1A_CLK_DEFAULT
-    initial ctl0c = 3'b100;
-`else
-    initial ctl0c = 3'd0;
-`endif
-    reg  adc_mux;
-    assign ior1a = ctl0c[2] ? ~adc_mux : ctl0c[1] ? ctl0c[0] : 1'bz;
+    wire clkout, clkoutp, clkoutd, clkoutd3, lock;
     reg [6:0] frames;
     reg       full_s1, full_s2, fvalid, rd_tog, drdy;
     reg       ack_tog, ack_s1, ack_s2;               // M65: refill acknowledged (osc -> sclk)
@@ -222,7 +230,10 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
             if ({sr, si} == 8'h04) frames <= frames + 7'd1;
         end
         if (!csn && cnt == 16'd15 && op == 8'h01)
-            reg01 <= {sr, si};                    // timebase write "01 xx"
+begin reg01 <= {sr, si};              // timebase write "01 xx"
+                  fast  <= {sr, si} < 8'h07 || {sr, si} == 8'h08; end
+        if (!csn && cnt == 16'd15 && op == 8'h0F)
+            reg0f <= {sr[0], si};
         // M65: trigger level "08 cc"; M70: "08 cc ff". Between the two bytes the
         // osc domain sees cc.0, for one SPI byte.
         if (!csn && cnt == 16'd15 && op == 8'h08) begin
@@ -247,9 +258,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
         end
         // M67: start address. waddr is frozen while a record is held (fvalid)
         if (!csn && cnt == 16'd8)
-            base3 <= (fvalid && reg0a[1]) ? waddr - 10'd3 : 10'h3FD;
-        if (!csn && cnt == 16'd15 && op == 8'h0C)
-            ctl0c <= {sr[1:0], si};
+            base3 <= (fvalid && reg0a[1]) ? (fast ? f_waddr : waddr) - 10'd3 : 10'h3FD;
         if (!csn && cnt == 16'd15 && op == 8'h0D)
             {holden, mode} <= {sr[3:0], si};      // low 5 bits of "0D xx"
         if (!csn && cnt == 16'd0)
@@ -267,13 +276,13 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     // that 1024 x 8 left empty.
     reg  [15:0] mem [0:1023];
     reg  [15:0] rd1;
-    wire [7:0]  rdata  = op[4] ? rd1[7:0] : rd1[15:8];
+    wire [7:0]  rdata  = fast ? (op[4] ? 8'h00 : f_rd1) : op[4] ? rd1[7:0] : rd1[15:8];
     wire [15:0] c2    = cnt + 16'd2;
     wire [9:0]  raddr = c2[12:3] + base3;       // base3 = start - 3
     always @(posedge sclk) rd1 <= mem[raddr];
     reg  [15:0] mem2 [0:1023];
     reg  [15:0] rd2;
-    wire [7:0]  rdata2 = op[4] ? rd2[7:0] : rd2[15:8];
+    wire [7:0]  rdata2 = fast ? (op[4] ? 8'h00 : f_rd2) : op[4] ? rd2[7:0] : rd2[15:8];
     always @(posedge sclk) rd2 <= mem2[raddr];
 
     wire [15:0] j    = cnt + 16'd1;
@@ -293,7 +302,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
                  13'd9:   diag_q <= d_r;
                  13'd10:  diag_q <= d2_r;
                  13'd11:  diag_q <= fills;
-                 13'd12:  diag_q <= {iob7b, ior1b, ior1a, reg0a[1:0], ctl0c};
+                 13'd12:  diag_q <= {iob7b, ior1b, 1'b0, reg0a[1:0], 3'd0};
                  13'd13:  diag_q <= {lock_s, lock_lost, win};
                  13'd14:  diag_q <= f_out[15:8];
                  13'd15:  diag_q <= f_out[7:0];
@@ -310,6 +319,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
                  13'd26:  diag_q <= {5'b10000, reg0a};
                  13'd27:  diag_q <= reg08;
                  13'd28:  diag_q <= {reg08f, 4'd0};
+                 13'd29:  diag_q <= {1'b1, f_armed, f_hit, f_full, fast, 1'b0, reg0f};
                  default: diag_q <= 8'h80;
     endcase
     always @* begin
@@ -354,35 +364,45 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     always @(posedge osc) begin
         m1 <= mode; m2 <= m1;
         ph <= phn;
-        adc_q <= (m2[2:0] == 3'd0) ? phn[0] : (m2[2:0] == 3'd1) ? phn[1] : (m2[2:0] == 3'd3);
+        adc_q <= phn[0];
     end
-    // ADC clock: fabric divider (0-3) or a PLL output (4-7). The select is the
-    // SCLK-domain register, quasi-static; a glitch when it changes is harmless.
-    wire clkout, clkoutp, clkoutd, clkoutd3, lock;
-    always @* case (mode[2:0])
-        3'd4:    adc_mux = clkoutd;
-        3'd5:    adc_mux = clkoutd3;
-        3'd6:    adc_mux = clkout;
-        3'd7:    adc_mux = clkoutp;
-        default: adc_mux = adc_q;
-    endcase
-`ifdef ADC_ODDR
-    // M64e: stock's exact forwarding: IOL5B ODDR (D0=1, D1=0) clocked by
-    // CLKOUTD (TRPLL0CLK2 -> SPINE21 -> GB50 in stock). "0D" bits 2..0 no
-    // longer select the ADC clock in this build.
+    // M73: both converter clocks leave through the output register beside their
+    // pin, as stock's do, in antiphase (in phase, CH1 reads wrong). Sent through
+    // ordinary logic at 125 MHz the pulse lost its shape on the way and CH2
+    // gave wrong codes. The registers run on CLKOUTD, so the slow engine's
+    // 12.5 MHz is counted out there: in step with adc_q to within a clock, and
+    // moved only when it is further off, so the two never jitter. It rises
+    // about when adc_q does; the bus is read half a period later.
+    // "0D" bits 2..0: 0 = 12.5 MHz, 3 = held high, 4 = 125 MHz always.
+    reg  [2:0] qs, md1, md2;
+    reg  [3:0] ec;
+    reg        fs1, fs2, enc, hi_p, lo_p, hi_n, lo_n;
+    initial begin qs = 3'd0; ec = 4'd0; enc = 1'b0; fs1 = 1'b0; fs2 = 1'b0; md1 = 3'd0; md2 = 3'd0;
+                  hi_p = 1'b0; lo_p = 1'b0; hi_n = 1'b1; lo_n = 1'b1; end
+    wire full_rate = fs2 || md2 == 3'd4;
+    always @(posedge clkoutd) begin
+        qs  <= {qs[1:0], adc_q};
+        ec  <= (qs[1] && !qs[2] && ec > 4'd1 && ec != 4'd9) ? 4'd1 : ec == 4'd9 ? 4'd0 : ec + 4'd1;
+        enc <= ec > 4'd5 || ec == 4'd0;
+        fs1 <= fast; fs2 <= fs1; md1 <= m1[2:0]; md2 <= md1;
+        hi_p <=  (full_rate || enc || md2 == 3'd3); lo_p <=  (!full_rate && (enc || md2 == 3'd3));
+        hi_n <= !(full_rate || enc || md2 == 3'd3); lo_n <= !(!full_rate && (enc || md2 == 3'd3));
+    end
 `ifdef SIM_BEHAV
-    assign adc_clk = clkoutd;
+    reg oh_p, ol_p, oh_n, ol_n, nofast;           // +nofast stops CLKOUTD
+    initial begin nofast = $test$plusargs("nofast"); oh_p = 0; ol_p = 0; oh_n = 0; ol_n = 0; end
+    always @(posedge clkoutd) begin oh_p <= hi_p; ol_p <= lo_p; oh_n <= hi_n; ol_n <= lo_n; end
+    assign adc_clk = nofast ?  adc_q : clkoutd ? oh_p : ol_p;
+    assign ior1a   = nofast ? !adc_q : clkoutd ? oh_n : ol_n;
 `else
-    ODDR u_adc_oddr (.D0(1'b1), .D1(1'b0), .TX(1'b0), .CLK(clkoutd), .Q0(adc_clk), .Q1());
-`endif
-`else
-    assign adc_clk = adc_mux;
+    ODDR u_enc2 (.D0(hi_p), .D1(lo_p), .TX(1'b0), .CLK(clkoutd), .Q0(adc_clk), .Q1());
+    ODDR u_enc1 (.D0(hi_n), .D1(lo_n), .TX(1'b0), .CLK(clkoutd), .Q0(ior1a), .Q1());
 `endif
     wire raw  = m2[3];
     reg        he1, he2, holding;                 // M65d
     reg [22:0] hcnt;
     initial begin he1 = 1'b0; he2 = 1'b0; holding = 1'b0; hcnt = 23'd0; end
-    wire s_en = raw ? 1'b1 : (m2[2:0] == 3'd1) ? (ph == 2'd3) : ph[0];
+    wire s_en = raw || ph[0];
 
     always @(posedge osc) if (s_en) begin d_r <= adc_d; d2_r <= adc2; end
 
@@ -396,7 +416,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     // buffer is raw - 28, so the trigger lands at code - 28 THERE.
     wire [11:0] lvl  = lv2;
     reg        tog1, tog2, tog3;
-    reg [13:0] div;
+    reg [14:0] div;
     reg        we;
     reg [7:0]  wdata, wdata2;
     reg [7:0]  wfr, wfr2;                         // M69: their fractions
@@ -404,6 +424,8 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     reg [7:0]  eg1, eg2;
     reg [11:0] lo, hi;
     reg        src1, src2, qlo, qhi, pv;
+    reg        lv_tog;
+    initial lv_tog = 1'b0;
     initial begin eg1 = 8'h00; eg2 = 8'h00; lo = 12'hAD0; hi = 12'hAD0; src1 = 1'b0; src2 = 1'b0;
                   qlo = 1'b0; qhi = 1'b0; pv = 1'b0; end
     // M67 peak detect: d2_r / d_r are the previous ADC sample (one s_en old)
@@ -426,20 +448,26 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
                                             (pv && ((prev1 < lvl) != lt));
     initial begin
         tb1 = 8'h10; tb2 = 8'h10; tog1 = 1'b0; tog2 = 1'b0; tog3 = 1'b0;
-        div = 14'd0; waddr = 10'd0; we = 1'b0; full_r = 1'b0; wdata = 8'h00;
+        div = 15'd0; waddr = 10'd0; we = 1'b0; full_r = 1'b0; wdata = 8'h00;
     end
-    // M64i: `dec` is per osc cycle (25 MS/s); since cap2 a sample is taken
-    // once per ADC clock (s_en), i.e. 12.5 MS/s, or 6.25 MS/s at osc/4. Scale
-    // the divider so the record rate matches the timebase label.
-    reg [13:0] dec;
-    wire [13:0] dec_eff = raw ? 14'd1 : (m2[2:0] == 3'd1) ? (dec >> 2) : (dec >> 1);
-    always @* if (raw) dec = 14'd1; else case (tb2)
-        8'h0D:   dec = 14'd200;
-        8'h0E:   dec = 14'd500;
-        8'h0F:   dec = 14'd1000;
-        8'h11:   dec = 14'd5000;
-        8'h12:   dec = 14'd10000;
-        default: dec = 14'd2000;
+    // M71: converter readings per sample, less one. They come at 12.5 MS/s, or
+    // 6.25 MS/s with the osc/4 converter clock.
+    reg  [14:0] dtab;
+    wire [14:0] dlast = raw ? 15'd0 : (m2[2:0] == 3'd1) ? (dtab >> 1) : dtab;
+    always @* case (tb2)
+        8'h07:   dtab = 15'd0;                    // 12.5 MS/s
+        8'h09:   dtab = 15'd4;                    //  2.5 MS/s
+        8'h0A:   dtab = 15'd9;                    // 1.25 MS/s
+        8'h0B:   dtab = 15'd24;                   //  500 kS/s
+        8'h0C:   dtab = 15'd49;                   //  250 kS/s
+        8'h0D:   dtab = 15'd99;                   //  125 kS/s
+        8'h0E:   dtab = 15'd249;                  //   50 kS/s
+        8'h0F:   dtab = 15'd499;                  //   25 kS/s
+        8'h11:   dtab = 15'd2499;                 //    5 kS/s
+        8'h12:   dtab = 15'd4999;                 //  2.5 kS/s
+        8'h13:   dtab = 15'd9999;                 // 1.25 kS/s
+        8'h14:   dtab = 15'd24999;                //  500  S/s
+        default: dtab = 15'd999;                  // 12.5 kS/s
     endcase
 
     // M69 averaging. Sum the first 2^k samples of the interval, then shift left
@@ -447,20 +475,24 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     // 20 bits. The adder's carry into the upper half waits for the osc cycle
     // between two samples: 8 + 12 bits instead of a 20-bit ripple.
     reg         av;                               // averaging in force
-    reg  [13:0] nsum;                             // ones above the 2^k range
-    reg  [2:0]  nsh, shl;
+    reg  [14:0] nsum;                             // ones above the 2^k range
+    reg  [3:0]  nsh, shl;
+    wire        avok = tb2 >= 8'h0B;              // M71: enough readings to average
     reg  [7:0]  alo1, alo2;
     reg         acy1, acy2;
     reg  [11:0] ahi1, ahi2;
-    initial begin av = 1'b0; shl = 3'd0; alo1 = 8'd0; alo2 = 8'd0; acy1 = 1'b0; acy2 = 1'b0;
+    initial begin av = 1'b0; shl = 4'd0; alo1 = 8'd0; alo2 = 8'd0; acy1 = 1'b0; acy2 = 1'b0;
                   ahi1 = 12'd0; ahi2 = 12'd0; wfr = 8'd0; wfr2 = 8'd0; end
     always @* case (tb2)
-        8'h0D:   begin nsum = 14'h3FC0; nsh = 3'd6; end      //   64 of  100
-        8'h0E:   begin nsum = 14'h3F80; nsh = 3'd5; end      //  128 of  250
-        8'h0F:   begin nsum = 14'h3F00; nsh = 3'd4; end      //  256 of  500
-        8'h11:   begin nsum = 14'h3800; nsh = 3'd1; end      // 2048 of 2500
-        8'h12:   begin nsum = 14'h3000; nsh = 3'd0; end      // 4096 of 5000
-        default: begin nsum = 14'h3E00; nsh = 3'd3; end      //  512 of 1000
+        8'h0B:   begin nsum = 15'h7FF0; nsh = 4'd8; end      //   16 of   25
+        8'h0C:   begin nsum = 15'h7FE0; nsh = 4'd7; end      //   32 of   50
+        8'h0D:   begin nsum = 15'h7FC0; nsh = 4'd6; end      //   64 of  100
+        8'h0E:   begin nsum = 15'h7F80; nsh = 4'd5; end      //  128 of  250
+        8'h0F:   begin nsum = 15'h7F00; nsh = 4'd4; end      //  256 of  500
+        8'h11:   begin nsum = 15'h7800; nsh = 4'd1; end      // 2048 of 2500
+        8'h12, 8'h13, 8'h14:
+                 begin nsum = 15'h7000; nsh = 4'd0; end      // 4096 of 5000 .. 25000
+        default: begin nsum = 15'h7E00; nsh = 4'd3; end      //  512 of 1000
     endcase
     wire        summing = ~|(div & nsum);
     wire [11:0] hyst = av ? {7'd0, eg2[7:4], 1'b0} : {4'd0, eg2[7:4], 4'd0};
@@ -485,7 +517,8 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
         lo   <= (lv2 > hyst) ? lv2 - hyst : 12'h010;
         hi   <= (lv2 > 12'hFF0 - hyst) ? 12'hFF0 : lv2 + hyst;
         // osc/4 (a diagnostic ADC clock) halves the samples per interval: no averaging
-        av   <= fm2[2] && !fm2[0] && !raw && m2[2:0] != 3'd1;
+        av   <= fm2[2] && !fm2[0] && !raw && m2[2:0] != 3'd1 && avok;
+        if (lv1 != lv2 || src1 != src2) lv_tog <= ~lv_tog;        // M72: restarts the fast fill
         we   <= 1'b0;
         if (!s_en) begin
             ahi1 <= ahi1 + {11'd0, acy1}; acy1 <= 1'b0;
@@ -496,7 +529,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
             alo1 <= 8'd0; ahi1 <= 12'd0; acy1 <= 1'b0; shl <= nsh;
             alo2 <= 8'd0; ahi2 <= 12'd0; acy2 <= 1'b0;
             holding <= he2 && !raw; hcnt <= 23'd0;
-            full_r <= 1'b0; div <= 14'd0; ack_tog <= tog2;
+            full_r <= 1'b0; div <= 15'd0; ack_tog <= tog2;
             if (raw) waddr <= 10'd0;              // M65: ring continues (stock); raw stays linear
             pre <= 10'd0; post <= 16'd0; armed <= 1'b0; hit <= 1'b0;
             qlo <= 1'b0; qhi <= 1'b0; pv <= 1'b0;
@@ -537,18 +570,18 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
                 if (summing) begin
                     {acy1, alo1} <= {1'b0, alo1} + {1'b0, d2_r};
                     {acy2, alo2} <= {1'b0, alo2} + {1'b0, d_r};
-                end else if (shl != 3'd0) begin
+                end else if (shl != 4'd0) begin
                     {ahi1, alo1} <= {ahi1[10:0], alo1, 1'b0};
                     {ahi2, alo2} <= {ahi2[10:0], alo2, 1'b0};
-                    shl <= shl - 3'd1;
+                    shl <= shl - 4'd1;
                 end
-                if (div >= dec_eff - 14'd1) begin
+                if (div >= dlast) begin
                     alo1 <= 8'd0; ahi1 <= 12'd0; acy1 <= 1'b0; shl <= nsh;
                     alo2 <= 8'd0; ahi2 <= 12'd0; acy2 <= 1'b0;
                     wfr  <= av ? {ahi1[3:0], alo1[7:4]} : 8'd0;
                     wfr2 <= av ? {ahi2[3:0], alo2[7:4]} : 8'd0;
                     // M64i: CH1 is the RIGHT bus (IOR1A-clocked), CH2 the left
-                    div <= 14'd0; we <= 1'b1; wdata <= adc2;
+                    div <= 15'd0; we <= 1'b1; wdata <= adc2;
                     wdata2 <= raw ? {adc_q, ph, m2[2:0], 2'b00} : adc_d;
                     if (pk && !waddr[0]) begin       // window ends: min now, max next
                         wdata <= mn1n; wdata2 <= mn2n; hx1 <= mx1n; hx2 <= mx2n;
@@ -559,13 +592,20 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
                         wdata <= ahi1[11:4]; wdata2 <= ahi2[11:4];
                     end
                 end else
-                    div <= div + 14'd1;
+                    div <= div + 15'd1;
             end
         end
     end
     always @(posedge osc) if (we) mem[waddr] <= {wdata, wfr};
     always @(posedge osc) if (we) mem2[waddr] <= {wdata2, wfr2};
-    assign full = full_r;
+    assign full = fast ? f_full : full_r;
+
+    fastcap u_fast (
+        .clk(clkoutd), .run(fast), .code(reg01[3:0]), .nn({npost, 1'b0}), .edge_sel(reg09[1:0]),
+        .src(src), .lvl(lv2), .lo(lo), .hi(hi), .chg(lv_tog), .pos(pos_tog), .rd(rd_tog),
+        .adc1(adc2), .adc2(adc_d), .neg(reg0f),
+        .full(f_full), .hit(f_hit), .armed(f_armed), .waddr(f_waddr),
+        .rclk(sclk), .raddr(raddr), .q1(f_rd1), .q2(f_rd2));
 
     // ======================= PLL + frequency counters =======================
     // Stock's rPLL. The parameters below only satisfy yosys' generic rPLL
@@ -619,6 +659,209 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
             c_outd3 <= c_outd3 + e3; c_osc <= c_osc + e4;
         end
     end
+endmodule
+
+// M72: the fast recorder. Every clock takes one reading of both buses; one in
+// 1, 2, 5 or 25 is kept. The trigger compares a kept sample three samples after
+// it was taken, so the counters below start three early. Ring buffer, record
+// format and handover are the slow engine's, which also acknowledges the
+// handover for both: it restarts on every one, and later than this does.
+module fastcap (
+    input  wire        clk, run,
+    input  wire [3:0]  code,
+    input  wire [15:0] nn,                        // samples from the trigger to the end
+    input  wire [1:0]  edge_sel,
+    input  wire        src,
+    input  wire [11:0] lvl, lo, hi,               // 8.4, from the osc domain, quasi-static
+    input  wire        chg, pos, rd,              // toggles: each restarts the fill
+    input  wire [7:0]  adc1, adc2,
+    input  wire [1:0]  neg,
+    output reg         full, hit, armed,
+    output reg  [9:0]  waddr,
+    input  wire        rclk,
+    input  wire [9:0]  raddr,
+    output reg  [7:0]  q1, q2
+);
+    // Both clock edges of both buses; `neg` picks the one in the middle of the
+    // converter's valid window, which only the bench can tell.
+    wire [7:0] p1, p2, n1, n2;
+    reg [7:0] p1r, p2r, a1, a2;
+    reg [1:0] ng1, ng2;
+    // The first registers sit in the tile beside their pads: placed freely they
+    // ended up 3 to 19 tiles away, so one bus's bits arrived ns apart, of 8.
+    pad2 #("X18Y1",  0) u_a7 (.clk(clk), .d(adc1[7]), .p(p1[7]), .n(n1[7]));
+    pad2 #("X18Y2",  0) u_a6 (.clk(clk), .d(adc1[6]), .p(p1[6]), .n(n1[6]));
+    pad2 #("X18Y2",  1) u_a5 (.clk(clk), .d(adc1[5]), .p(p1[5]), .n(n1[5]));
+    pad2 #("X18Y4",  0) u_a4 (.clk(clk), .d(adc1[4]), .p(p1[4]), .n(n1[4]));
+    pad2 #("X18Y4",  1) u_a3 (.clk(clk), .d(adc1[3]), .p(p1[3]), .n(n1[3]));
+    pad2 #("X18Y10", 0) u_a2 (.clk(clk), .d(adc1[2]), .p(p1[2]), .n(n1[2]));
+    pad2 #("X18Y10", 1) u_a1 (.clk(clk), .d(adc1[1]), .p(p1[1]), .n(n1[1]));
+    pad2 #("X18Y12", 0) u_a0 (.clk(clk), .d(adc1[0]), .p(p1[0]), .n(n1[0]));
+    pad2 #("X1Y5",   0) u_b7 (.clk(clk), .d(adc2[7]), .p(p2[7]), .n(n2[7]));
+    pad2 #("X1Y5",   1) u_b6 (.clk(clk), .d(adc2[6]), .p(p2[6]), .n(n2[6]));
+    pad2 #("X1Y10",  0) u_b5 (.clk(clk), .d(adc2[5]), .p(p2[5]), .n(n2[5]));
+    pad2 #("X1Y10",  1) u_b4 (.clk(clk), .d(adc2[4]), .p(p2[4]), .n(n2[4]));
+    pad2 #("X1Y14",  0) u_b3 (.clk(clk), .d(adc2[3]), .p(p2[3]), .n(n2[3]));
+    pad2 #("X1Y14",  1) u_b2 (.clk(clk), .d(adc2[2]), .p(p2[2]), .n(n2[2]));
+    pad2 #("X1Y16",  0) u_b1 (.clk(clk), .d(adc2[1]), .p(p2[1]), .n(n2[1]));
+    pad2 #("X1Y16",  1) u_b0 (.clk(clk), .d(adc2[0]), .p(p2[0]), .n(n2[0]));
+    always @(posedge clk) begin
+        p1r <= p1; p2r <= p2;
+        ng1 <= neg; ng2 <= ng1;
+        a1 <= ng2[0] ? n1 : p1r; a2 <= ng2[1] ? n2 : p2r;
+    end
+
+    // Settings. Everything that changes a record also restarts the fill, so a
+    // half-arrived value never survives into one.
+    reg  [3:0]  c1, c2;
+    reg  [2:0]  t1, t2, t3;
+    reg         r1, r2, restart, s1, s2;
+    reg  [1:0]  e1, e2;
+    reg         er, ef, eb;                       // rising, falling, either
+    reg  [4:0]  dl;
+    reg  [15:0] n_1, rem0;                        // N - 7: samples still to write at the hit, less one
+    reg         bor;
+    reg  [7:0]  pre0;                             // (1028 - N) / 8
+    wire [10:0] pre_w = 11'd1028 - {1'b0, n_1[9:0]};
+    initial begin c1 = 0; c2 = 0; t1 = 0; t2 = 0; t3 = 0; r1 = 0; r2 = 0; restart = 1; end
+    always @(posedge clk) begin
+        c1 <= code; c2 <= c1; t1 <= {chg, pos, rd}; t2 <= t1; t3 <= t2; r1 <= run; r2 <= r1;
+        s1 <= src; s2 <= s1; e1 <= edge_sel; e2 <= e1; n_1 <= nn;
+        er <= e2 == 2'd1; ef <= e2 == 2'd2; eb <= !(e2[1] ^ e2[0]);
+        restart <= !r2 || t2 != t3 || c1 != c2;
+        dl <= c2[3] ? 5'd24 : c2[2:0] == 3'd6 ? 5'd4 : c2[2:0] == 3'd5 ? 5'd1 : 5'd0;
+        {bor, rem0[7:0]} <= {1'b0, n_1[7:0]} - 9'd7;
+        rem0[15:8] <= n_1[15:8] - {7'd0, bor};
+        pre0 <= (n_1[15:10] != 6'd0) ? 8'd0 : pre_w[10:3];
+    end
+
+    reg  [4:0]  d;
+    reg  [5:0]  settle;                           // the converters have just changed clock
+    reg         go, d0, ep, en;                   // en: this clock's reading is kept
+    always @(posedge clk) begin
+        d <= d0 ? dl : d - 5'd1; d0 <= d0 ? dl == 5'd0 : d == 5'd1;
+        ep <= d0; en <= ep;
+        if (restart) begin settle <= 6'd0; go <= 1'b0; end
+        else begin settle <= settle + {5'd0, !settle[5]}; go <= settle[5]; end
+    end
+
+    // Sample k enters x on step k and is written on step k + 1. It is compared
+    // on steps k + 2 to k + 4, fr says it fired on k + 5, hit follows on k + 6.
+    reg  [7:0]  x1, x2, t;
+    wire        lt, below, nabove;
+    reg         ltp, pv, qlo, qhi, fr;
+    reg  [3:0]  vld;                              // lt, below, nabove are of this fill
+    reg         st, wc;                           // a step of the record, see the counters
+    always @(posedge clk) if (en) begin x1 <= a1; x2 <= a2; t <= s2 ? x2 : x1; end
+    lt3 u_lt (.clk(clk), .en(en), .t(t), .lvl(lvl), .q(lt));
+    lt3 u_lo (.clk(clk), .en(en), .t(t), .lvl(lo),  .q(below));
+    lt3 u_hi (.clk(clk), .en(en), .t(t), .lvl(hi),  .q(nabove));
+    always @(posedge clk)
+        if (restart) begin pv <= 1'b0; qlo <= 1'b0; qhi <= 1'b0; vld <= 4'd0; fr <= 1'b0; end
+        else if (st) begin
+            vld <= {vld[2:0], 1'b1};
+            fr  <= vld[3] && ((er && qlo && !lt) || (ef && qhi && lt) || (eb && pv && ltp != lt));
+            if (vld[3]) begin
+                ltp <= lt; pv <= 1'b1;
+                qlo <= lt && (below || qlo); qhi <= !lt && (!nabove || qhi);
+            end
+        end
+
+    // Counters: the low 3 bits on every step; the rest every 8th, on a flag
+    // registered a step ahead, so it has 8 steps to settle. The wait before
+    // arming is rounded up to 8: a longer fill does no harm, a shorter one
+    // leaves the end of the previous record in this one.
+    reg  [2:0]  wl, pl, rl;
+    reg  [6:0]  wh;
+    reg  [7:0]  pre;
+    reg  [12:0] rh;
+    reg         pc, pz, rz, rhz;                  // pl == 7, pre == 0, rl == 0, rh == 0
+    // st: a step of the record, en of a fill that is not full. wc: st, and
+    // wl == 7. Both are registers: a counter enabled by logic on this clock
+    // took extra steps on the chip (2026-12-18).
+    wire        last = st && hit && rz && rhz;
+    wire        stn  = ep && go && !full && !last;
+    always @* waddr = {wh, wl};
+    initial begin d = 0; settle = 0; go = 0; en = 0; full = 0; hit = 0; armed = 0; wl = 0; wh = 0; wc = 0;
+                  d0 = 0; ep = 0; st = 0;
+                  pv = 0; qlo = 0; qhi = 0; fr = 0; vld = 0; pl = 0; pc = 0; pre = 0; pz = 0;
+                  rl = 0; rh = 0; rz = 0; rhz = 0; end
+    always @(posedge clk) begin
+        pz <= pre == 8'd0; rhz <= rh == 13'd0;
+        st <= stn; wc <= stn && (st ? wl == 3'd6 : wl == 3'd7);
+        if (st) wl <= wl + 3'd1;
+        if (wc) wh <= wh + 7'd1;
+        if (restart) begin
+            full <= 1'b0; hit <= 1'b0; armed <= 1'b0;
+        end else if (!go) begin
+            pl <= 3'd0; pc <= 1'b0; pre <= pre0;
+            rl <= rem0[2:0]; rz <= rem0[2:0] == 3'd0; rh <= rem0[15:3];
+        end else if (st) begin
+            pl <= pl + 3'd1; pc <= pl == 3'd6;
+            if (pc) begin if (pz) armed <= 1'b1; else pre <= pre - 8'd1; end
+            if (fr && armed) hit <= 1'b1;
+            if (hit) begin
+                rl <= rl - 3'd1; rz <= rl == 3'd1;
+                if (rz) rh <= rh - 13'd1;
+            end
+            if (last) full <= 1'b1;
+        end
+    end
+
+    reg [7:0] m1 [0:1023];
+    reg [7:0] m2 [0:1023];
+    always @(posedge clk) if (st) m1[waddr] <= x1;
+    always @(posedge clk) if (st) m2[waddr] <= x2;
+    always @(posedge rclk) q1 <= m1[raddr];
+    always @(posedge rclk) q2 <= m2[raddr];
+endmodule
+
+// One data pin, taken on both clock edges by registers at a fixed place:
+// DFF0/1 of the tile on the rising edge, DFF2/3 on the falling one.
+// M72: q = t < lvl (8.4) three steps later, one LUT per step. lvl only moves
+// together with a restart of the fill.
+module lt3 (input wire clk, en, input wire [7:0] t, input wire [11:0] lvl, output reg q);
+    reg  [11:0] l;
+    reg  [8:0]  c;                                // lvl rounded up
+    reg         cy;
+    reg  [3:0]  a, e;
+    reg         h, eh, w;
+    integer i;
+    always @(posedge clk) begin
+        l <= lvl;
+        {cy, c[3:0]} <= {1'b0, l[7:4]} + {4'd0, |l[3:0]};
+        c[8:4] <= {1'b0, l[11:8]} + {4'd0, cy};
+        if (en) begin
+            for (i = 0; i < 4; i = i + 1) begin
+                a[i] <= t[2*i +: 2] < c[2*i +: 2]; e[i] <= t[2*i +: 2] == c[2*i +: 2];
+            end
+            h <= a[3] || (e[3] && a[2]); eh <= e[3] && e[2]; w <= a[1] || (e[1] && a[0]);
+            q <= c[8] || h || (eh && w);
+        end
+    end
+endmodule
+
+module pad2 #(parameter TILE = "X1Y5", parameter IDX = 0) (
+    input wire clk, d, output wire p, n           // n: the falling-edge reading, moved to the rising edge
+);
+`ifdef SIM_BEHAV
+    reg pq = 1'b0, nq = 1'b0, nr = 1'b0;
+    always @(posedge clk) pq <= d;
+    always @(negedge clk) nq <= d;
+    always @(posedge clk) nr <= nq;
+    assign p = pq; assign n = nr;
+`else
+    wire nq;                                      // half a clock to get out: next register in the same tile
+    generate if (IDX == 0) begin : g0
+        (* keep, BEL = {TILE, "/DFF0"} *) DFF  u_p (.D(d), .CLK(clk), .Q(p));
+        (* keep, BEL = {TILE, "/DFF2"} *) DFFN u_n (.D(d), .CLK(clk), .Q(nq));
+        (* keep, BEL = {TILE, "/DFF4"} *) DFF  u_r (.D(nq), .CLK(clk), .Q(n));
+    end else begin : g1
+        (* keep, BEL = {TILE, "/DFF1"} *) DFF  u_p (.D(d), .CLK(clk), .Q(p));
+        (* keep, BEL = {TILE, "/DFF3"} *) DFFN u_n (.D(d), .CLK(clk), .Q(nq));
+        (* keep, BEL = {TILE, "/DFF5"} *) DFF  u_r (.D(nq), .CLK(clk), .Q(n));
+    end endgenerate
+`endif
 endmodule
 
 // 10-stage ripple divider: works at any input rate a single flop can toggle

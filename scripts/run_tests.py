@@ -75,6 +75,7 @@ SUITES = (
     "test_stock_hybrid_power_hold_patch.py",
     "test_stock_settings.py",
     "test_stock_settings_diff.py",
+    "test_ownfpga_rates.py",
     "test_shell_table.py",
     "test_stock_caplog.py",
     "test_run_tests.py",

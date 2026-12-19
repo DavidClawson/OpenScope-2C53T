@@ -457,7 +457,9 @@ void scope_key_acquire(void)
 {
     static const char *const name[FPGA_ACQ_MODES] = { "Normal acquire", "Peak detect", "Averaging" };
     const fpga_acquire_t m = (fpga_acquire_t)(((unsigned)fpga_acq_mode_requested() + 1u) % FPGA_ACQ_MODES);
-    scope_show_popup(fpga_acq_mode_set(m) ? name[m] : "Acquire: n/a");
+    scope_show_popup(!fpga_acq_mode_set(m) ? "Acquire: n/a" :
+                     fpga_acq_mode_possible(m) ? name[m] :
+                     m == FPGA_ACQ_PEAK ? "Peak: slower time/div" : "Average: slower time/div");
 }
 
 /* The acquisition task reads trigger.mode on every poll (fpga.c), so the

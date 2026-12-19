@@ -12,10 +12,12 @@ IO_LOC "adc_d[7]" 4;
 IO_LOC "adc_d[6]" 5;
 IO_LOC "adc_d[5]" 7;
 IO_LOC "adc_d[4]" 8;
-IO_LOC "adc_d[3]" IOL15A;
-IO_LOC "adc_d[2]" IOL15B;
-IO_LOC "adc_d[1]" 11;
-IO_LOC "adc_d[0]" 12;
+// The low four run the other way round in each pair: measured on CH2 (bits 3/2
+// on 2026-12-18, 1/0 on 2026-12-19: 30 of 30 records fit a sine better so).
+IO_LOC "adc_d[3]" IOL15B;
+IO_LOC "adc_d[2]" IOL15A;
+IO_LOC "adc_d[1]" 12;
+IO_LOC "adc_d[0]" 11;
 // M63d: right-edge bus (stock's channel-3 IDDRC sites + IOR1B gate pad).
 // Order is a GUESS (top->bottom = bit 7->0, like the left bus); the bench
 // reads which bits move with the probe signal.
