@@ -28,6 +28,20 @@ uint16_t fft_live_prepare(const uint8_t *rec, uint16_t n,
     return count;
 }
 
+void fft_live_add_frac(int16_t *out, const int8_t *frac, uint16_t count)
+{
+    if (out == 0 || frac == 0 || count == 0)
+        return;
+    int32_t sum = 0;
+    for (uint16_t i = 0; i < count; i++) {
+        out[i] = (int16_t)(out[i] + (int32_t)frac[FFT_LIVE_HEAD_SKIP + i] * FFT_LIVE_GAIN / 256);
+        sum += out[i];
+    }
+    const int16_t dc = (int16_t)(sum / (int32_t)count);
+    for (uint16_t i = 0; i < count; i++)
+        out[i] = (int16_t)(out[i] - dc);
+}
+
 bool fft_live_axis_known(float sample_rate_hz)
 {
     return sample_rate_hz > 0.0f;

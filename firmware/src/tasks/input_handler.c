@@ -446,17 +446,17 @@ void scope_key_probe(void)
     scope_show_popup(pb);
 }
 
-bool scope_key_peak_supported(void) { return fpga_acq_peak_supported(); }
-bool scope_key_peak_requested(void) { return fpga_acq_peak_requested(); }
-bool scope_key_peak_active(void)    { return fpga_acq_peak_active(); }
+bool    scope_key_acq_supported(void) { return fpga_acq_peak_supported(); }
+uint8_t scope_key_acq_mode(void)      { return (uint8_t)fpga_acq_mode_requested(); }
+uint8_t scope_key_acq_active(void)    { return (uint8_t)fpga_acq_mode_active(); }
 
-/* Peak detect on/off, both channels (the FPGA has one setting). Present only
+/* Normal -> peak detect -> average, both channels (the FPGA has one setting). Present only
  * where the bitstream supports it (scope_softkey.c). */
 void scope_key_acquire(void)
 {
-    const bool on = !fpga_acq_peak_requested();
-    if (!fpga_acq_peak_set(on)) { scope_show_popup("Peak: n/a"); return; }
-    scope_show_popup(on ? "Peak detect" : "Normal acquire");
+    static const char *const name[FPGA_ACQ_MODES] = { "Normal acquire", "Peak detect", "Averaging" };
+    const fpga_acquire_t m = (fpga_acquire_t)(((unsigned)fpga_acq_mode_requested() + 1u) % FPGA_ACQ_MODES);
+    scope_show_popup(fpga_acq_mode_set(m) ? name[m] : "Acquire: n/a");
 }
 
 /* The acquisition task reads trigger.mode on every poll (fpga.c), so the
@@ -959,6 +959,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
                     uint16_t n = fft_live_prepare((const uint8_t *)b,
                                                   FPGA_ADC_BUF_SIZE,
                                                   sbuf, FFT_SIZE);
+                    fft_live_add_frac(sbuf, (const int8_t *)fpga_acq_frac(b), n);
                     if (n > 0)
                         fft_auto_configure(sbuf, n);
                 }

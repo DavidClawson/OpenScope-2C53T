@@ -1147,6 +1147,15 @@ int16_t fpga_acq_hw_edge_get(void);
  * returns false on a build whose bitstream cannot do it. _active() is what the
  * FPGA was last told, not the request. */
 bool    fpga_acq_peak_set(bool on);
+/* The acquire mode: plain, peak detect, or averaging (M69, reg 0x0A bit 2: a
+ * sample is the mean of 64 to 4096 ADC samples). Averaging runs in every view. */
+typedef enum { FPGA_ACQ_PLAIN = 0, FPGA_ACQ_PEAK, FPGA_ACQ_AVERAGE, FPGA_ACQ_MODES } fpga_acquire_t;
+bool            fpga_acq_mode_set(fpga_acquire_t m);   /* false: not with this bitstream */
+fpga_acquire_t fpga_acq_mode_requested(void);
+fpga_acquire_t fpga_acq_mode_active(void);             /* what the FPGA was last told */
+/* The fractions (dsp/avg_sample.h) that go with p, a pointer into the CH1 or
+ * CH2 record, or NULL when the record in the buffers was not averaged. */
+const volatile int8_t *fpga_acq_frac(const volatile uint8_t *p);
 bool    fpga_acq_peak_active(void);
 /* The request (it takes effect in the time view only: FFT and X-Y need evenly
  * spaced samples), whether this build can do it at all, and the format of the

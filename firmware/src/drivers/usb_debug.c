@@ -2844,6 +2844,21 @@ static void cmd_fpga_scope_peak(const char *args)
                          ? " (requested; it runs in the time view, while not paused)" : "");
 }
 
+/* `fpga scope acquire [normal|peak|average]` -- the Acquire key (M69). */
+static void cmd_fpga_scope_acquire(const char *args)
+{
+    static const char *const name[FPGA_ACQ_MODES] = { "normal", "peak", "average" };
+    while (*args == ' ') args++;
+    if (*args) {
+        unsigned m = 0;
+        while (m < FPGA_ACQ_MODES && strncmp(args, name[m], strlen(name[m])) != 0) m++;
+        if (m == FPGA_ACQ_MODES) { usb_send_str("usage: fpga scope acquire [normal|peak|average]\r\n"); return; }
+        if (!fpga_acq_mode_set((fpga_acquire_t)m)) { usb_send_str("acquire: this build's FPGA bitstream has one mode\r\n"); return; }
+        for (int i = 0; i < 100 && fpga_acq_mode_active() != (fpga_acquire_t)m; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    usb_debug_printf("acquire: asked %s, FPGA %s\r\n", name[fpga_acq_mode_requested()], name[fpga_acq_mode_active()]);
+}
+
 /* `fpga scope source [1|2]` -- the trigger source, reg 0x06 (2026-12-16).
  * Same writer as the Slope softkey: the register first, the setting only if
  * it took. Prints the setting AND what is in force on the wire. */
@@ -3596,6 +3611,11 @@ static void cmd_fpga_scope_measure(const char *args)
         scope_measure_record((const uint8_t *)ch1, FPGA_ADC_BUF_SIZE, &m1);
         scope_measure_record(ch2 ? (const uint8_t *)ch2 : NULL,
                              ch2 ? FPGA_ADC_BUF_SIZE : 0u, &m2);
+        const int8_t *fr1 = (const int8_t *)fpga_acq_frac(ch1);
+        scope_measure_refine((const uint8_t *)ch1, fr1, FPGA_ADC_BUF_SIZE, &m1);
+        if (ch2) scope_measure_refine((const uint8_t *)ch2, (const int8_t *)fpga_acq_frac(ch2), FPGA_ADC_BUF_SIZE, &m2);
+        const float pp1 = m1.fine ? m1.hi_fine - m1.lo_fine : (float)m1.pp_robust;
+        const float pp2 = m2.fine ? m2.hi_fine - m2.lo_fine : (float)m2.pp_robust;
 
         /* The badges' rule for a peak-detect record: Vpp only, untrimmed. */
         const bool pk = fpga_acq_record_peak();
@@ -3607,7 +3627,7 @@ static void cmd_fpga_scope_measure(const char *args)
         char vpp2[12] = "-";
         if (k1 > 0.0f && !m1.clipped) {
             snprintf(vpp1, sizeof vpp1, "%lu",
-                     (unsigned long)((float)m1.pp_robust * k1 * 1e6f + 0.5f));
+                     (unsigned long)((pk ? (float)m1.pp : pp1) * k1 * 1e6f + 0.5f));
             if (!pk) snprintf(vrms1, sizeof vrms1, "%lu",
                      (unsigned long)(m1.ac_rms * k1 * 1e6f + 0.5f));
         }
@@ -3623,7 +3643,7 @@ static void cmd_fpga_scope_measure(const char *args)
         }
         if (m2.valid && k2 > 0.0f && !m2.clipped)
             snprintf(vpp2, sizeof vpp2, "%lu",
-                     (unsigned long)((float)m2.pp_robust * k2 * 1e6f + 0.5f));
+                     (unsigned long)((pk ? (float)m2.pp : pp2) * k2 * 1e6f + 0.5f));
 
         /* Edge timing in SAMPLES x100 (M4). "-" when no clean edge was found,
          * same convention as per1. Kept in samples, not seconds: multiply by
@@ -3638,13 +3658,13 @@ static void cmd_fpga_scope_measure(const char *args)
 
         usb_debug_printf("M %2lu pp1=%u ppr1=%u Vpp1_uV=%s Vrms1_uV=%s duty1_pm=%lu "
                          "per1_smp100=%s f1_mHz=%s rise1_smp100=%s fall1_smp100=%s "
-                         "pp2=%u Vpp2_uV=%s clip1=%u clip2=%u peak=%u\r\n",
+                         "pp2=%u Vpp2_uV=%s clip1=%u clip2=%u peak=%u avg=%u\r\n",
                          (unsigned long)i, (unsigned)m1.pp,
                          (unsigned)m1.pp_robust, vpp1, vrms1,
                          (unsigned long)(m1.level_valid
                                          ? m1.duty_pct * 10.0f + 0.5f : 0.0f),
                          per, f, rise, fall, (unsigned)m2.pp, vpp2,
-                         (unsigned)m1.clipped, (unsigned)m2.clipped, (unsigned)pk);
+                         (unsigned)m1.clipped, (unsigned)m2.clipped, (unsigned)pk, (unsigned)(fr1 != NULL));
         usb_delay_ms(60);
     }
 }
@@ -8541,6 +8561,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
     CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
           "fpga scope source [1|2]   Trigger source (reg 0x06)\r\n"),
+    CMD_A("fpga scope acquire", cmd_fpga_scope_acquire, 0,
+          "fpga scope acquire [normal|peak|average]  The Acquire key (own bitstream only)\r\n"),
     CMD_A("fpga scope peak", cmd_fpga_scope_peak, 0,
           "fpga scope peak [on|off]        Peak detect: min/max of every ADC sample (own bitstream only)\r\n"),
     CMD_A("fpga scope edge", cmd_fpga_scope_edge, 0,

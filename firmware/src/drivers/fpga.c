@@ -23,6 +23,7 @@
 
 #include "fpga.h"
 #include "acq_gate.h"
+#include "avg_sample.h"
 #include "fpga_cal_table.h"
 #include "fpga_meter_plan.h"
 #include "meter_data.h"
@@ -3063,6 +3064,25 @@ static volatile bool acq_pub_ordered = false;
 static volatile bool acq_stage_peak = false;
 static volatile bool acq_pub_peak = false;
 bool fpga_acq_record_peak(void) { return acq_pub_peak; }
+/* And averaging (M69): the fractions, staged and published like the samples. */
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+static int8_t acq_stage_frac[2][FPGA_ADC_BUF_SIZE];
+static int8_t acq_pub_frac[2][FPGA_ADC_BUF_SIZE];
+static volatile bool acq_stage_avg = false;
+static volatile bool acq_pub_avg = false;
+#endif
+const volatile int8_t *fpga_acq_frac(const volatile uint8_t *p)
+{
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+    if (acq_pub_avg && p >= fpga.ch1_buf && p < fpga.ch1_buf + FPGA_ADC_BUF_SIZE)
+        return acq_pub_frac[0] + (p - fpga.ch1_buf);
+    if (acq_pub_avg && p >= fpga.ch2_buf && p < fpga.ch2_buf + FPGA_ADC_BUF_SIZE)
+        return acq_pub_frac[1] + (p - fpga.ch2_buf);
+#else
+    (void)p;
+#endif
+    return NULL;
+}
 /* And where its trigger is (M68): 512 unless our own FPGA was told otherwise. */
 static volatile int32_t acq_stage_trig_idx = 512;
 static volatile int32_t acq_pub_trig_idx = 512;
@@ -3076,6 +3096,10 @@ static void fpga_acq_frames_commit(void)
     memcpy((void *)fpga.ch2_buf, acq_stage_ch2, FPGA_ADC_BUF_SIZE);
     acq_pub_ordered = acq_stage_ordered;
     acq_pub_peak = acq_stage_peak;
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+    if (acq_stage_avg) memcpy(acq_pub_frac, acq_stage_frac, sizeof acq_pub_frac);
+    acq_pub_avg = acq_stage_avg;
+#endif
     acq_pub_trig_idx = acq_stage_trig_idx;
     acq_frame_gen++;                                   /* even: stable */
 }
@@ -3732,18 +3756,30 @@ static bool acq_edge_filter = true;
 /* Peak detect compares every ADC sample, thousands of times more of them, so
  * rarer noise extremes count. */
 #define FPGA_HW_EDGE_HYST_PEAK 6u
+/* Averaging takes the noise well below a count, so small signals can trigger. */
+#define FPGA_HW_EDGE_HYST_AVG 1u
 /* Record format, reg 0x0A (M67): bit 1 = time-ordered by the FPGA (`fpga
  * unrotate`), bit 0 = peak detect. 0 / -1 = stock's rotated format. */
-static volatile bool    acq_peak = false;
+static volatile fpga_acquire_t acq_mode = FPGA_ACQ_PLAIN;
 static volatile int16_t acq_hw_fmt = -1;
 bool fpga_acq_peak_set(bool on)
 {
-    if (!FPGA_HW_EDGE_SELECT) return false;
-    acq_peak = on;
+    return fpga_acq_mode_set(on ? FPGA_ACQ_PEAK : FPGA_ACQ_PLAIN);
+}
+bool fpga_acq_mode_set(fpga_acquire_t m)
+{
+    if (!FPGA_HW_EDGE_SELECT || (unsigned)m >= FPGA_ACQ_MODES) return false;
+    acq_mode = m;
     return true;
 }
+fpga_acquire_t fpga_acq_mode_requested(void) { return acq_mode; }
+fpga_acquire_t fpga_acq_mode_active(void)
+{
+    return acq_hw_fmt <= 0 ? FPGA_ACQ_PLAIN : (acq_hw_fmt & 1) ? FPGA_ACQ_PEAK :
+           (acq_hw_fmt & 4) ? FPGA_ACQ_AVERAGE : FPGA_ACQ_PLAIN;
+}
 bool fpga_acq_peak_supported(void) { return FPGA_HW_EDGE_SELECT != 0; }
-bool fpga_acq_peak_requested(void) { return acq_peak; }
+bool fpga_acq_peak_requested(void) { return acq_mode == FPGA_ACQ_PEAK; }
 bool fpga_acq_peak_active(void)  { return acq_hw_fmt > 0 && (acq_hw_fmt & 1); }
 static inline bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
 /* Trigger position, reg 0x0B (M68): the samples from the trigger to the end of
@@ -3756,8 +3792,10 @@ bool fpga_wrong_design(void) { return acq_foreign >= ACQ_FOREIGN_LIMIT; }
 bool fpga_acq_trig_index(const volatile uint8_t *rec, bool rising, int32_t *idx)
 {
     /* Exact by construction in peak detect and at any moved position: our FPGA
-     * counts from the sample that fired. */
-    if (fpga_acq_record_peak() || acq_pub_trig_idx != 512) {
+     * counts from the sample that fired. In an averaged record the crossing
+     * can look one sample early, because its counts are rounded. */
+    if (fpga_acq_record_peak() || acq_pub_trig_idx != 512 ||
+        (acq_pub_ordered && fpga_acq_frac(fpga.ch1_buf) != NULL)) {
         *idx = acq_pub_trig_idx;
         return true;
     }
@@ -4046,6 +4084,19 @@ static uint8_t fpga_warmtest_read_channel(uint8_t opcode, volatile uint8_t *buf)
     return s0;
 }
 
+#if FPGA_HW_EDGE_SELECT
+static void fpga_read_fractions(uint8_t opcode, int8_t *out)
+{
+    SPI3_CS_ASSERT();
+    spi3_xfer(opcode);
+    spi3_xfer(0xFF);
+    spi3_xfer(0xFF);
+    for (int i = 0; i < FPGA_ADC_BUF_SIZE; i++)
+        out[i] = (int8_t)spi3_xfer(0xFF);
+    SPI3_CS_DEASSERT();
+}
+#endif
+
 static void fpga_warmtest_acq_task(void *pv)
 {
     (void)pv;
@@ -4208,9 +4259,10 @@ static void fpga_warmtest_acq_task(void *pv)
             /* A re-prime means the level, source or timebase changed. */
             bool refill = !capture_in_flight;
             /* Time view only: FFT and X-Y need evenly spaced samples. */
-            const bool peak = acq_peak && scope_view == SCOPE_VIEW_TIME;
+            const bool peak = acq_mode == FPGA_ACQ_PEAK && scope_view == SCOPE_VIEW_TIME;
+            const bool avg = acq_mode == FPGA_ACQ_AVERAGE;
             if (acq_edge_filter)
-                want = (uint8_t)(((peak ? FPGA_HW_EDGE_HYST_PEAK : FPGA_HW_EDGE_HYST) << 4) |
+                want = (uint8_t)(((peak ? FPGA_HW_EDGE_HYST_PEAK : avg ? FPGA_HW_EDGE_HYST_AVG : FPGA_HW_EDGE_HYST) << 4) |
                        (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING ? 1u : 2u));
             if (!capture_in_flight || acq_hw_edge_reg != (int16_t)want) {
                 fpga_scope_write_reg(0x09, want);
@@ -4219,12 +4271,12 @@ static void fpga_warmtest_acq_task(void *pv)
                 refill = true;
                 acq_hw_edge_reg = (int16_t)want;
             }
-            /* The FPGA restarts its fill when bit 0 changes, so no record
+            /* The FPGA restarts its fill when bit 0 or 2 changes, so no record
              * read after this mixes the two formats. */
-            want = (uint8_t)((acq_unrotate ? 2u : 0u) | (peak ? 1u : 0u));
+            want = (uint8_t)((avg ? 4u : 0u) | (acq_unrotate ? 2u : 0u) | (peak ? 1u : 0u));
             if (!capture_in_flight || acq_hw_fmt != (int16_t)want) {
                 fpga_scope_write_reg(0x0A, want);
-                if (acq_hw_fmt >= 0 && ((acq_hw_fmt ^ (int16_t)want) & 1)) {
+                if (acq_hw_fmt >= 0 && ((acq_hw_fmt ^ (int16_t)want) & 5)) {
                     /* Until that fill completes the buffer is part old format.
                      * AUTO's free-run fallback showed it once (bench,
                      * 2026-12-18: first record after the switch, 202 of 512
@@ -4265,7 +4317,23 @@ static void fpga_warmtest_acq_task(void *pv)
         fpga.arm_read_cyc = DWT->CYCCNT;
         uint8_t s1 = fpga_warmtest_read_channel(0x04, w1);
         if (acq_pair_gap_ms) vTaskDelay(pdMS_TO_TICKS(acq_pair_gap_ms));
+#if FPGA_HW_EDGE_SELECT
+        /* The fractions, before the 05: that read ends the handover. CH2's
+         * samples are not here yet, so its fractions are applied after it. */
+        const bool avg_rec = fpga_acq_mode_active() == FPGA_ACQ_AVERAGE;
+        if (avg_rec) {
+            fpga_read_fractions(0x14, acq_stage_frac[0]);
+            fpga_read_fractions(0x15, acq_stage_frac[1]);
+        }
+#endif
         uint8_t s2 = fpga_warmtest_read_channel(0x05, w2);
+#if FPGA_HW_EDGE_SELECT
+        for (int i = 0; avg_rec && i < FPGA_ADC_BUF_SIZE; i++) {
+            avg_apply(&w1[i], &acq_stage_frac[0][i], (uint8_t)acq_stage_frac[0][i]);
+            avg_apply(&w2[i], &acq_stage_frac[1][i], (uint8_t)acq_stage_frac[1][i]);
+        }
+        acq_stage_avg = avg_rec;
+#endif
         last_read_tick = xTaskGetTickCount();
 #if FPGA_HW_EDGE_SELECT
         acq_foreign = acq_foreign_step(acq_foreign, fpga.acq_hdr_ch1, fpga.acq_hdr_ch2);
@@ -4350,8 +4418,9 @@ static void fpga_warmtest_acq_task(void *pv)
          * fast periodic signal, whose display the soft trigger already
          * aligns to the chosen edge) is committed unfiltered and counted. */
         if (triggered && acq_edge_filter &&
-            (fpga_acq_peak_active() || (acq_hw_pos >= 0 && acq_hw_pos != (int32_t)TRIG_POS_N_STOCK))) {
-            /* Chosen in the FPGA. A min/max record has no slope to check, and
+            (fpga_acq_mode_active() != FPGA_ACQ_PLAIN || (acq_hw_pos >= 0 && acq_hw_pos != (int32_t)TRIG_POS_N_STOCK))) {
+            /* Chosen in the FPGA. A min/max record has no slope to check, an
+             * averaged one may be smaller than the check needs, and
              * a moved trigger may not be in the record at all. */
             fpga.acq_edge_kept++;
         } else if (triggered && acq_edge_filter) {
