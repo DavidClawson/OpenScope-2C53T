@@ -33,6 +33,8 @@
 #include "scope_state.h"
 #include "scope_cal.h"
 #include "scope_softkey.h"
+#include "scope_layout.h"
+#include "trig_pos.h"
 #include "scope_strip.h"
 #include "../ui/scope_timebase.h"
 #include "theme.h"
@@ -99,8 +101,15 @@ static esp_apply_result_t submit(uint8_t kind, uint8_t key, uint8_t arg, const e
     s_op.phase = OP_PENDING;
     taskEXIT_CRITICAL();
     if (!input_inject_button((button_id_t)BTN_REMOTE_OP)) {
-        s_op.phase = OP_IDLE;               /* never queued: nothing can run it */
-        return ESP_APPLY_BUSY;
+        /* Queue full. A wake-up left over from a cancelled op may have started
+         * this one all the same: then wait for it like any other. */
+        taskENTER_CRITICAL();
+        const bool idle = (s_op.phase == OP_PENDING);
+        if (idle)
+            s_op.phase = OP_IDLE;
+        taskEXIT_CRITICAL();
+        if (idle)
+            return ESP_APPLY_BUSY;          /* nothing can run it now */
     }
 
     const uint32_t t0 = now_ms();
@@ -195,7 +204,7 @@ void remote_state(esp_state_writer_t *w)
     esp_state_put_int(w, ESP_KEY_TRIG_EDGE,   (int32_t)ss->trigger.edge);
     esp_state_put_int(w, ESP_KEY_TRIG_SOURCE, (int32_t)ss->trigger.source);
     esp_state_put_int(w, ESP_KEY_TRIG_LEVEL,  (int32_t)ss->trigger.level);
-    esp_state_put_int(w, ESP_KEY_TRIG_X,      (int32_t)ss->trig_x);
+    esp_state_put_int(w, ESP_KEY_TRIG_X,      scope_trig_x());
     esp_state_put_int(w, ESP_KEY_TRIG_CODE,   (int32_t)fpga_acq_trig_code_get());
     esp_state_put_int(w, ESP_KEY_ACTIVE_CH,   (int32_t)active_channel);
     /* What the top bar's trigger chip shows (F05). RUN/STOP stays RUNNING's:
@@ -245,6 +254,7 @@ static esp_apply_result_t apply_mode(uint8_t mode)
     if (m != current_mode) {
         if (current_mode == MODE_OSCILLOSCOPE)
             scope_menu_reset();             /* come back to the main bar */
+        scope_bars_hide();
         current_mode = m;
         if (current_mode == MODE_SETTINGS) {
             settings_selected = 0;
@@ -468,8 +478,8 @@ static esp_apply_result_t apply_param(uint8_t key, const esp_value_t *v)
         ss->trigger.edge = (trigger_edge_t)i;
         return ESP_APPLY_OK;
     case ESP_KEY_TRIG_X:
-        if (!in_range(i, 8, 312)) return ESP_APPLY_BAD_ARG;
-        ss->trig_x = (int16_t)i;
+        if (i != trig_pos_clamp(i, fpga_acq_pos_supported())) return ESP_APPLY_BAD_ARG;
+        scope_trig_x_set(i);                /* with the timebase it belongs to */
         return ESP_APPLY_OK;
     case ESP_KEY_ACTIVE_CH:
         if (!is_bool(i)) return ESP_APPLY_BAD_ARG;

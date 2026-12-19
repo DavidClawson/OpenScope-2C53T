@@ -939,10 +939,11 @@ static void test_set_param_decoding(void)
     CHECK(param_calls == 1 && param_key_seen == ESP_KEY_CH_BASE(1) + ESP_KEY_CH_VDIV, "CH2 key passed through");
 
     reset(); m6_bind(); off = 0;
-    q[0] = ESP_KEY_TRIG_X; q[1] = (uint8_t)(312 & 0xFF); q[2] = (uint8_t)(312 >> 8);
-    route(buf, frame(buf, ESP_CMD_SET_PARAM, q, 3), 0);
-    CHECK(param_calls == 1 && param_key_seen == ESP_KEY_TRIG_X && param_seen.i == 312,
-          "i16 above 255 decoded little-endian");
+    q[0] = ESP_KEY_TRIG_X;                  /* i32: our FPGA design goes to -57184 */
+    q[1] = 0xA0; q[2] = 0x20; q[3] = 0xFF; q[4] = 0xFF;
+    route(buf, frame(buf, ESP_CMD_SET_PARAM, q, 5), 0);
+    CHECK(param_calls == 1 && param_key_seen == ESP_KEY_TRIG_X && param_seen.i == -57184,
+          "i32 below -32768 decoded little-endian");
 }
 
 static void test_set_param_rejections(void)
@@ -1104,7 +1105,7 @@ static void test_key_table_contract(void)
     CHECK(!esp_comm_key_info(0x00, 0, 0) && !esp_comm_key_info(0xFF, 0, 0), "0x00 and 0xFF are not keys");
     CHECK(esp_comm_vtype_size(ESP_VT_U8) == 1 && esp_comm_vtype_size(ESP_VT_I16) == 2 &&
           esp_comm_vtype_size(ESP_VT_U16) == 2 && esp_comm_vtype_size(ESP_VT_U32) == 4 &&
-          esp_comm_vtype_size(ESP_VT_F32) == 4 && esp_comm_vtype_size(0) == 0, "type sizes");
+          esp_comm_vtype_size(ESP_VT_F32) == 4 && esp_comm_vtype_size(ESP_VT_I32) == 4 && esp_comm_vtype_size(0) == 0, "type sizes");
 }
 
 int main(void)

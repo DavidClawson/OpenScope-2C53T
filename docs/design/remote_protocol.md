@@ -280,8 +280,8 @@ Rules:
   the same settings persistence. Keys that drive hardware are written to the hardware first and
   the state changes only if that took (EXP-17, EXP-19).
 
-Types: `u8` (1 byte; enums and bools 0/1), `i16` (2), `u16` (2), `u32` (4), `f32` (4,
-IEEE-754).
+Types: `u8` (1 byte; enums and bools 0/1), `i16` (2), `u16` (2), `u32` (4), `i32` (4),
+`f32` (4, IEEE-754).
 
 | Tag | Name | Type | Units | Range or values | Access |
 |---|---|---|---|---|---|
@@ -305,7 +305,7 @@ IEEE-754).
 | `0x1A` | `trig.edge` | u8 | | 0 rising, 1 falling | read/write |
 | `0x1B` | `trig.source` | u8 | | 0 CH1, 1 CH2 (reg 0x06); the channel must be on | read/write, scope mode |
 | `0x1C` | `trig.level` | i16 | | -100..100 (reg 0x08 through `fpga_apply_trigger_level`) | read/write, scope mode |
-| `0x1D` | `trig.x` | i16 | LCD column | 8..312, where the trigger point sits | read/write |
+| `0x1D` | `trig.x` | i32 | LCD column | where the trigger point sits, at the current timebase: 8..312 with stock's FPGA design, far past the screen edges with ours (`BAD_ARG` outside) | read/write |
 | `0x1E` | `trig.code` | u8 | ADC code | reg 0x08 code in force | read-only |
 | `0x1F` | `active_ch` | u8 | | 0 CH1, 1 CH2: the channel the arrows and the channel menu act on | read/write |
 | `0x20`+8n | `chN.enabled` | u8 | bool | 0/1 (the trigger source follows a channel switched off) | read/write, scope mode |

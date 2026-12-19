@@ -808,7 +808,7 @@ static const struct { uint8_t key, type, rw; } key_table[] = {
     { ESP_KEY_TRIG_EDGE,      ESP_VT_U8,  KEY_RW },
     { ESP_KEY_TRIG_SOURCE,    ESP_VT_U8,  KEY_RW },
     { ESP_KEY_TRIG_LEVEL,     ESP_VT_I16, KEY_RW },
-    { ESP_KEY_TRIG_X,         ESP_VT_I16, KEY_RW },
+    { ESP_KEY_TRIG_X,         ESP_VT_I32, KEY_RW },
     { ESP_KEY_TRIG_CODE,      ESP_VT_U8,  KEY_RO },
     { ESP_KEY_ACTIVE_CH,      ESP_VT_U8,  KEY_RW },
     CH_KEYS(0u),
@@ -835,6 +835,7 @@ uint8_t esp_comm_vtype_size(uint8_t type)
     case ESP_VT_I16:
     case ESP_VT_U16: return 2;
     case ESP_VT_U32:
+    case ESP_VT_I32:
     case ESP_VT_F32: return 4;
     default:         return 0;
     }
@@ -995,7 +996,8 @@ static void handle_set_param(const esp_packet_t *pkt)
     case ESP_VT_U8:  v.i = (int32_t)(uint8_t)bits; break;
     case ESP_VT_I16: v.i = (int32_t)(int16_t)(uint16_t)bits; break;
     case ESP_VT_U16: v.i = (int32_t)(uint16_t)bits; break;
-    case ESP_VT_U32: v.i = (int32_t)bits; break;
+    case ESP_VT_U32:
+    case ESP_VT_I32: v.i = (int32_t)bits; break;
     case ESP_VT_F32:
         memcpy(&v.f, &bits, sizeof(v.f));
         if (!f32_finite(v.f)) {

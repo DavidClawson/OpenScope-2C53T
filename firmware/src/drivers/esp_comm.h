@@ -302,6 +302,7 @@ typedef esp_wave_result_t (*esp_wave_fn)(uint8_t channel_mask, esp_wave_snapshot
 #define ESP_VT_U16              3       /* [2] */
 #define ESP_VT_U32              4       /* [4] */
 #define ESP_VT_F32              5       /* [4] IEEE-754; NaN/inf refused on write */
+#define ESP_VT_I32              6       /* [4] */
 
 /* Keys. RO = reported only (SET_PARAM answers READ_ONLY). */
 #define ESP_KEY_MODE            0x01    /* u8  RO device_mode_t (SET_MODE changes it) */
@@ -329,7 +330,9 @@ typedef esp_wave_result_t (*esp_wave_fn)(uint8_t channel_mask, esp_wave_snapshot
 #define ESP_KEY_TRIG_EDGE       0x1A    /* u8     trigger_edge_t 0 rising 1 falling */
 #define ESP_KEY_TRIG_SOURCE     0x1B    /* u8     trigger_source_t 0 CH1 1 CH2 */
 #define ESP_KEY_TRIG_LEVEL      0x1C    /* i16    -100..100 (written through fpga_apply_trigger_level) */
-#define ESP_KEY_TRIG_X          0x1D    /* i16    trigger column 8..312 */
+#define ESP_KEY_TRIG_X          0x1D    /* i32    trigger column at the current timebase; the range
+                                         *        is trig_pos_clamp()'s: 8..312 with stock's FPGA
+                                         *        design, far past the screen edges with ours */
 #define ESP_KEY_TRIG_CODE       0x1E    /* u8  RO reg 0x08 code in force */
 #define ESP_KEY_ACTIVE_CH       0x1F    /* u8     0 CH1 1 CH2: what UP/DOWN adjust on the device */
 
