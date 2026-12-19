@@ -29,6 +29,12 @@ LEVEL_SPAN = 168                       # SCOPE_LEVEL_SPAN
 # the screen, 0.42 and 0.39 with it 1280 samples off. The check used to allow a
 # spread of 1.5 over 6 records, which that noise alone breaks 1 time in 6.
 STILL_N, STILL_SD = 20, 0.75
+# In peak detect the trigger is early: it sees each pair's maximum, which crosses
+# a rising level before the pair's middle does. Measured 2026-12-19 on the 101 Hz
+# sine, 24 records each: 1.66 samples on the screen and 1.60 off it, spread 0.57
+# and 0.52. One record against a limit around zero failed now and then, so this is
+# the mean of PEAK_N, and how far it may be from PEAK_EARLY.
+PEAK_N, PEAK_EARLY, PEAK_TOL = 12, -1.6, 1.3
 
 
 def fit(rec, f, fs, at):
@@ -66,6 +72,12 @@ def selftest():
     false, caught = np.mean(runs(0)), np.mean(runs(2))
     print("stillness limit: %.1f%% false alarms, catches %.0f%% of 2-sample jumps" % (100 * false, 100 * caught))
     bad += false > 0.005 or caught < 0.95
+    # the peak limit: the same, with the 0.35 the single reference record adds
+    off = lambda jump: np.mean([abs(rng.normal(jump, 0.57, PEAK_N).mean() + rng.normal(0, 0.35)) > PEAK_TOL
+                                for _ in range(4000)])
+    false, caught = off(0), min(off(-2), off(2))
+    print("peak limit: %.1f%% false alarms, catches %.0f%% of 2-sample shifts" % (100 * false, 100 * caught))
+    bad += false > 0.005 or caught < 0.95
     print("selftest:", "FAILED" if bad else "passed")
     return bad
 
@@ -101,18 +113,16 @@ def main():
     def wait_s(tx, fs):                # a record, start to finish, with margin
         return 6.0 + 4.0 * max(0, 672 - tx) / fs
 
-    def check(name, f, tx, code, ref, level=0, rising=True, peak=False):
+    def check(name, f, tx, code, ref, level=0, rising=True):
         fs = fs_of[code]
         fr = fresh_frame(sc, commits=2, timeout=wait_s(tx, fs))
         at = fr["off"] + fr["tx"]
         x = np.asarray(fr["ch1"], float)
-        if peak:
-            x = np.repeat((x[0::2] + x[1::2]) / 2, 2)
         v, sl, p = fit(x, f, fs, at)
         want = 128 + int(level * 256 / LEVEL_SPAN) - 28
         e = 0.0 if ref is None else phase_err(p, ref, f, fs)
         # one sample, plus 1.5 counts of noise at this slope, plus clock error
-        tol = (2.0 if peak else 1.0) + 1.5 / max(abs(sl), 0.1) + 1e-4 * abs(at)
+        tol = 1.0 + 1.5 / max(abs(sl), 0.1) + 1e-4 * abs(at)
         ok = (fr["anchor"] == 2 and fr["tx"] == tx and abs(e) <= tol and
               (sl > 0) == rising and abs(v - want) <= 1.5 + tol * abs(sl))
         rec(name, ok, "index %d, off by %+.2f smp, level %.1f (want %d), anchor %s, column %s"
@@ -148,7 +158,14 @@ def main():
         sc.trigger_level(0); sc.cmd("fpga scope edge falling")
         check("falling edge", f, -1120, 0x10, None, rising=False)
         sc.cmd("fpga scope edge rising")
-        sc.cmd("fpga scope peak on"); check("peak detect", f, -1120, 0x10, ref, peak=True)
+        sc.cmd("fpga scope peak on"); ps = []; held = True
+        for i in range(PEAK_N):
+            fr = fresh_frame(sc, commits=2 if i == 0 else 1, timeout=wait_s(-1120, 12500.0))
+            x = np.asarray(fr["ch1"], float)
+            _, sl, p = fit(np.repeat((x[0::2] + x[1::2]) / 2, 2), f, 12500.0, fr["off"] + fr["tx"])
+            ps.append(phase_err(p, ref, f, 12500.0)); held = held and fr["anchor"] == 2 and fr["tx"] == -1120 and sl > 0
+        rec("peak detect", held and abs(np.mean(ps) - PEAK_EARLY) <= PEAK_TOL,
+            "early by %.2f smp (want %.1f), mean of %d" % (-np.mean(ps), -PEAK_EARLY, PEAK_N))
         sc.cmd("fpga scope peak off"); check("peak detect off again", f, -1120, 0x10, ref)
 
         sc.timebase(0x12); hpos(-240); sc.timebase(0x10)

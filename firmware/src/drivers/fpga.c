@@ -3776,6 +3776,17 @@ bool fpga_acq_mode_set(fpga_acquire_t m)
     return true;
 }
 fpga_acquire_t fpga_acq_mode_requested(void) { return acq_mode; }
+/* Our design's fast engine (codes 0x00-0x06 and 0x08, M72) has neither mode,
+ * and averaging needs the 25 converter readings per sample of 0x0B (M71). The
+ * setting is kept; the FPGA gets plain samples until the timebase allows it. */
+bool fpga_acq_mode_possible(fpga_acquire_t m)
+{
+    const uint8_t code = acq_rate_idx;
+    if (m == FPGA_ACQ_PEAK)    return code == 0x07u || code >= 0x09u;
+    if (m == FPGA_ACQ_AVERAGE) return code >= 0x0Bu;
+    return true;
+}
+static inline bool acq_mode_now(fpga_acquire_t m) { return acq_mode == m && fpga_acq_mode_possible(m); }
 fpga_acquire_t fpga_acq_mode_active(void)
 {
     return acq_hw_fmt <= 0 ? FPGA_ACQ_PLAIN : (acq_hw_fmt & 1) ? FPGA_ACQ_PEAK :
@@ -3965,7 +3976,7 @@ static void trig_level_write(int32_t q4)
 }
 
 int32_t fpga_acq_trig_q4_get(void) { return acq_trig_q4; }
-bool    fpga_acq_fine_level(void)  { return FPGA_HW_EDGE_SELECT && acq_mode == FPGA_ACQ_AVERAGE; }
+bool    fpga_acq_fine_level(void)  { return FPGA_HW_EDGE_SELECT && acq_mode_now(FPGA_ACQ_AVERAGE); }
 
 bool fpga_apply_trigger_q4(int32_t q4)
 {
@@ -4285,8 +4296,8 @@ static void fpga_warmtest_acq_task(void *pv)
             /* A re-prime means the level, source or timebase changed. */
             bool refill = !capture_in_flight;
             /* Time view only: FFT and X-Y need evenly spaced samples. */
-            const bool peak = acq_mode == FPGA_ACQ_PEAK && scope_view == SCOPE_VIEW_TIME;
-            const bool avg = acq_mode == FPGA_ACQ_AVERAGE;
+            const bool peak = acq_mode_now(FPGA_ACQ_PEAK) && scope_view == SCOPE_VIEW_TIME;
+            const bool avg = acq_mode_now(FPGA_ACQ_AVERAGE);
             if (acq_edge_filter)
                 want = (uint8_t)(((peak ? FPGA_HW_EDGE_HYST_PEAK : avg ? FPGA_HW_EDGE_HYST_AVG : FPGA_HW_EDGE_HYST) << 4) |
                        (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING ? 1u : 2u));

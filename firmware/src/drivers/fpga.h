@@ -1152,6 +1152,7 @@ bool    fpga_acq_peak_set(bool on);
 typedef enum { FPGA_ACQ_PLAIN = 0, FPGA_ACQ_PEAK, FPGA_ACQ_AVERAGE, FPGA_ACQ_MODES } fpga_acquire_t;
 bool            fpga_acq_mode_set(fpga_acquire_t m);   /* false: not with this bitstream */
 fpga_acquire_t fpga_acq_mode_requested(void);
+bool            fpga_acq_mode_possible(fpga_acquire_t m);   /* at the timebase in force */
 fpga_acquire_t fpga_acq_mode_active(void);             /* what the FPGA was last told */
 /* The fractions (dsp/avg_sample.h) that go with p, a pointer into the CH1 or
  * CH2 record, or NULL when the record in the buffers was not averaged. */

@@ -23,6 +23,13 @@
 #include <string.h>
 #include <math.h>
 
+/* Built twice: for stock's FPGA design and, with FPGA_HW_EDGE_SELECT, for ours. */
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+#define OWN 1
+#else
+#define OWN 0
+#endif
+
 static int failures = 0;
 
 #define CHECK(cond, ...)                                                      \
@@ -39,7 +46,7 @@ static int failures = 0;
  * measured 125 MS/s on CH1 (stock's 250 MS/s interleave is not reproduced). */
 static const struct { uint8_t code; float fs; } exp74[] = {
     { 0x00, 125e6f }, { 0x01, 125e6f }, { 0x02, 125e6f }, { 0x03, 125e6f },
-    { 0x04, 125e6f }, { 0x05, 50e6f },  { 0x06, 25e6f },  { 0x07, 12.5e6f },
+    { 0x04, 125e6f }, { 0x05, OWN ? 62.5e6f : 50e6f },  { 0x06, 25e6f },  { 0x07, 12.5e6f },
     { 0x08, 5e6f },   { 0x09, 2.5e6f }, { 0x0A, 1.25e6f },{ 0x0B, 500e3f },
     { 0x0C, 250e3f }, { 0x0D, 125e3f }, { 0x0E, 50e3f },  { 0x0F, 25e3f },
     { 0x10, 12.5e3f },{ 0x11, 5e3f },   { 0x12, 2.5e3f }, { 0x13, 1.25e3f }, { 0x14, 500.0f },
@@ -162,7 +169,7 @@ static void test_labels(void)
 {
     const struct { uint8_t code; const char *want; } lbl[] = {
         { 0x04, "256ns" },   /* 32 / 125 MS/s */
-        { 0x05, "640ns" },
+        { 0x05, OWN ? "512ns" : "640ns" },
         { 0x06, "1.28us" },
         { 0x07, "2.56us" },
         { 0x08, "6.40us" },
