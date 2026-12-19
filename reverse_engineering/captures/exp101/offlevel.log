@@ -1,0 +1,20 @@
+04       125 MS/s  on the signal: res 0.7 breaks 0.0 [70..149] | off the signal: res 27.5 breaks 14.5 [0..220] | on again: res 0.7 breaks 0.0 [70..149]
+05      62.5 MS/s  on the signal: res 0.7 breaks 0.0 [71..149] | off the signal: res 27.0 breaks 13.3 [0..218] | on again: res 0.7 breaks 0.0 [71..149]
+06        25 MS/s  on the signal: res 0.7 breaks 0.0 [72..149] | off the signal: res 26.4 breaks 13.0 [0..154] | on again: res 0.7 breaks 0.0 [72..149]
+07      12.5 MS/s  on the signal: res 0.6 breaks 0.0 [74..151] | off the signal: res 26.4 breaks 5.7 [18..216] | on again: res 0.6 breaks 0.0 [74..151]
+08         5 MS/s  on the signal: res 0.7 breaks 0.0 [72..148] | off the signal: res 23.3 breaks 1.5 [69..208] | on again: res 0.7 breaks 0.0 [72..148]
+09       2.5 MS/s  on the signal: res 0.6 breaks 0.0 [74..150] | off the signal: res 9.1 breaks 0.7 [17..162] | on again: res 0.6 breaks 0.0 [75..149]
+0A      1.25 MS/s  on the signal: res 0.6 breaks 0.0 [75..150] | off the signal: res 10.3 breaks 0.7 [75..150] | on again: res 0.6 breaks 0.0 [75..150]
+0B       0.5 MS/s  on the signal: res 0.6 breaks 0.0 [75..149] | off the signal: res 14.6 breaks 1.2 [75..149] | on again: res 0.6 breaks 0.0 [75..149]
+0D     0.125 MS/s  on the signal: res 0.6 breaks 0.0 [75..149] | off the signal: res 18.0 breaks 1.0 [76..149] | on again: res 0.6 breaks 0.0 [75..149]
+10    0.0125 MS/s  on the signal: res 0.6 breaks 0.0 [75..149] | off the signal: res 18.6 breaks 0.8 [75..149] | on again: res 0.6 breaks 0.0 [75..149]
+r5 0.5 Vpp   1.030 MHz ch1 13.40 res 0.67  ch2 13.79 res 0.75
+r5 0.5 Vpp   0.103 MHz ch1 13.21 res 0.55  ch2 13.15 res 0.56
+r5 0.5 Vpp  55.300 MHz ch1 12.65 res 0.84  ch2 11.82 res 0.85
+r5 0.5 Vpp  59.300 MHz ch1 12.06 res 0.76  ch2 11.43 res 0.96
+r5 0.5 Vpp   1.030 MHz ch1 13.41 res 0.65  ch2 13.83 res 0.74
+r5 1.4 Vpp   1.030 MHz ch1 37.56 res 0.72  ch2 37.74 res 0.75
+r5 1.4 Vpp   0.103 MHz ch1 36.95 res 0.61  ch2 37.03 res 0.60
+r5 1.4 Vpp  55.300 MHz ch1 33.87 res 1.22  ch2 31.83 res 1.47
+r5 1.4 Vpp  59.300 MHz ch1 32.06 res 1.35  ch2 31.03 res 1.45
+r5 1.4 Vpp   1.030 MHz ch1 37.55 res 0.73  ch2 37.77 res 0.76
