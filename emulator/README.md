@@ -7,6 +7,9 @@ needed.
 
 ![The viewer: the scope screen in the emulator, keys below](viewer.png)
 
+To look at screens and menus only, the [web simulator](web/README.md) runs the
+same UI code in a browser and needs no Renode.
+
 ## Quick start
 
 ```bash
