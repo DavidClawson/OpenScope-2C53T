@@ -44,13 +44,21 @@
 
 ## New
 
-**Catch pulses shorter than the sample rate.** We wrote our own design for the scope's FPGA, and its first feature is peak detect. Both halves show the same signal:
+**Our own FPGA design.** We wrote a replacement for the design FNIRSI loads into the scope's FPGA. It's experimental and a separate build, and it can do things the original can't. [How it works, how to try it, and ideas to pick up](docs/fpga_guide.md).
+
+*Peak detect* catches pulses shorter than the sample rate. Both halves show the same signal:
 
 <p align="center">
   <img src="docs/screenshots/scope-peak-detect.gif" width="480" alt="Ten captures of the same signal: pulses mostly missing, then all visible">
 </p>
 
-It's experimental and a separate build. [How it works, how to try it, and ideas to pick up](docs/fpga_guide.md).
+*Averaging* pulls small signals out of the noise. This is the same 100 mV sine, without and with it:
+
+| Normal | Average |
+|---|---|
+| ![A ragged staircase](docs/screenshots/scope-average-off.png) | ![A smooth sine](docs/screenshots/scope-average-on.png) |
+
+You can also *move the trigger* along the time axis, to see more of what came before it or wait for what comes long after.
 
 **A bigger trace, when you want it.** The softkey bar can hide until you press a key. One user asked for it, and it's a setting you can turn on ([v0.6.0-rc2](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc2), a pre-release; [tell us how it feels](https://github.com/DavidClawson/OpenScope-2C53T/issues/146)).
 
