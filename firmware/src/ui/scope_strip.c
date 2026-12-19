@@ -212,12 +212,29 @@ void scope_strip_cells(uint8_t preset, const scope_strip_input_t *in,
                        scope_strip_cell_t out[SCOPE_STRIP_CELLS])
 {
     memset(out, 0, sizeof(scope_strip_cell_t) * SCOPE_STRIP_CELLS);
-    const float pp  = (float)in->m.pp_robust;
+    if (in->peak) {
+        static const char *const lbl[SCOPE_STRIP_PRESET_COUNT][SCOPE_STRIP_CELLS] = {
+            [SCOPE_STRIP_BASIC]  = { "Freq", "Vpp", "Vrms", "Duty" },
+            [SCOPE_STRIP_LEVELS] = { "+Pk", "-Pk", "Vpp", "Vrms" },
+            [SCOPE_STRIP_TIMING] = { "Freq", "Per", "Rise", "Fall" },
+        };
+        if (preset >= SCOPE_STRIP_PRESET_COUNT) preset = SCOPE_STRIP_BASIC;
+        for (int i = 0; i < SCOPE_STRIP_CELLS; i++) {
+            if (strcmp(lbl[preset][i], "Vpp") == 0)
+                amplitude(&out[i], "Vpp", in, (float)in->m.pp);
+            else
+                na(&out[i], lbl[preset][i]);
+        }
+        return;
+    }
+    const float lo  = in->m.fine ? in->m.lo_fine : (float)in->m.lo_robust;
+    const float hi  = in->m.fine ? in->m.hi_fine : (float)in->m.hi_robust;
+    const float pp  = in->m.fine ? hi - lo : (float)in->m.pp_robust;
     const float rms = in->m.ac_rms;
     switch (preset) {
     case SCOPE_STRIP_LEVELS:
-        amplitude(&out[0], "+Pk", in, (float)in->m.hi_robust - in->m.mean);
-        amplitude(&out[1], "-Pk", in, in->m.mean - (float)in->m.lo_robust);
+        amplitude(&out[0], "+Pk", in, hi - in->m.mean);
+        amplitude(&out[1], "-Pk", in, in->m.mean - lo);
         amplitude(&out[2], "Vpp", in, pp);
         amplitude(&out[3], "Vrms", in, rms);
         break;

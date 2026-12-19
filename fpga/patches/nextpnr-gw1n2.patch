@@ -1,0 +1,162 @@
+diff --git a/himbaechel/uarch/gowin/CMakeLists.txt b/himbaechel/uarch/gowin/CMakeLists.txt
+index b3797823..51319b3f 100644
+--- a/himbaechel/uarch/gowin/CMakeLists.txt
++++ b/himbaechel/uarch/gowin/CMakeLists.txt
+@@ -25,7 +25,7 @@ add_nextpnr_himbaechel_microarchitecture(${uarch}
+     CORE_SOURCES ${SOURCES}
+ )
+ 
+-set(ALL_HIMBAECHEL_GOWIN_DEVICES GW1N-1 GW1NZ-1 GW1N-4 GW1N-9 GW1N-9C GW1NS-4 GW2A-18 GW2A-18C GW5A-25A GW5AST-138C)
++set(ALL_HIMBAECHEL_GOWIN_DEVICES GW1N-1 GW1N-2 GW1NZ-1 GW1N-4 GW1N-9 GW1N-9C GW1NS-4 GW2A-18 GW2A-18C GW5A-25A GW5AST-138C)
+ set(HIMBAECHEL_GOWIN_DEVICES ${ALL_HIMBAECHEL_GOWIN_DEVICES} CACHE STRING
+     "Include support for these Gowin devices (available: ${ALL_HIMBAECHEL_GOWIN_DEVICES})")
+ if (HIMBAECHEL_GOWIN_DEVICES STREQUAL "all")
+diff --git a/himbaechel/uarch/gowin/globals.cc b/himbaechel/uarch/gowin/globals.cc
+index 64c230d1..4532bb8d 100644
+--- a/himbaechel/uarch/gowin/globals.cc
++++ b/himbaechel/uarch/gowin/globals.cc
+@@ -17,6 +17,7 @@
+  *
+  */
+ 
++#include <cstdlib>
+ #include "log.h"
+ #include "nextpnr.h"
+ #include "util.h"
+@@ -62,6 +63,46 @@ struct GowinGlobalRouter
+                 id_P37C, id_P37D, id_P46A, id_P46B, id_P46C, id_P46D, id_P47A, id_P47B, id_P47C, id_P47D);
+     }
+ 
++    // fpga-2c53t M64: NEXTPNR_GOWIN_PLL_SPINES="SRC:SPINEa,SPINEb;SRC2:..."
++    // restricts PLL-output -> spine pips to the listed pairs (sources not
++    // listed get no spine at all). The GW1N-2 clock table offers every
++    // TRPLL0CLKx on every SPINE16-21, inherited from another die; on silicon
++    // only the pairings stock's bitstream uses were seen to carry a clock.
++    // pip names are TILE/DST/SRC; wires are nodes, so the PLL output's name
++    // survives only in the pip name (its source node is the PLL's F wire).
++    bool pll_spine_pip_ok(PipId pip) const
++    {
++        IdStringList n = ctx->getPipName(pip);
++        if (n.size() < 3)
++            return true;
++        std::string dst = n[1].str(ctx), src = n[2].str(ctx);
++        if (dst.rfind("SPINE", 0) != 0)
++            return true;
++        return pll_spine_allowed(src, dst);
++    }
++
++    bool pll_spine_allowed(const std::string &src, const std::string &dst) const
++    {
++        static const char *env = getenv("NEXTPNR_GOWIN_PLL_SPINES");
++        if (!env || src.find("PLL") == std::string::npos)
++            return true;
++        std::string list(env);
++        size_t pos = 0;
++        while (pos < list.size()) {
++            size_t semi = list.find(';', pos);
++            std::string item = list.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
++            size_t colon = item.find(':');
++            if (colon != std::string::npos && item.substr(0, colon) == src) {
++                std::string spines = "," + item.substr(colon + 1) + ",";
++                return spines.find("," + dst + ",") != std::string::npos;
++            }
++            if (semi == std::string::npos)
++                break;
++            pos = semi + 1;
++        }
++        return false;
++    }
++
+     // allow io->global, global->global and global->tile clock
+     bool global_pip_filter(PipId pip, WireId src_wire) const
+     {
+@@ -86,6 +127,8 @@ struct GowinGlobalRouter
+         } else {
+             res = (src_valid && dst_valid) || (src_valid && is_local(dst_type)) || (is_local(src_type) && dst_valid);
+         }
++        if (res && !pll_spine_pip_ok(pip))
++            res = false;
+         if (ctx->debug && false /*&& res*/) {
+             log_info("%s <- %s [%s <- %s]\n", ctx->nameOfWire(ctx->getPipDstWire(pip)),
+                      ctx->nameOfWire(ctx->getPipSrcWire(pip)), dst_type.c_str(ctx), src_type.c_str(ctx));
+@@ -292,7 +335,13 @@ struct GowinGlobalRouter
+             bool bfs_res;
+             bfs_res = backwards_bfs_route(
+                     net, src, dst, 1000000, false,
+-                    [&](PipId pip, WireId src_wire) { return (is_relaxed_sink(usr) || pip_filter(pip, src)); }, path);
++                    [&](PipId pip, WireId src_wire) {
++                        // M64: the PLL-spine restriction holds for relaxed sinks too
++                        if (!pll_spine_pip_ok(pip))
++                            return false;
++                        return (is_relaxed_sink(usr) || pip_filter(pip, src));
++                    },
++                    path);
+             if (bfs_res) {
+                 routed = routed == ROUTED_PARTIALLY ? routed : ROUTED_ALL;
+             } else {
+@@ -1362,7 +1411,15 @@ struct GowinGlobalRouter
+         }
+ 
+         // segmented nets
+-        if (gwu.get_segments_count() != 0) {
++        // fpga-2c53t M63: NEXTPNR_GOWIN_NO_SEGMENTS=1 leaves these nets to the
++        // general router. apicula's GW1N-2 segment map (_segment_data) is
++        // derived from GW1N-1 and unvalidated; a reset net put on segment 0
++        // did not reach its flops on silicon (docs/06 M63).
++        const char *no_seg = getenv("NEXTPNR_GOWIN_NO_SEGMENTS");
++        if (no_seg && *no_seg && *no_seg != '0') {
++            if (!seg_nets.empty())
++                log_info("NEXTPNR_GOWIN_NO_SEGMENTS: %d net(s) left to the general router.\n", int(seg_nets.size()));
++        } else if (gwu.get_segments_count() != 0) {
+             route_segmented(seg_nets);
+         }
+ 
+diff --git a/himbaechel/uarch/gowin/gowin_arch_gen.py b/himbaechel/uarch/gowin/gowin_arch_gen.py
+index 2bda0e00..66fb2f6b 100644
+--- a/himbaechel/uarch/gowin/gowin_arch_gen.py
++++ b/himbaechel/uarch/gowin/gowin_arch_gen.py
+@@ -5,6 +5,8 @@ import importlib.resources
+ import gzip
+ import re
+ import argparse
++import os
++_STRICT_VCC = os.environ.get("NEXTPNR_GOWIN_STRICT_VCC") == "1"
+ 
+ sys.path.append(path.join(path.dirname(__file__), "../.."))
+ from himbaechel_dbgen.chip import *
+@@ -608,6 +610,14 @@ def create_switch_matrix(tt: TileType, db: chipdb, x: int, y: int):
+         if not tt.has_wire(dst):
+             tt.create_wire(dst, get_wire_type(dst))
+         for src in srcs.keys():
++            # M59 (fpga-2c53t): on GW1N-2 silicon a "VCC" pip with no fuse bits
++            # does NOT give a 1 on X03/X04/X07/X08 and the x26x/x27x wires (ALU
++            # constant inputs read 0 there). With NEXTPNR_GOWIN_STRICT_VCC=1, drop
++            # those pips so VCC is routed only through pips with real bits. CE/CLK/
++            # LSR/SEL keep theirs: stock's 320 flops prove "no bits" is right there.
++            if (_STRICT_VCC and src == 'VCC' and not srcs[src]
++                    and not dst.startswith(('CE', 'CLK', 'LSR', 'SEL'))):
++                continue
+             assert src in db.wire_delay, f"No timing info for {src} wire"
+             if not tt.has_wire(src):
+                 if src in {"VSS", "VCC"}:
+@@ -1021,7 +1031,7 @@ def create_io_tiletype(chip: Chip, db: chipdb, x: int, y: int, ttyp: int, tdesc:
+     tt = chip.create_tile_type(tiletype)
+     tt.extra_data = TileExtraData(chip.strs.id(typename))
+ 
+-    simple_io = y in db.simplio_rows and chip.name in {'GW1N-1', 'GW1NZ-1', 'GW1N-4'}
++    simple_io = y in db.simplio_rows and chip.name in {'GW1N-1', 'GW1NZ-1', 'GW1N-2', 'GW1N-4'}
+     if simple_io:
+         rng = 10
+     else:
+@@ -1557,6 +1567,11 @@ def create_pll_tiletype(chip: Chip, db: chipdb, x: int, y: int, ttyp: int, tdesc
+     else:
+         pll_name = 'RPLLA'
+         bel_type = 'rPLL'
++    if pll_name not in db[y, x].bels:
++        # GW1N-2 (WIP): PLL not yet in chipdb (partType-1 extended table / M4).
++        # Emit the tile without a PLL bel so logic/routing/IO still round-trip.
++        tdesc.tiletype = tiletype
++        return tt
+     portmap = db[y, x].bels[pll_name].portmap
+     pll = tt.create_bel("PLL", bel_type, z = PLL_Z)
+     pll.flags = BEL_FLAG_GLOBAL

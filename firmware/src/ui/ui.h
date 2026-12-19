@@ -124,7 +124,7 @@ extern volatile uint8_t       math_op;        /* math_op_t cast */
 extern volatile bool          persist_enabled;
 
 #define SETTINGS_ITEM_COUNT     12
-#define SETTINGS_OSC_ITEM_COUNT 8
+#define SETTINGS_OSC_ITEM_COUNT 9
 #define SETTINGS_ABOUT_LINES    5
 #define METER_SUBMODE_COUNT     11
 /* Meter views (softkey UI, 2026-10-06), cycled by the View softkey (PRM):
@@ -169,7 +169,9 @@ bool ui_request_redraw_all(void);
 /* Where the trigger point landed in the last drawn window (column, -1 = free
  * run) and how it was found (0 none, 1 soft midline, 2 hardware level
  * crossing of a time-ordered record). */
-int16_t scope_ui_trig_x_actual(void);
+int32_t scope_ui_trig_x_actual(void);
+/* Over any scope view while fpga_wrong_design(): what is wrong, what to do. */
+void    draw_fpga_design_notice(void);
 /* Repaint the mask pass/fail readout (right half of the strip's CH2 row) --
  * main.c calls it when scope_mask_epoch() moves. */
 void scope_ui_mask_slot_refresh(void);

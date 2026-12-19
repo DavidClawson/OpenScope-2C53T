@@ -117,6 +117,24 @@ int main(void)
         in.m.rise_samples = in.m.fall_samples = smps[si];
 
         scope_strip_cell_t c[SCOPE_STRIP_CELLS];
+        /* A peak-detect record: same labels, and nothing but Vpp has a value. */
+        {
+            scope_strip_cell_t q[SCOPE_STRIP_CELLS];
+            scope_strip_cells(p, &in, c);
+            in.peak = true;
+            in.m.pp = (uint8_t)(in.m.pp_robust + 1u);       /* distinguishable */
+            scope_strip_cells(p, &in, q);
+            for (int i = 0; i < SCOPE_STRIP_CELLS; i++) {
+                bool vpp = !strcmp(q[i].label, "Vpp");
+                CHECK(!strcmp(q[i].label, c[i].label), "peak: preset %u cell %d label changed", p, i);
+                CHECK(scope_strip_cell_fits(&q[i]), "peak: \"%s %s\" does not fit", q[i].label, q[i].value);
+                CHECK((vpp && have) != !strcmp(q[i].value, "--"), "peak: %s reads \"%s\"", q[i].label, q[i].value);
+                if (vpp && have && !clip && in.k <= 0.0f)
+                    CHECK(atoi(q[i].value) == in.m.pp, "peak: Vpp is not max - min");
+            }
+            in.peak = false;
+            in.m.pp = in.m.pp_robust;
+        }
         scope_strip_cells(p, &in, c);
         for (int i = 0; i < SCOPE_STRIP_CELLS; i++, cells++) {
             CHECK(c[i].label && c[i].label[0], "preset %u cell %d: no label", p, i);

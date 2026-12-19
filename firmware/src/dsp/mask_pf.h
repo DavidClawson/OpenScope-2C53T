@@ -102,6 +102,7 @@ typedef struct {
     uint8_t trig_code;              /* reg 0x08 code in force */
     uint8_t trig_edge;              /* 0 rising, 1 falling */
     uint8_t trig_src;               /* 0 CH1, 1 CH2 */
+    uint8_t peak;                   /* 1 = peak-detect record (min/max pairs) */
 } mask_pf_cond_t;
 
 /* Bit per field of mask_pf_cond_t, for mask_pf_cond_diff(). */
@@ -112,6 +113,7 @@ typedef struct {
 #define MASK_PF_C_TRIG_LEVEL 0x10u
 #define MASK_PF_C_TRIG_EDGE  0x20u
 #define MASK_PF_C_TRIG_SRC   0x40u
+#define MASK_PF_C_PEAK       0x80u
 
 typedef struct {
     const volatile uint8_t *rec[MASK_PF_NCH];  /* NULL = channel absent */

@@ -8,7 +8,7 @@ in March 2026 and is now substantially out of date.
 > **Update 2026-10-01.** This comparison describes the 2026-08-13 build and predates v0.4.0;
 > several rows have moved since (timebase, measurement badges, FFT input, trigger level,
 > settings persistence). Where each feature stands now is
-> [README § Feature maturity](../README.md#feature-maturity). The dated notes below mark the
+> [Feature maturity](status.md#feature-maturity). The dated notes below mark the
 > timebase and absolute-accuracy claims that later measurements contradict; the full refresh
 > against the matrix is still owed (issue #12).
 
@@ -115,7 +115,7 @@ Legend: ✅ works · ⚠️ partial / caveated · 🔬 code exists but is not re
 > 2026-08-13 build. The timebase is SPI3 register `0x01`, whose low nibble selects a 1-2-5 rate
 > ladder, and the UI control has reached it since 2026-08-19
 > ([EXP-17](experiments/2026-08-19-17-the-timebase-button-did-nothing.md)); the netlist reading
-> below ("no rate-control logic") was wrong ([README § Help Wanted, item 3](../README.md#help-wanted)).
+> below ("no rate-control logic") was wrong ([EXP-17](experiments/2026-08-19-17-the-timebase-button-did-nothing.md)).
 > [EXP-63](https://github.com/DavidClawson/OpenScope-2C53T/pull/51) ([#50](https://github.com/DavidClawson/OpenScope-2C53T/issues/50)) then measured codes `0x0D`–`0x08` on bench unit #3 with a
 > crystal-derived source through the acq path — 124,968 / 250,089 / 500,203 / 1,249,691 /
 > 2,500,893 / 4,990,070 S/s, R² 1.0000, fold-tested — and fitted `0x07`/`0x06` at 12,498,676 /

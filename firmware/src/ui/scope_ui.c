@@ -16,8 +16,10 @@
 #include "theme.h"
 #include "scope_state.h"
 #include "scope_geom.h"
+#include "scope_layout.h"
 #include "scope_strip.h"
 #include "softkey.h"
+#include "avg_sample.h"
 #include "scope_measure.h"
 #include "scope_cal.h"
 #include "scope_timebase.h"
@@ -31,6 +33,7 @@
 #include "task.h"       /* xTaskGetTickCount — the out-of-scope popup overlay */
 #include "scope_trigger.h"
 #include "trig_edge.h"
+#include "trig_pos.h"
 #include "scope_mask.h"
 #ifdef FEATURE_FFT
 #include "fft_live.h"
@@ -48,7 +51,7 @@
 
 #define SCOPE_TOP       SCOPE_PLOT_TOP     /* below the status bar (scope_geom.h) */
 #define SCOPE_BOT       SCOPE_PLOT_BOT     /* above the measurement strip */
-#define SCOPE_H         SCOPE_PLOT_H       /* 168 px = 8 x 21 px divisions */
+#define SCOPE_H         SCOPE_PLOT_H       /* 168 or 216 px = 8 x 21 or 27 px */
 #define SCOPE_MID_Y     (SCOPE_TOP + SCOPE_H / 2)
 #ifdef SCOPE_DEBUG_OVERLAY
 #define SCOPE_DBG_Y     (SCOPE_BOT - 44)   /* top of the debug strip */
@@ -61,7 +64,7 @@
 #ifdef SCOPE_DEBUG_OVERLAY
 #define LIVE_BAND_BOT   SCOPE_DBG_Y
 #else
-#define LIVE_BAND_BOT   SCOPE_BOT
+#define LIVE_BAND_BOT   SCOPE_VIS_BOT      /* above the bar when it covers the plot */
 #endif
 
 /*
@@ -336,6 +339,7 @@ static bool measure_live_channel(const volatile uint8_t *buf,
     for (int attempt = 0; attempt < 3; attempt++) {
         uint32_t g0 = fpga_acq_frame_generation();
         scope_measure_record((const uint8_t *)buf, FPGA_ADC_BUF_SIZE, m);
+        scope_measure_refine((const uint8_t *)buf, (const int8_t *)fpga_acq_frac(buf), FPGA_ADC_BUF_SIZE, m);
         if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
             break;
     }
@@ -363,16 +367,16 @@ static bool measure_live_channel(const volatile uint8_t *buf,
  * 206 before). If either changes, the label silently
  * starts meaning something else, so make that a build failure instead.
  */
-_Static_assert((SCOPE_GRID_PX * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_COUNTS_PER_DIV,
-               "grid pitch no longer matches SCOPE_CAL_COUNTS_PER_DIV — "
-               "the volts/div labels in the status bar would be wrong");
-_Static_assert(SCOPE_GRID_PX * SCOPE_GRID_DIVS == SCOPE_H,
-               "the grid must divide the plot exactly, or the centre line "
-               "falls between two grid lines");
-_Static_assert(SCOPE_BOT + SCOPE_STRIP_H == SOFTKEY_BAR_Y,
+#define PLOT_H_OK(h) ((h) % SCOPE_GRID_DIVS == 0 && \
+                      ((h) / SCOPE_GRID_DIVS * 256 + (h) / 2) / (h) == (int)SCOPE_CAL_COUNTS_PER_DIV)
+_Static_assert(PLOT_H_OK(SCOPE_PLOT_BOT_SHORT - SCOPE_PLOT_TOP) && PLOT_H_OK(SCOPE_PLOT_H_MAX),
+               "the grid must divide the plot exactly, and its pitch match "
+               "SCOPE_CAL_COUNTS_PER_DIV — or the volts/div labels are wrong");
+_Static_assert(SCOPE_PLOT_BOT_TALL <= LCD_HEIGHT, "the tall plot must fit the screen");
+_Static_assert(SCOPE_PLOT_BOT_SHORT + SCOPE_STRIP_H == SOFTKEY_BAR_Y,
                "the plot and the measurement strip must end where the softkey bar starts");
-_Static_assert(PERSIST_HEIGHT == SCOPE_H,
-               "persistence rows would draw into the softkey bar");
+_Static_assert(PERSIST_HEIGHT == SCOPE_PLOT_H_MAX,
+               "persistence rows must cover the tallest plot and no more");
 
 /* The cal table is indexed by the frontend range index, so its length and
  * the UI's range count are the same quantity counted twice. */
@@ -544,15 +548,18 @@ static void strip_gather(const scope_state_t *ss, uint8_t ch, scope_strip_input_
     in->enabled = c->enabled;
     if (!c->enabled)
         return;
+    in->peak = fpga_acq_record_peak();
     in->have = measure_live_channel(buf, &in->m);
+    in->peak = in->peak || fpga_acq_record_peak();   /* either side of the pass */
     in->k  = scope_cal_volts_per_count((uint8_t)(ch + 1u), c->vdiv_idx);
     /* timebase_idx IS the reg-0x01 code; status_bar.c reads it the same way. */
     in->fs = scope_timebase_sample_rate(ss->timebase_idx);
-    in->hz = strip_freq(ch, in->have, buf, in->fs, &in->fs_low);
+    in->hz = strip_freq(ch, in->have && !in->peak, buf, in->fs, &in->fs_low);
 }
 
 static void draw_strip(const scope_state_t *ss, const theme_t *th)
 {
+    if (!scope_bars_shown()) return;        /* it comes and goes with the softkey bar */
     scope_strip_input_t in;
     const bool mask = (scope_mask_state() != MASK_PF_EMPTY);
     strip_gather(ss, 0, &in);
@@ -565,6 +572,7 @@ static void draw_strip(const scope_state_t *ss, const theme_t *th)
 
 void scope_ui_mask_slot_refresh(void)
 {
+    if (!scope_bars_shown()) return;
     if (scope_mask_state() == MASK_PF_EMPTY)
         draw_strip(scope_state_get(), theme_get());   /* mask just cleared: the CH2 row's cells come back */
     else
@@ -574,6 +582,20 @@ void scope_ui_mask_slot_refresh(void)
 /* ═══════════════════════════════════════════════════════════════════
  * Quick-change popup overlay
  * ═══════════════════════════════════════════════════════════════════ */
+
+void draw_fpga_design_notice(void)
+{
+    const theme_t *th = theme_get();
+    const uint16_t x = 20, w = LCD_WIDTH - 40, y = (uint16_t)(SCOPE_TOP + 30), h = 74;
+    lcd_fill_rect(x, y, w, h, th->warning);
+    lcd_fill_rect(x + 1, y + 1, w - 2, h - 2, th->background);
+    font_draw_string_center(LCD_WIDTH / 2, (uint16_t)(y + 8), "Old FPGA design running",
+                            th->warning, th->background, &font_medium);
+    font_draw_string_center(LCD_WIDTH / 2, (uint16_t)(y + 34), "Switch off and unplug USB.",
+                            th->text_primary, th->background, &font_small);
+    font_draw_string_center(LCD_WIDTH / 2, (uint16_t)(y + 52), "When the screen is dark, switch on again.",
+                            th->text_primary, th->background, &font_small);
+}
 
 static void draw_popup_box(const theme_t *th)
 {
@@ -650,8 +672,8 @@ void scope_popup_overlay_tick(void)
 typedef struct {
     bool    on;
     int16_t y_top, y_bot;
-    int     h, span;
-    uint8_t mn;
+    int     h, span, mn;      /* span and mn in 1/256 counts (dsp/avg_sample.h) */
+    const volatile int8_t *fr; /* the drawn samples' fractions, or NULL */
 } autofit_t;
 
 /* mask_ch: the channel this band draws (0/1), or -1. When a finished mask
@@ -663,19 +685,22 @@ static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
                          int16_t y_top, int16_t y_bot, int8_t mask_ch)
 {
     uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
-    uint8_t mn = 255, mx = 0;
+    const volatile int8_t *fr = fpga_acq_frac(buf);
+    int mn = 255 * 256, mx = 0;
     for (uint16_t x = 0; x < n; x++) {
-        uint8_t sv = buf[x];
+        int sv = avg_fine(buf, fr, x);
         if (sv < mn) mn = sv;
         if (sv > mx) mx = sv;
     }
     uint8_t elo, ehi;
     if (mask_ch >= 0 && scope_mask_extent((uint8_t)mask_ch, &elo, &ehi)) {
-        if (elo < mn) mn = elo;
-        if (ehi > mx) mx = ehi;
+        if (elo * 256 < mn) mn = elo * 256;
+        if (ehi * 256 > mx) mx = ehi * 256;
     }
-    int span = (int)mx - (int)mn;
-    if (span < 8) span = 8;                 /* don't zoom pure noise to full band */
+    /* Don't zoom pure noise to full band; averaging leaves far less of it. */
+    const int span_min = fr ? 2 * 256 : 8 * 256;
+    int span = mx - mn;
+    if (span < span_min) span = span_min;
     int h = (int)(y_bot - y_top) - 3;       /* usable height, small margin */
     if (h < 4) h = 4;
 
@@ -685,14 +710,20 @@ static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
     a->h     = h;
     a->span  = span;
     a->mn    = mn;
+    a->fr    = fr;
+}
+
+static inline int16_t autofit_y_fine(const autofit_t *a, int v)
+{
+    int yy = (int)(a->y_bot - 2) - ((v - a->mn) * a->h) / a->span;
+    if (yy < a->y_top) yy = a->y_top;
+    if (yy >= a->y_bot) yy = a->y_bot - 1;
+    return (int16_t)yy;
 }
 
 static inline int16_t autofit_y(const autofit_t *a, uint8_t v)
 {
-    int yy = (int)(a->y_bot - 2) - ((int)((int)v - a->mn) * a->h) / a->span;
-    if (yy < a->y_top) yy = a->y_top;
-    if (yy >= a->y_bot) yy = a->y_bot - 1;
-    return (int16_t)yy;
+    return autofit_y_fine(a, (int)v * 256);
 }
 
 /*
@@ -743,7 +774,7 @@ static void vband_note(uint8_t slot, uint8_t channel, uint8_t range_idx,
 static float autofit_counts_per_pixel(const autofit_t *a)
 {
     if (!a->on || a->h <= 0) return 0.0f;
-    return (float)a->span / (float)a->h;
+    return (float)a->span / (256.0f * (float)a->h);
 }
 
 /*
@@ -770,7 +801,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
 static int16_t trigger_marker_y(const scope_state_t *ss, const autofit_t *a)
 {
     if (a == NULL || !a->on)
-        return (int16_t)(SCOPE_MID_Y - ss->trigger.level);
+        return (int16_t)(SCOPE_MID_Y - ss->trigger.level * SCOPE_H / SCOPE_LEVEL_SPAN);
     int rec = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
     if (rec < 0)   rec = 0;
     if (rec > 255) rec = 255;
@@ -789,7 +820,7 @@ static int16_t trigger_marker_y_full(const scope_state_t *ss)
     const bool c1 = ss->ch1.enabled, c2 = ss->ch2.enabled;
     const volatile uint8_t *src = src2 ? b2 : b1;
     uint16_t toff = scope_soft_trigger_offset(ss, src);
-    autofit_t a = { false, 0, 0, 0, 8, 0 };
+    autofit_t a = { false, 0, 0, 0, 8 * 256, 0, NULL };
     if (c1 && c2)
         autofit_prep(&a, src + toff, src2 ? (int16_t)(SCOPE_MID_Y + 1) : (int16_t)SCOPE_TOP,
                                      src2 ? (int16_t)SCOPE_BOT : (int16_t)(SCOPE_MID_Y - 1),
@@ -816,7 +847,23 @@ static int16_t trigger_marker_y_full(const scope_state_t *ss)
  *           failed elsewhere, dotted amber = refused (SKIP), amber = teaching.
  */
 static uint8_t  g_trig_anchor = 0;        /* see scope_soft_trigger_offset() */
-static int16_t  g_trig_x_actual = -1;
+static int16_t  g_trig_x_actual = -1;     /* on the glass, or -1 */
+static int32_t  g_trig_x_true = -1;       /* the same without the limits of the glass */
+static int8_t   g_trig_side = 0;          /* trigger off the screen: -1 left, +1 right */
+
+/* Rows [*lo, *hi) below SCOPE_TOP the trigger-position marker takes in column
+ * x: a triangle pointing at the trigger, or at the screen edge it is beyond. */
+static void trig_marker_rows(int x, int *lo, int *hi)
+{
+    *lo = *hi = 0;
+    if (g_trig_side) {
+        const int e = g_trig_side < 0 ? x : LCD_WIDTH - 1 - x;
+        if (e < 4) { *lo = 3 - e; *hi = 4 + e; }
+    } else if (g_trig_x_actual >= 0) {
+        int dx = x - g_trig_x_actual; if (dx < 0) dx = -dx;
+        if (dx < 4) *hi = 4 - dx;
+    }
+}
 static bool     g_mask_ov_on;
 static bool     g_mask_bounds_on;
 static uint32_t g_mask_ov_gen;
@@ -889,7 +936,7 @@ static float draw_channel_autofit(const volatile uint8_t *buf, uint16_t color,
     const uint16_t bnd_c  = theme_get()->text_secondary;
     int16_t prev_y = -1;
     for (uint16_t x = 0; x < n; x++) {
-        int16_t y = autofit_y(&a, buf[x]);
+        int16_t y = autofit_y_fine(&a, avg_fine(buf, a.fr, x));
         uint16_t cc = mask_px_fail(mask_ch, x) ? fail_c : color;
         uint8_t blo, bhi;
         if (g_mask_bounds_on && mask_ch >= 0 && MASK_BOUND_DOT(x) &&
@@ -996,18 +1043,35 @@ static float draw_channel_fixed(const volatile uint8_t *buf, uint16_t color,
  * level (code - 28, EXP-55/56) in the chosen direction nearest index 512,
  * within +/-48 (EXP-53: 501..520). Schmitt-armed like the soft trigger.
  * Returns the index or -1. */
-static int hw_trigger_anchor(const scope_state_t *ss, const volatile uint8_t *buf)
+static bool hw_trigger_anchor(const scope_state_t *ss, const volatile uint8_t *buf, int32_t *idx)
 {
     /* Moved to trig_edge_anchor() 2026-10-03 so the mask test aligns on the
      * same crossing the glass does; behaviour unchanged. */
-    int c = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
-    return trig_edge_anchor(buf, c, ss->trigger.edge == TRIG_RISING);
+    return fpga_acq_trig_index(buf, ss->trigger.edge == TRIG_RISING, idx);
+}
+
+int32_t scope_trig_x(void)
+{
+    const scope_state_t *ss = scope_state_get();
+    return trig_pos_at_rate(ss->trig_x, scope_timebase_sample_rate(ss->trig_x_tb),
+                            scope_timebase_sample_rate(ss->timebase_idx));
+}
+
+void scope_trig_x_set(int32_t tx)
+{
+    scope_state_t *ss = scope_state_get();
+    taskENTER_CRITICAL();                        /* the acquisition task reads the pair */
+    ss->trig_x = trig_pos_clamp(tx, fpga_acq_pos_supported());
+    ss->trig_x_tb = ss->timebase_idx;
+    taskEXIT_CRITICAL();
 }
 
 static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
                                           const volatile uint8_t *src_buf)
 {
     g_trig_x_actual = -1;
+    g_trig_x_true = -1;
+    g_trig_side = 0;
     g_trig_anchor = 0;
     if (!ss->soft_trigger || src_buf == NULL)
         return 0;
@@ -1018,7 +1082,8 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
     uint16_t max_start = (uint16_t)(FPGA_ADC_BUF_SIZE - draw_n);
 
     /* Horizontal position: the column the trigger point should land on. */
-    int tx = ss->trig_x;
+    const int32_t asked = scope_trig_x();
+    int tx = (int)asked;
     if (tx < 8) tx = 8;
     if (tx > (int)draw_n - 8) tx = (int)draw_n - 8;
 
@@ -1032,16 +1097,23 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
      *    agrees with the setting (a write that failed to park leaves CH1). */
     const uint8_t src_ui = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
     if (src_ui == fpga_acq_trig_source_get() && fpga_acq_record_time_ordered()) {
-        int a = hw_trigger_anchor(ss, src_buf);
-        if (a >= 0) {
-            int start = a - tx;
+        int32_t a;
+        if (hw_trigger_anchor(ss, src_buf, &a)) {
+            int32_t start = a - asked;
             if (start < 0) start = 0;
-            if (start > (int)max_start) start = (int)max_start;
-            g_trig_x_actual = (int16_t)(a - start);
+            if (start > (int32_t)max_start) start = (int32_t)max_start;
+            g_trig_x_true = a - start;
+            if (g_trig_x_true < 0)               g_trig_side = -1;
+            else if (g_trig_x_true >= LCD_WIDTH) g_trig_side = 1;
+            else                                 g_trig_x_actual = (int16_t)g_trig_x_true;
             g_trig_anchor = 2;
             return (uint16_t)start;
         }
     }
+    /* The trigger was asked off the screen and this record has none: there is
+     * no crossing to line up, so draw it as it came. */
+    if (asked != (int32_t)tx)
+        return 0;
 
     /* SEAM GUARD (EXP-22, 2026-09-03): the acquisition record is NOT always
      * time-contiguous at its edges. Saved-frame analysis found ~9-14-sample
@@ -1085,7 +1157,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
     if ((int)mx - (int)mn < 8)
         return 0;                                 /* ~flat: nothing to lock to */
 
-    int thr = ((int)mn + (int)mx) / 2 + ((int)ss->trigger.level * 256) / SCOPE_H;
+    int thr = ((int)mn + (int)mx) / 2 + ((int)ss->trigger.level * 256) / SCOPE_LEVEL_SPAN;
     if (thr < (int)mn + 1) thr = (int)mn + 1;     /* keep it inside the signal */
     if (thr > (int)mx - 1) thr = (int)mx - 1;
 
@@ -1100,11 +1172,12 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
         return 0u;
     int a = idx + SEAM_GUARD + tx;
     g_trig_x_actual = (int16_t)tx;
+    g_trig_x_true = tx;
     g_trig_anchor = 1;
     return (uint16_t)(a - tx);
 }
 
-int16_t scope_ui_trig_x_actual(void) { return g_trig_x_actual; }
+int32_t scope_ui_trig_x_actual(void) { return g_trig_x_true; }
 uint8_t scope_ui_trig_anchor(void)   { return g_trig_anchor; }
 
 /* Exported for bench validation (`spi3 frame`): the offset the renderer would
@@ -1367,7 +1440,7 @@ static void draw_cursors(void)
      * but left it disconnected from the tables that had just been measured.
      * The floats are gone; there is no second copy of either constant now.
      */
-    uint16_t badge_y = SCOPE_BOT - 28;
+    uint16_t badge_y = SCOPE_VIS_BOT - 28;
     uint16_t badge_x = 4;
     char buf[24];
     char label[40];
@@ -1443,7 +1516,7 @@ static void draw_cursors(void)
         case CURSOR_BOTH:        mode_str = "CUR:TV"; break;
         default:                 mode_str = ""; break;
         }
-        font_draw_string_right(LCD_WIDTH - 4, SCOPE_BOT - 13,
+        font_draw_string_right(LCD_WIDTH - 4, SCOPE_VIS_BOT - 13,
                                mode_str, th->highlight, th->highlight, &font_small);
     }
 }
@@ -1920,7 +1993,7 @@ void scope_xy_note_view(bool xy)
 void draw_xy_screen(void)
 {
     const theme_t *th = theme_get();
-    const uint16_t side = SCOPE_H;                 /* square side, 168 px */
+    const uint16_t side = SCOPE_H;                 /* square side, 168 or 216 px */
     const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 76 */
     const uint16_t y0   = SCOPE_TOP;               /* 18 */
     const uint16_t cx   = x0 + side / 2;
@@ -1959,6 +2032,7 @@ void draw_xy_screen(void)
     const volatile uint8_t *xb = fpga_get_ch1_buf();
     const volatile uint8_t *yb = fpga_get_ch2_buf();
     bool have = fpga_data_ready() && xb != NULL && yb != NULL
+                && !fpga_acq_record_peak()      /* min against min is not X against Y */
                 && persist_is_initialized();
 
     /* Snapshot buffers live on the FreeRTOS heap, not in .bss: these 2 KB
@@ -2054,7 +2128,7 @@ void draw_xy_screen(void)
      * axes. Empty pixels -> background, so faded points erase cleanly and the
      * square is repainted with no blank phase (no flash). */
     const uint8_t *pb = persist_get_buffer();
-    uint16_t xy_row[SCOPE_H];            /* stack, not BSS — one row of the square */
+    uint16_t xy_row[SCOPE_PLOT_H_MAX];            /* stack, not BSS — one row of the square */
     const int cxr = (int)cx - (int)x0;      /* centre col within the square */
     const int cyr = (int)cy - (int)y0;      /* centre row within the square */
     for (int ry = 0; ry < (int)side; ry++) {
@@ -2083,6 +2157,10 @@ void draw_scope_screen(uint32_t frame)
     const theme_t *th = theme_get();
     const scope_state_t *ss = scope_state_get();
 
+    /* Everything below draws in the plot; with the bar over it, the covered
+     * rows are left alone so the bar never blinks. */
+    lcd_clip_bottom = (uint16_t)SCOPE_VIS_BOT;
+
     /* Clear waveform area */
     lcd_fill_rect(0, SCOPE_TOP, LCD_WIDTH, SCOPE_H, th->background);
 
@@ -2107,14 +2185,13 @@ void draw_scope_screen(uint32_t frame)
 
     /* Trigger-position marker: a small down-pointing triangle at the top of
      * the scope area over the column where the trigger point actually landed
-     * (not where it was asked to land -- the fallback may not honour it). */
-    if (g_trig_x_actual >= 0) {
-        for (int r = 0; r < 4; r++)
-            for (int dx = -(3 - r); dx <= 3 - r; dx++) {
-                int x = g_trig_x_actual + dx;
-                if (x >= 0 && x < LCD_WIDTH)
-                    lcd_set_pixel((uint16_t)x, (uint16_t)(SCOPE_TOP + r), th->trigger);
-            }
+     * (not where it was asked to land -- the fallback may not honour it).
+     * Off the screen, it points at the edge the trigger is beyond. */
+    for (int x = 0; x < LCD_WIDTH; x++) {
+        int lo, hi;
+        trig_marker_rows(x, &lo, &hi);
+        for (int r = lo; r < hi; r++)
+            lcd_set_pixel((uint16_t)x, (uint16_t)(SCOPE_TOP + r), th->trigger);
     }
 
     /* Layer 6: Math channel overlay */
@@ -2128,8 +2205,9 @@ void draw_scope_screen(uint32_t frame)
 
     /* Layer 9: Run/Stop */
     draw_run_stop(ss, th);
+    lcd_clip_bottom = LCD_HEIGHT;
 
-    /* Layer 10: Measurement strip, below the plot (U03) */
+    /* Layer 10: Measurement strip, below or over the plot (U03) */
     draw_strip(ss, th);
 
     /* Layer 11: Quick-change popup (on top of everything) */
@@ -2223,9 +2301,10 @@ void draw_scope_live_frame(void)
      * to stop above them -- two occlusion bugs in a row came from getting
      * that wrong (2026-08-14). The strip below the plot removes the case. */
     const uint16_t band_bot = LIVE_BAND_BOT;
-    const uint16_t band_h = band_bot - SCOPE_TOP;
-    (void)band_h;
-
+    /* Read once: a runtime geometry in the pixel loop costs a load and a
+     * divide for every pixel (the height was a constant until 2026-12-18). */
+    const uint16_t mid_y   = (uint16_t)SCOPE_MID_Y;
+    const uint16_t grid_px = (uint16_t)SCOPE_GRID_PX;
 
     /* Autofit exactly as the full path does, including its band split, so a
      * change of renderer never moves the trace. The transform runs against
@@ -2240,8 +2319,8 @@ void draw_scope_live_frame(void)
     const bool en1 = ss->ch1.enabled;
     const bool en2 = ss->ch2.enabled;
 
-    autofit_t a1 = { false, 0, 0, 0, 8, 0 };
-    autofit_t a2 = { false, 0, 0, 0, 8, 0 };
+    autofit_t a1 = { false, 0, 0, 0, 8 * 256, 0, NULL };
+    autofit_t a2 = { false, 0, 0, 0, 8 * 256, 0, NULL };
     if (en1 && en2) {
         autofit_prep(&a1, b1, SCOPE_TOP, SCOPE_MID_Y - 1, 0);
         autofit_prep(&a2, b2, SCOPE_MID_Y + 1, SCOPE_BOT, 1);
@@ -2271,8 +2350,8 @@ void draw_scope_live_frame(void)
 
     for (uint16_t x = 0; x < LCD_WIDTH; x++) {
         /* One transform, shared with the full path — see autofit_prep. */
-        int16_t y1 = a1.on ? autofit_y(&a1, b1[x]) : (int16_t)SCOPE_MID_Y;
-        int16_t y2 = a2.on ? autofit_y(&a2, b2[x]) : (int16_t)SCOPE_MID_Y;
+        int16_t y1 = a1.on ? autofit_y_fine(&a1, avg_fine(b1, a1.fr, x)) : (int16_t)SCOPE_MID_Y;
+        int16_t y2 = a2.on ? autofit_y_fine(&a2, avg_fine(b2, a2.fr, x)) : (int16_t)SCOPE_MID_Y;
 
         /* 2-px dot plus a span to the previous sample, so steep edges draw
          * as connected verticals instead of the full path's dotted gaps. */
@@ -2311,6 +2390,9 @@ void draw_scope_live_frame(void)
          * When the countdown ends the hole closes and the very next live
          * frame paints the band back over it — no full repaint at either
          * end, which is the whole point of the change. */
+        int mk_lo, mk_hi;                              /* trigger-position marker */
+        trig_marker_rows((int)x, &mk_lo, &mk_hi);
+
         uint16_t seg_top[2], seg_bot[2];
         uint8_t  nseg = 1;
         seg_top[0] = SCOPE_TOP;
@@ -2330,13 +2412,15 @@ void draw_scope_live_frame(void)
          * other tasks taking under 1 ms of it. lcd_blit_rect does the
          * shadow a run at a time, as the FFT columns already do. */
         uint16_t *cp = live_col;
+        uint16_t gr = (uint16_t)((seg_top[sg] - SCOPE_TOP) % grid_px);   /* rows past a grid line */
         for (uint16_t y = seg_top[sg]; y < seg_bot[sg]; y++) {
             uint16_t c;
+            const bool grid_row = (gr == 0);
+            if (++gr == grid_px) gr = 0;
             /* Z-order matches the full path: CH2 painted after CH1 there,
              * so CH2 wins here; trace over trigger line over grid. */
-            int mr = (int)y - (int)SCOPE_TOP;          /* trigger-position marker */
-            int mdx = (int)x - (int)g_trig_x_actual; if (mdx < 0) mdx = -mdx;
-            if (g_trig_x_actual >= 0 && mr >= 0 && mr < 4 && mdx <= 3 - mr)
+            const int mr = (int)y - (int)SCOPE_TOP;
+            if (mr >= mk_lo && mr < mk_hi)
                 c = th->trigger;
             else if (mstrip && y >= band_bot - MASK_STRIP_H &&
                      (!mdot || ((x + y) & 1u) == 0u))
@@ -2350,10 +2434,10 @@ void draw_scope_live_frame(void)
                 c = th->text_secondary;
             else if ((int16_t)y == trig_y && (x & trig_step) == 0 && x < LCD_WIDTH - 6)
                 c = th->trigger;
-            else if (y == SCOPE_MID_Y || x == LCD_WIDTH / 2)
+            else if (y == mid_y || x == LCD_WIDTH / 2)
                 c = th->grid_center;
             else if (((x & 31u) == 0 && (y & 1u) == 0) ||
-                     (((y - SCOPE_TOP) % SCOPE_GRID_PX) == 0 && (x & 1u) == 0))
+                     (grid_row && (x & 1u) == 0))
                 c = th->grid;
             else
                 c = th->background;
@@ -2487,12 +2571,17 @@ static fft_src_t fft_prepare_input(int16_t *sbuf, uint16_t *n_out,
     *n_out = 0;
     *fs_out = 0.0f;
 
+    /* A peak-detect record still in the buffer (the view changed while paused,
+     * or a moment ago) is not evenly spaced: no spectrum from it. */
+    if (fpga_data_ready() && fpga_acq_record_peak())
+        return FFT_SRC_NONE;
     if (fpga_data_ready() && b != NULL) {
         uint16_t n = 0;
         for (int attempt = 0; attempt < 3; attempt++) {
             uint32_t g0 = fpga_acq_frame_generation();
             n = fft_live_prepare((const uint8_t *)b, FPGA_ADC_BUF_SIZE,
                                  sbuf, FFT_SIZE);
+            fft_live_add_frac(sbuf, (const int8_t *)fpga_acq_frac(b), n);
             if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
                 break;
         }
@@ -3080,7 +3169,7 @@ void draw_waterfall_screen(void)
     if (row_height < 1) row_height = 1;
 
     uint16_t rows_drawn = WATERFALL_ROWS;
-    if ((uint32_t)rows_drawn * row_height > SCOPE_H)
+    if ((uint32_t)rows_drawn * row_height > (uint32_t)SCOPE_H)
         rows_drawn = (uint16_t)(SCOPE_H / row_height);
     uint16_t block_h = (uint16_t)(rows_drawn * row_height);
 

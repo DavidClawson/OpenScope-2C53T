@@ -39,6 +39,9 @@ scope_menu_t         scope_menu_get(void);
 void                 scope_menu_reset(void);       /* back to the main bar, arrows to V/div */
 const softkey_bar_t *scope_softkey_bar(void);      /* the bar for the current view and menu */
 bool                 scope_softkey_press(int8_t slot);
+/* The bar's hold time ran out (scope_layout.h): close the menu and give the
+ * arrows back to volts/div. Cursors keep them; they are on screen. */
+void                 scope_softkeys_timeout(void);
 void                 scope_softkeys_draw(void);
 uint32_t             scope_softkeys_epoch(void);
 
@@ -52,6 +55,7 @@ const softkey_bar_t *const *scope_softkey_all_bars(void);
 void    scope_key_arrows(void);      /* cycle what the arrows adjust */
 void    scope_key_coupling(void);    /* active channel: DC <-> AC on the relay */
 void    scope_key_probe(void);       /* active channel: 1X <-> 10X */
+void    scope_key_acquire(void);     /* both channels: Normal -> Peak detect -> Average */
 void    scope_key_trig_mode(void);   /* Auto -> Normal -> Single */
 void    scope_key_trig_slope(void);  /* CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v (source + edge) */
 void    scope_key_trig_50(void);     /* level to the middle of the CH1 record */
@@ -60,6 +64,9 @@ void    scope_key_mask(void);        /* teach / cancel / clear */
 void    scope_key_readout(void);     /* measurement strip preset: Basic -> Levels -> Timing */
 void    scope_key_view(void);        /* next view */
 void    scope_key_fft_window(void);  /* next FFT window */
+bool    scope_key_acq_supported(void);   /* this build's FPGA has the modes below */
+uint8_t scope_key_acq_mode(void);        /* the setting: 0 normal, 1 peak detect, 2 average */
+uint8_t scope_key_acq_active(void);      /* what the FPGA was told (the wire) */
 uint8_t scope_key_trig_code(void);   /* reg 0x08 code in force (the wire, not the setter) */
 
 #endif /* SCOPE_SOFTKEY_H */

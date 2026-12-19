@@ -124,6 +124,12 @@ typedef struct {
     bool     rise_valid;
     float    fall_samples;
     bool     fall_valid;
+
+    /* Set by scope_measure_refine(): the trimmed ends in fractions of a
+     * count. While `fine` is false use lo_robust / hi_robust. */
+    bool     fine;
+    float    lo_fine;
+    float    hi_fine;
 } scope_measure_t;
 
 /*
@@ -133,6 +139,11 @@ typedef struct {
  * zero. Never reads outside [0, n).
  */
 void scope_measure_record(const uint8_t *samples, uint16_t n,
+                          scope_measure_t *out);
+
+/* After scope_measure_record() on an averaged record (dsp/avg_sample.h): redo
+ * mean, ac_rms and the trimmed ends with the fractions. frac NULL: no-op. */
+void scope_measure_refine(const uint8_t *samples, const int8_t *frac, uint16_t n,
                           scope_measure_t *out);
 
 /*

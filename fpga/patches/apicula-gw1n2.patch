@@ -1,0 +1,1139 @@
+diff --git a/Makefile b/Makefile
+index 9fdd366..deb46b9 100644
+--- a/Makefile
++++ b/Makefile
+@@ -7,6 +7,7 @@ endif
+ 
+ all: apycula/GW1N-1.msgpack.xz apycula/GW1N-9.msgpack.xz apycula/GW1N-4.msgpack.xz \
+ 	 apycula/GW1NS-4.msgpack.xz apycula/GW1N-9C.msgpack.xz apycula/GW1NZ-1.msgpack.xz \
++	 apycula/GW1N-2.msgpack.xz \
+ 	 apycula/GW2A-18.msgpack.xz apycula/GW2A-18C.msgpack.xz apycula/GW5A-25A.msgpack.xz \
+ 	 apycula/GW5AST-138C.msgpack.xz
+ 
+diff --git a/apycula/bslib.py b/apycula/bslib.py
+index dccd34b..372e946 100644
+--- a/apycula/bslib.py
++++ b/apycula/bslib.py
+@@ -109,6 +109,9 @@ def read_bitstream(fname):
+                     elif ba == b'\x06\x00\x00\x00\x01\x00h\x1b':      # GW1NZ-1
+                         padding = 0
+                         compress_padding = 0
++                    elif ba == b'\x06\x00\x00\x00\x01\x20h\x1b':      # GW1N-2 (IDCODE 0x0120681B) -- GW1N-2 support WIP
++                        padding = 0          # TODO: confirm empirically (copied from GW1NZ-1, closest relative)
++                        compress_padding = 0 # TODO: only matters for compressed streams; verify against a real GW1N-2 .fs
+                     elif ba == b'\x06\x00\x00\x00\x01\x00\x98\x1b':   # GW1NS-4
+                         padding = 0
+                         compress_padding = 8
+diff --git a/apycula/chipdb.py b/apycula/chipdb.py
+index 17aee0c..5fd696d 100644
+--- a/apycula/chipdb.py
++++ b/apycula/chipdb.py
+@@ -470,6 +470,20 @@ def create_default_pips(tiles):
+                         if src not in tile.pips[dest]:
+                             tile.pips.setdefault(dest, {})[src] = set()
+ 
++# M61 (fpga-2c53t): the default (no fuse set) state of a mux is not a
++# constant 1 on GW1N-2 silicon. create_default_pips turns the alonenode
++# source list into zero-fuse pips, and create_vcc_pips has renamed Q6/Q7 in
++# that list to VCC, so the router could use "VCC" on X03/X04/X07/X08 and
++# x26x/x27x without setting a single bit. Bench: ALU constant inputs routed
++# that way read 0 (W260/E260) or 1 (N260). Gowin EDA never uses them; it ties
++# constants through VCC pips with real fuses. Keep the defaults on CE/CLK/
++# LSR/SEL, which stock's own flops rely on.
++def drop_default_vcc_pips(tiles):
++    for tile in tiles.values():
++        for dest, srcs in tile.pips.items():
++            if 'VCC' in srcs and not srcs['VCC'] and not dest.startswith(('CE', 'CLK', 'LSR', 'SEL')):
++                del srcs['VCC']
++
+ # The new IDE introduces Q6 and Q7 as sources, and their connection fuses look suspiciously
+ # similar to VCC connection fuses, so we rename Q6 and Q7 to VCC.
+ def create_vcc_pips(dev, tiles):
+@@ -512,6 +526,10 @@ def fse_pll(device, fse, ttyp):
+     elif device in {'GW1NS-2'}:
+         if ttyp in {87}:
+             bel = bels.setdefault('RPLLA', Bel())
++    elif device in {'GW1N-2'}:
++        # GW1N-2 (GW1N-1P5C die): single rPLL, tile type 50 (M4 bring-up).
++        if ttyp in {50}:
++            bel = bels.setdefault('RPLLA', Bel())
+     elif device in {'GW1NS-4'}:
+         if ttyp in {88, 89}:
+             bel = bels.setdefault('PLLVR', Bel())
+@@ -907,6 +925,15 @@ _io_cfg = {
+     357: ['RPLL0_C_FB0'],
+     367: ['ADCINCLK'],
+     368: ['ADCOTEST'],
++    # GW1N-2 bring-up: special-function codes identified by cross-device vendor
++    # cross-reference (tools/m_iocfg_mine.py). Each carries a package label on
++    # GW1NZ-1/GW1NS-4 where the pin is bonded out; on GW1N-2's QFN48XF these pins
++    # are unbonded so the build previously fell through to UNKNOWN_CFG.
++    75: ['LPLL_T_IN'],     # GW1N-2 IOL5A  (labelled @ GW1NS-4:IOT13A)
++    136: ['MCLK', 'D4'],  # GW1N-2 IOR6B  (GW1NZ-1:IOR6D, GW1NS-4:IOT10A)
++    153: ['MO', 'D6'],    # GW1N-2 IOR5B  (GW1NZ-1:IOR6B, GW1NS-4:IOT11A)
++    154: ['MI', 'D7'],    # GW1N-2 IOR5A  (GW1NZ-1:IOR6A, GW1NS-4:IOT11B)
++    160: ['MCS_N', 'D5'], # GW1N-2 IOR6A  (GW1NZ-1:IOR6C, GW1NS-4:IOT10B)
+ }
+ def dat_fill_io_cfgs(db, dat, device, pindesc):
+     cfg_dict = dat.compat_dict['Cfg']
+@@ -941,7 +968,17 @@ def dat_fill_io_cfgs(db, dat, device, pindesc):
+                             #print(package_cfg, _io_cfg[cfg_code])
+                             db.io_cfg[io_name] = _io_cfg[cfg_code]
+                         elif cfg_code:
+-                            raise Exception(f"unknown pin configuration {cfg_code} at {io_name}")
++                            if device == 'GW1N-2':
++                                # GW1N-2: the identifiable special-function codes are mapped
++                                # in _io_cfg above (cross-device vendor cross-reference).
++                                # A residual 5 codes (43/44/45/46 @ IOR3A/B,IOR4A/B and
++                                # 141 @ IOB12A) carry no package label on any device with
++                                # vendor data here, so they stay non-fatal placeholders.
++                                # All 5 are unbonded on QFN48XF (no scope-decode impact).
++                                print(f"WARNING: unknown pin configuration {cfg_code} at {io_name} (GW1N-2 WIP)")
++                                db.io_cfg[io_name] = [f'UNKNOWN_CFG_{cfg_code}']
++                            else:
++                                raise Exception(f"unknown pin configuration {cfg_code} at {io_name}")
+                     #print(io_name, db.io_cfg[io_name])
+     return
+ 
+@@ -2252,6 +2289,11 @@ _pll_loc = {
+  'GW1NZ-1':
+    {'TRPLL0CLK0': (0, 17, 'F4'), 'TRPLL0CLK1': (0, 17, 'F5'),
+     'TRPLL0CLK2': (0, 17, 'F6'), 'TRPLL0CLK3': (0, 17, 'F7'), },
++ # M19 HYPOTHESIS: single rPLL at the only ttyp-50 tile (0,0); F-wire order
++ # mirrors the sibling's PllOut layout. Validate against M11 spine anchors.
++ 'GW1N-2':
++   {'TRPLL0CLK0': (0, 0, 'F4'), 'TRPLL0CLK1': (0, 0, 'F5'),
++    'TRPLL0CLK2': (0, 0, 'F6'), 'TRPLL0CLK3': (0, 0, 'F7'), },
+  'GW1NS-2':
+    {'TRPLL0CLK0': (5, 19, 'F4'), 'TRPLL0CLK1': (5, 19, 'F7'),
+     'TRPLL0CLK2': (5, 19, 'F5'), 'TRPLL0CLK3': (5, 19, 'F6'), },
+@@ -2301,7 +2343,11 @@ def fse_create_pll_clock_aliases(db, device):
+         for col in range(db.cols):
+             for w_dst, w_srcs in db[row, col].clock_pips.items():
+                 for w_src in w_srcs.keys():
+-                    if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C'}:
++                    # M20: 'GW1N-2' added — its BUFS row (ttyp 80-86 @ db row 9)
++                    # exposes TRPLL0CLKx as clock_pip sources exactly like the
++                    # siblings; without this the PLL_O nodes stayed local to the
++                    # PLL tile and the F-wire -> spine fanout never aliased.
++                    if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C', 'GW1N-2'}:
+                         if w_src in _pll_loc[device].keys():
+                             # Himbaechel node
+                             db.nodes.setdefault(w_src, ("PLL_O", set()))[1].add((row, col, w_src))
+@@ -2314,7 +2360,7 @@ def fse_create_pll_clock_aliases(db, device):
+             if (row, col) in db.hclk_pips:
+                 for w_dst, w_srcs in db.hclk_pips[row, col].items():
+                     for w_src in w_srcs.keys():
+-                        if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C'}:
++                        if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C', 'GW1N-2'}:  # M20: +GW1N-2
+                             if w_src in _pll_loc[device]:
+                                 db.nodes.setdefault(w_src, ("PLL_O", set()))[1].add((row, col, w_src))
+ 
+@@ -2474,6 +2520,18 @@ def fse_iologic(device, fse, ttyp):
+ _clock_data = {
+         'GW1N-1':  { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 11, 2, 3)}},
+         'GW1NZ-1': { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 11, 2, 3)}},
++        # M21 HYPOTHESIS (docs/06-progress-log.md): GW1N-2 is geometrically
++        # identical to the siblings in every column dimension (cols=20,
++        # center_col=9 per the die's own grid), so tap_start copies GW1N-1/
++        # GW1NZ-1 verbatim -- independently corroborated by M4's segment-table
++        # derivation of [1,0,3,2] for this die. Quads adapted to MEASURED
++        # geometry: GT-mux row = 10 (ttyp 18/19/126 tiles; siblings carry
++        # theirs at 6 = their GT row), band = full height (rows=19, single
++        # band per M4). qno 2/3 fixed by the observed GT00 mux source lists
++        # (left tiles list SPINE16-19 => quad 2, right list SPINE24-27 =>
++        # quad 3). NOT yet oracle-fuse-validated; validation anchors: M11's
++        # GB20/GB50 spine assignments and the GT-enable bit columns.
++        'GW1N-2':  { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {(10, 0, 19, 2, 3)}},
+         'GW1NS-2': { 'tap_start': [[1, 0, 3, 2], [3, 2, 1, 0]], 'quads': {( 6, 0, 15, 2, 3)}},
+         'GW1N-4':  { 'tap_start': [[2, 1, 0, 3], [3, 2, 1, 0]], 'quads': {(10, 0, 20, 2, 3)}},
+         'GW1NS-4': { 'tap_start': [[2, 1, 0, 3], [3, 2, 1, 0]], 'quads': {(10, 0, 20, 2, 3)}},
+@@ -2967,6 +3025,30 @@ _segment_data = {
+                      'bottom_gate_wires': [[('A6', 'A7')], [('B6', 'B7')]],
+                      'reserved_wires': {(0, 17, 'A6'), (0, 18, 'A6'), (0, 17, 'A7'), (0, 18, 'A7'),
+                                         (0, 17, 'B6'), (0, 18, 'B6'), (0, 17, 'B7'), (0, 18, 'B7')}},
++        # GW1N-2 (IDCODE 0x0120681B) — DERIVED from GW1N-1 / GW1NZ-1, UNVALIDATED
++        # against the Gowin EDA oracle (see docs/06-progress-log.md M13, 2026-08-14).
++        # Basis: GW1N-1, GW1NZ-1 and GW1N-2 are geometrically IDENTICAL in every
++        # column dimension (cols=20, center_col=9, BRAM cols [1-6,13-18]); GW1N-2
++        # differs ONLY in row count (19 vs 11). So every column-derived field is
++        # copied verbatim from the column-twins and ONLY 'rows' is changed to the
++        # GW1N-2 band extent 0..18 (rows=19, last_top_row=18, single band).
++        #  - 'rows' (0, 18): VALIDATED against the loaded GW1N-2 chipdb geometry.
++        #  - 'reserved_wires' {cols 17,18}: right-EDGE boundary handling for a
++        #    20-column die (the last full LW segment lands at col 16), identical
++        #    to the twins because the column count is identical — NOT a center/BRAM
++        #    reservation (center_col 9 needs none on these parts).
++        #  - 'tap_start' [1,0,3,2]: ASSUMED equal to the column-twins because the
++        #    LW main wire repeats every 4 columns and the col%4 phase layout is
++        #    identical. This is the ONE fuse-derived field that a same-family,
++        #    same-column-count relative makes plausible but does NOT prove. Confirm
++        #    by the oracle round-trip in the M13 checklist before trusting fuse
++        #    positions.
++        'GW1N-2':  { 'tap_start':  [1, 0, 3, 2], 'rows': [(0, 18)],
++                     'top_wires': [('LT02', 'LT13')], 'bottom_wires': [('LT02', 'LT13')],
++                     'top_gate_wires':    [[('A6', 'A7')], [('B6', 'B7')]],
++                     'bottom_gate_wires': [[('A6', 'A7')], [('B6', 'B7')]],
++                     'reserved_wires': {(0, 17, 'A6'), (0, 18, 'A6'), (0, 17, 'A7'), (0, 18, 'A7'),
++                                        (0, 17, 'B6'), (0, 18, 'B6'), (0, 17, 'B7'), (0, 18, 'B7')}},
+         'GW1N-4':  { 'tap_start':  [2, 1, 0, 3], 'rows': [(0, 19)],
+                      'top_wires': [('LT02', 'LT13')], 'bottom_wires': [('LT02', 'LT13')],
+                      'top_gate_wires':    [[('A6', 'A7')], [('B6', 'B7')]],
+@@ -3299,6 +3381,10 @@ _osc_ports = {('OSCZ', 'GW1NZ-1'): ({}, {'OSCOUT' : (0, 5, 'OF3'), 'OSCEN': (0,
+               ('OSC',  'GW2A-18'):  ({'OSCOUT': 'Q4'}, {}),
+               ('OSC',  'GW2A-18C'):  ({'OSCOUT': 'Q4'}, {}),
+               ('OSCA', 'GW5A-25A'):  ({}, {'OSCOUT': (19, 91, 'MPLL3CLKIN2'), 'OSCEN': (19, 90, 'SEL4')}),
++              # GW1N-2 bring-up: the GW1N-2/GW1N-1P5 die exposes an 'OSCO' oscillator.
++              # Its port->wire aliases are not yet fuzzed; empty stub lets the grid/IO
++              # build proceed (the OSC is a hard block, mapped later). TODO: map OSCO.
++              ('OSCO', 'GW1N-2'):  ({}, {}),
+               }
+ 
+ # from logic to global clocks. An interesting piece of dat['CmuxIns'], it was
+@@ -3452,6 +3538,13 @@ def fse_create_gsr(dev, device):
+     elif device in {'GW5AST-138C'}:
+         row, col = (108, 165)
+         wire = 'D7'
++    elif device in {'GW1N-2'}:
++        # M60 (fpga-2c53t): on GW1N-2, (0,0)/C4 is the PLL's PSDA input. GSRI is
++        # C4 of tile (0,1), the GSR bel the fse data puts there; stock and Gowin
++        # EDA both tie it to VCC (S220<-VCC, C4<-S220). With (0,0) nextpnr routed
++        # VCC into the PLL and left GSRI undriven, which holds every flop at its
++        # init value on silicon.
++        row, col = (0, 1)
+     dev.extra_func.setdefault((row, col), {}).update(
+         {'gsr': {'wire': wire}})
+ 
+@@ -3981,6 +4074,8 @@ def from_fse(device, fse, dat: Datfile):
+     if device not in {'GW5A-25A', 'GW5AST-138C'}:
+         create_vcc_pips(dev, tiles)
+     create_default_pips(tiles)
++    if device in {'GW1N-2'}:
++        drop_default_vcc_pips(tiles)
+ 
+     fse_create_diff_types(dev, device)
+     fse_create_hclk_nodes(dev, device, fse, dat)
+@@ -4070,7 +4165,7 @@ def add_attr_val(dev, logic_table, attrs, attr, val):
+         attrs.add(attrval)
+ 
+ def get_pins(device):
+-    if device not in {"GW1N-1", "GW1NZ-1", "GW1N-4", "GW1N-9", "GW1NR-9", "GW1N-9C", "GW1NR-9C", "GW1NSR-4C", "GW2A-18", "GW2A-18C", "GW2AR-18C", "GW5A-25A", "GW5AST-138C"}:
++    if device not in {"GW1N-1", "GW1NZ-1", "GW1N-4", "GW1N-9", "GW1NR-9", "GW1N-9C", "GW1NR-9C", "GW1NSR-4C", "GW1N-1P5C", "GW2A-18", "GW2A-18C", "GW2AR-18C", "GW5A-25A", "GW5AST-138C"}:
+         raise Exception(f"unsupported device {device}")
+     pkgs = pindef.all_packages(device)
+     res = {}
+@@ -4172,10 +4267,19 @@ def json_pinout(device):
+         return (res, {
+             "GW5AST-138C": pins,
+         }, res_bank_pins)
++    elif device == "GW1N-2":
++        # GW1N-2 uses the GW1N-1P5C vendor data (same die). Key the pinout under the
++        # vendor name (downstream dat_fill_io_cfgs/pindef expect params['device']),
++        # and also under GW1N-2 for nextpnr compatibility.
++        pkgs, pins, bank_pins = get_pins("GW1N-1P5C")
++        return (pkgs, {
++            "GW1N-1P5C": pins,
++            "GW1N-2": pins,
++        }, bank_pins)
+     else:
+         raise Exception("unsupported device")
+ 
+-_adc_inputs = [(0, 'CLK'), (2, 'VSENCTL0'), (3, 'VSENCTL1'), (4, 'VSENCTL2'), (5, 'ADCMODE'),
++_adc_inputs =[(0, 'CLK'), (2, 'VSENCTL0'), (3, 'VSENCTL1'), (4, 'VSENCTL2'), (5, 'ADCMODE'),
+                (6, 'DRSTN'), (7, 'ADCREQI'), (8, 'MDRP_CLK'), (10, 'MDRP_WDATA0'), (11, 'MDRP_WDATA1'),
+                (12, 'MDRP_WDATA2'), (13, 'MDRP_WDATA3'), (14, 'MDRP_WDATA4'), (15, 'MDRP_WDATA5'),
+                (16, 'MDRP_WDATA6'), (17, 'MDRP_WDATA7'), (18, 'MDRP_A_INC'), (20, 'MDRP_OPCODE0'),
+@@ -5614,7 +5718,36 @@ def dat_portmap(dat, dev, device):
+                         # two mirrored PLLs
+                         if col > dat.grid.center_x - 1:
+                             offx = -1
++                    if device == 'GW1N-2':
++                        # M19 HYPOTHESIS (docs/06-progress-log.md): the partType-1
++                        # base .dat carries PllIn/PllOut all -1; the appended
++                        # extended table at 0x7b4a8 reproduces GW1NZ-1's first 18
++                        # PllIn entries VERBATIM (verified by m4_pll_fp.py), i.e.
++                        # same wire-index space. Reuse the sibling's full arrays so
++                        # the bel gets a real portmap instead of none. Validation is
++                        # external: the emitted CLKOUT nets must land on the spines
++                        # M11 anchored independently (GB20=TRPLL0CLK1, GB50=...).
++                        _m19_in = [8, 12, 16, 20, -1, 126, 5, 9, 13, 17, 21, 25,
++                                   12, 16, 20, 24, 28, 1, 15, 19, 23, 27, 31, 0,
++                                   14, 18, 22, 26, 30, 3, 7, 11, 29, 2, 6, 10]
++                        _m19_out = [36, 34, 39, 38, 37]
++                        _m19_indlt = [1, 1, 1, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++                                      0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
++                                      0, 0, 0, 0, 0, 0, 0]
++                        _m19_outdlt = [0, 0, 0, 0, 0]
++                        for _k, _v in (('PllIn', _m19_in), ('PllOut', _m19_out),
++                                       ('PllInDlt', _m19_indlt),
++                                       ('PllOutDlt', _m19_outdlt)):
++                            if any(x < 0 for x in dat.portmap[_k]):
++                                dat.portmap[_k] = _v
+                     for idx, nam in _pll_inputs:
++                        # GW1N-2 (GW1N-1P5C, partType 1): the base-region PllIn/PllOut
++                        # are all -1 -- the real PLL portmap lives in the appended
++                        # extended table at 0x7b4a8 (located, full decode is an M4
++                        # follow-up needing the EDA oracle). Skip unmapped ports so the
++                        # PLL bel + config fuses still build.
++                        if dat.portmap['PllIn'][idx] < 0:
++                            continue
+                         wire = wnames.wirenames[dat.portmap['PllIn'][idx]]
+                         off = dat.portmap['PllInDlt'][idx] * offx
+                         if device in {'GW1NS-2'}:
+@@ -5632,6 +5765,8 @@ def dat_portmap(dat, dev, device):
+                             dev.nodes.setdefault(f'X{col}Y{row}/rPLL{nam}{wire}', ("PLL_I", {(row, col, f'rPLL{nam}{wire}')}))[1].add((row, col + off, wire))
+ 
+                     for idx, nam in _pll_outputs:
++                        if dat.portmap['PllOut'][idx] < 0:    # GW1N-2: see PllIn note above
++                            continue
+                         wire = wnames.wirenames[dat.portmap['PllOut'][idx]]
+                         off = dat.portmap['PllOutDlt'][idx] * offx
+                         if off == 0 or device in {'GW1NS-2'}:
+diff --git a/apycula/chipdb_builder.py b/apycula/chipdb_builder.py
+index b429c26..3eb03d2 100644
+--- a/apycula/chipdb_builder.py
++++ b/apycula/chipdb_builder.py
+@@ -16,6 +16,15 @@ from apycula import tracing
+ from apycula import gowin_unpack
+ 
+ DEVICE_PARAMS = {
++    "GW1N-2": {
++        # GW1N-2 support (FNIRSI 2C53T scope die, IDCODE 0x0120681B). The Education
++        # edition ships no GW1N-2 vendor folder, but GW1N-1P5C is the *same die*
++        # (shared .fse family per doc/device_grouping.md). Verified: synthesizing for
++        # this partnumber emits device-ID 06 00 00 00 01 20 68 1b == 0x0120681B.
++        "package": "QFN48XF",
++        "device": "GW1N-1P5C",
++        "partnumber": "GW1N-UV1P5QN48XFC7/I6",
++    },
+     "GW1NS-4": {
+         "package": "QFN48P",
+         "device": "GW1NSR-4C",
+@@ -220,6 +229,7 @@ def gen_ftr():
+ _chip_id = {
+         'GW1N-1'      : b'\x06\x00\x00\x00\x09\x00\x28\x1b',
+         'GW1NZ-1'     : b'\x06\x00\x00\x00\x01\x00\x68\x1b',
++        'GW1N-2'      : b'\x06\x00\x00\x00\x01\x20\x68\x1b',
+         'GW1NS-2'     : b'\x06\x00\x00\x00\x03\x00\x08\x1b',
+         'GW1N-4'      : b'\x06\x00\x00\x00\x01\x00\x38\x1b',
+         'GW1NS-4'     : b'\x06\x00\x00\x00\x01\x00\x98\x1b',
+@@ -448,6 +458,12 @@ def main():
+         db[108, 165].bels.setdefault('GSR', chipdb.Bel()).portmap['GSRI'] = 'D7'
+     elif device in {'GW1N-1', 'GW1N-4', 'GW1NS-4', 'GW1N-9', 'GW1N-9C', 'GW1NS-2', 'GW1NZ-1'}:
+         db[0, 0].bels.setdefault('GSR', chipdb.Bel()).portmap['GSRI'] = 'C4'
++    elif device in {'GW1N-2'}:
++        # GW1N-2 / GW1N-1P5: the GSR routes to wire C4 at [0, 1] (R1C2), not the
++        # [0, 0] corner. Verified by diff-fuzzing a GSR primitive through Gowin for
++        # GW1N-UV1P5: the GSRI route is invariant at tile [0, 1] across reset-pin
++        # placement, terminating on C4 (pip-fuse match).
++        db[0, 1].bels.setdefault('GSR', chipdb.Bel()).portmap['GSRI'] = 'C4'
+     else:
+         raise Exception(f"No GSR for {device}")
+ 
+diff --git a/apycula/codegen.py b/apycula/codegen.py
+index 6c41a9d..8138942 100644
+--- a/apycula/codegen.py
++++ b/apycula/codegen.py
+@@ -32,7 +32,9 @@ class Module:
+     def write(self, f):
+         f.write("module top(")
+         first = True
+-        for port in chain(self.inputs, self.outputs, self.inouts):
++        # M22: sorted for byte-reproducible netlists (sets iterate in
++        # hash-seed order; port ORDER carries no semantics here)
++        for port in sorted(chain(self.inputs, self.outputs, self.inouts)):
+             if not first:
+                 f.write(", ")
+             first = False
+@@ -40,32 +42,35 @@ class Module:
+             f.write(bare)
+         f.write(");\n")
+ 
+-        for port in self.inputs:
++        for port in sorted(self.inputs):   # M22: determinism
+             f.write("input {};\n".format(port))
+-        for port in self.outputs:
++        for port in sorted(self.outputs):  # M22: determinism
+             f.write("output {};\n".format(port))
+-        for port in self.inouts:
++        for port in sorted(self.inouts):   # M22: determinism
+             f.write("inout {};\n".format(port))
+ 
+-        for wire in self.wires:
++        for wire in sorted(self.wires):  # M22: determinism (was hash-ordered)
+             if wire in self.wire_aliases:
+                 f.write("`define {} {}\n".format(wire, self.wire_aliases[wire]))
+             else:
+                 f.write("wire {};\n".format(wire))
+ 
++        # M22: only wires that actually GET a `define line may carry the
++        # macro backtick. wire_aliases can contain entries for wires that
++        # are never declared (Himbaechel-node phantoms, BSRAM bel pin nets);
++        # backticking those expands to a NULL macro and silently disconnects
++        # the port (iverilog warns "macro ... undefined (and assumed null)").
++        defined_aliases = {w for w in self.wire_aliases if w in self.wires}
++
+         # unique assignments or not
+         #for dest, src in self.assigns:
+         for dest, src in dict(self.assigns).items():
+-            dest_px = ''
+-            src_px = ''
+-            if dest in self.wire_aliases:
+-                dest_px = '`'
+-            if src in self.wire_aliases:
+-                src_px = '`'
++            dest_px = '`' if dest in defined_aliases else ''
++            src_px = '`' if src in defined_aliases else ''
+             f.write("assign {}{} = {}{};\n".format(dest_px, dest, src_px, src))
+ 
+         for module in self.primitives.values():
+-            module.write(f)
++            module.write(f, defined_aliases)
+ 
+         f.write("endmodule\n")
+ 
+@@ -76,7 +81,14 @@ class Primitive:
+         self.portmap = {}
+         self.params = {}
+ 
+-    def write(self, f):
++    def write(self, f, aliases=None):
++        # M22 fix (vendored): wires present in `aliases` lose their `wire`
++        # declaration and exist only as `define macros; every reference must
++        # carry the macro backtick or the simulator sees an undefined
++        # identifier and silently creates an implicit net (disconnect).
++        aliases = aliases or {}
++        def px(w):
++            return ('`' + w) if w in aliases else w
+         f.write("{} {} (".format(self.typ, self.inst))
+         first = True
+         for port, wire in self.portmap.items():
+@@ -84,7 +96,9 @@ class Primitive:
+                 f.write(",")
+             first = False
+             if isinstance(wire, list):
+-                wire = "{" + ", ".join([x for x in wire]) + "}"
++                wire = "{" + ", ".join([px(x) for x in wire]) + "}"
++            else:
++                wire = px(wire)
+             f.write("\n.{}({})".format(port, wire))
+         f.write("\n);\n")
+ 
+@@ -267,7 +281,12 @@ run pnr
+             with open(tmpdir+"/run.tcl", "w") as f:
+                 self.write(f, cst=cst, netlist=netlist)
+ 
+-            subprocess.run(["/usr/bin/env", "LD_PRELOAD=" + self.gowinhome + "/Programmer/bin/libfontconfig.so.1", self.gowinhome + "/IDE/bin/gw_sh", tmpdir+"/run.tcl"], cwd = tmpdir)
++            # GW1N-2 project: on Ubuntu 24.04 the bundled 2019 libfontconfig breaks gw_sh's
++            # Qt5 (undefined FcConfigGetSysRoot); preloading the *system* libfreetype fixes it.
++            # Honor $GOWIN_LD_PRELOAD as an override; fall back to upstream's bundled default.
++            # (QT_QPA_PLATFORM=offscreen for headless is inherited from the environment.)
++            gw_preload = os.environ.get("GOWIN_LD_PRELOAD", self.gowinhome + "/Programmer/bin/libfontconfig.so.1")
++            subprocess.run(["/usr/bin/env", "LD_PRELOAD=" + gw_preload, self.gowinhome + "/IDE/bin/gw_sh", tmpdir+"/run.tcl"], cwd = tmpdir)
+             #print(tmpdir); input()
+             try:
+                 constrs = self.cst if isinstance(self.cst, Constraints) else Constraints()
+diff --git a/apycula/dat_parser.py b/apycula/dat_parser.py
+index a38de7f..a0ac707 100644
+--- a/apycula/dat_parser.py
++++ b/apycula/dat_parser.py
+@@ -35,8 +35,13 @@ class Datfile:
+ 
+         if partType == 0:       # 1/2 Series
+             self.compat_dict.update(self.read_something())
+-        elif partType == 1:
+-            raise Exception(f"PartType {partType} is not supported")
++        elif partType == 1:     # GW1N-2 / GW1N-1P5 family (FNIRSI 2C53T die)
++            # Same base .dat layout as partType 0 (all sections are at fixed absolute
++            # offsets below 0x7b4a8, guarded by asserts that would fire on misalign).
++            # partType 1 only *appends* a ~33 KB extended table at 0x7b4a8 (0x7b4a4
++            # for these files is 538638 B vs 505000 B for partType 0) which we do not
++            # parse yet — base grid/IO/logic parse identically. See docs/02.
++            self.compat_dict.update(self.read_something())
+         elif partType == 2:  # 5 Series
+             self.gw5aStuff = self.read_5Astuff()
+             self.compat_dict.update(self.read_something())
+diff --git a/apycula/gowin_pack.py b/apycula/gowin_pack.py
+index 3f44c89..91e385c 100644
+--- a/apycula/gowin_pack.py
++++ b/apycula/gowin_pack.py
+@@ -366,6 +366,11 @@ def infovaluemap(infovalue, start=2):
+ # { device : (max_in, max_out, min_out, max_vco, min_vco) }
+ _permitted_freqs = {
+         "GW1N-1":  (400, 450, 3.125,  900,  400),
++        # GW1N-2 (HYPOTHESIS-grade limits): the 2C53T die maps to a GW1N-1P5C
++        # proxy in the Education toolchain, so GW1N-1 rPLL limits are the closest
++        # published analogue. Confirm against DS116E/UG286 or bench before relying
++        # on them for frequency-critical designs (S1b, 2026-12-10).
++        "GW1N-2":  (400, 450, 3.125,  900,  400),
+         "GW1NZ-1": (400, 400, 3.125,  800,  400),
+         "GW1N-4":  (400, 500, 3.125,  1000, 400),
+         "GW1NS-4": (400, 600, 4.6875, 1200, 400),
+@@ -3483,6 +3488,23 @@ def get_pullup_io(cfg):
+                 break
+     return pullup_io
+ 
++def _nearest_bank(db, row, col):
++    """Bank of the closest pad with a pin_bank entry on the same die edge."""
++    best = None
++    for r in range(db.rows):
++        for c in range(db.cols):
++            if (c == col and col in (0, db.cols - 1)) or (r == row and row in (0, db.rows - 1)):
++                try:
++                    b = chipdb.loc2bank(db, r, c)
++                except KeyError:
++                    continue
++                d = abs(r - row) + abs(c - col)
++                if best is None or d < best[0]:
++                    best = (d, b)
++    if best is None:
++        raise Exception(f"no bonded neighbour for pinless IO at R{row + 1}C{col + 1}")
++    return best[1]
++
+ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+     global adc_ios
+     for typ, row, col, num, parms, attrs, cellname, cell in bels:
+@@ -3659,15 +3681,26 @@ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+                 else:
+                     raise ValueError("IOB has no in or output")
+ 
+-            pinless_io = False
+             try:
+                 bank = chipdb.loc2bank(db, row - 1, col - 1)
+-                iostd = _banks.setdefault(bank, BankDesc(None, set())).iostd
+             except KeyError:
+                 if not args.allow_pinless_io:
+                     raise Exception(f"IO{edge}{idx}{num} is not allowed for a given package")
+-                pinless_io = True
+-                iostd = None
++                # M63 (fpga-2c53t): a pinless pad is filed under the bank of its
++                # nearest bonded neighbour on the same edge, so it gets the full
++                # IO attribute pass. (The M47 version set iostd=None and later
++                # did `return` -- out of place() itself, which silently dropped
++                # every cell after the first pinless pad from the bitstream.)
++                # M64: a corner pad lies on two edges; its own pin_bank entry
++                # (by name) beats the distance tie-break, which filed IOR1A/B
++                # under the top bank and moved that bank's VCCIO.
++                bank = db.pin_bank.get(f'IO{edge}{idx}{num}')
++                if bank is not None:
++                    print(f"pinless IO{edge}{idx}{num}: bank {bank} from its pin_bank entry")
++                else:
++                    bank = _nearest_bank(db, row - 1, col - 1)
++                    print(f"pinless IO{edge}{idx}{num}: filed under bank {bank} (nearest bonded neighbour)")
++            iostd = _banks.setdefault(bank, BankDesc(None, set())).iostd
+ 
+             flags = {'mode': mode}
+             flags.update({port: net for port, net in parms.items() if port.startswith('NET_')})
+@@ -3688,6 +3721,7 @@ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+                     continue
+                 if flag_name_val[0] == chipdb.mode_attr_sep + "IO_TYPE":
+                     iostd = _iostd_alias.get(flag_name_val[1], flag_name_val[1])
++                    flags['IO_TYPE_SET'] = True
+                 else:
+                     io_desc.attrs[flag_name_val[0][1:]] = flag_name_val[1]
+             io_desc.attrs['IO_TYPE'] = iostd
+@@ -3712,8 +3746,6 @@ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+                         io_desc_pair.flags['HCLK_PAIR'] = True
+                         io_desc_pair.attrs['IO_TYPE'] = iostd
+                     io_desc.flags['HCLK'] = True
+-            if pinless_io:
+-                return
+         elif typ.startswith("RAM16SDP") or typ == "RAMW":
+             for idx in range(4):
+                 ram_attrs = slice_attrvals.setdefault((row, col, idx), {})
+@@ -3809,13 +3841,69 @@ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+             #for rd in slot_bitmap:
+             #    print(rd)
+         elif typ.startswith('RPLL'):
+-            pll_attrs = set_pll_attrs(db, 'RPLL', 0,  parms)
+-            bits = set()
+-            if 'PLL' in db.shortval[tiledata.ttyp]:
+-                bits = get_shortval_fuses(db, tiledata.ttyp, pll_attrs, 'PLL')
+-            #print(typ, tiledata.ttyp, bits)
+-            for r, c in bits:
+-                tile[r][c] = 1
++            # M41: raw attribute injection — params RAW_<ATTR>=<decimal value>.
++            # Bypasses set_pll_attrs' partial field model (no DIVA-D/CKx/PS*/trim
++            # families there). Attr names resolve via attrids.pll_attrids reverse
++            # (+ CODE{n} escape hatch); values are logicinfo attribute values;
++            # lookups go through db.logicinfo['PLL'] (forward (code,val)->idx).
++            # Unknown name/value RAISES — silent no-write was the M39 trap.
++            # On GW1N-2 the fuses target the real config surface: the adjacent
++            # zero-bel tile carrying the native 1351-row PLL table (ttyp 88,
++            # located dynamically on the grid; M40). The interface tile's own
++            # table is a 7-row stub and receives nothing from this path.
++            # When any RAW_* param is present, the modeled path is skipped
++            # entirely (raw wins; mixing is not supported).
++            raw = {str(k)[4:]: v for k, v in parms.items() if str(k).startswith('RAW_')}
++            if raw:
++                name2code = {}
++                for _n, _c in attrids.pll_attrids.items():
++                    name2code.setdefault(_n, _c)
++                attrs_idx = set()
++                for nm, vl in raw.items():
++                    m = re.fullmatch(r'CODE(\d+)', nm)
++                    code = int(m.group(1)) if m else name2code.get(nm)
++                    if code is None:
++                        raise Exception(f"RAW_{nm}: unknown PLL attr name "
++                                        f"(not in attrids.pll_attrids, not CODE<n>)")
++                    idx = db.logicinfo['PLL'].get((code, int(vl)))
++                    if idx is None:
++                        raise Exception(f"RAW_{nm}={vl}: (code {code}, value {int(vl)}) "
++                                        f"not in logicinfo['PLL'] — cannot encode")
++                    attrs_idx.add(idx)
++                if device == 'GW1N-2':
++                    cfg_locs = [(r, c) for r in range(db.rows) for c in range(db.cols)
++                                if db.grid[r][c] == 88 and 'PLL' in db.shortval.get(88, {})]
++                    if len(cfg_locs) != 1:
++                        raise Exception(f"GW1N-2: PLL config tile (ttyp 88) unresolved: {cfg_locs}")
++                    cr, cc = cfg_locs[0]
++                    bits = get_shortval_fuses(db, 88, attrs_idx, 'PLL')
++                    ctile = tilemap[(cr, cc)]
++                else:
++                    cr = cc = None
++                    bits = get_shortval_fuses(db, tiledata.ttyp, attrs_idx, 'PLL')
++                    ctile = tile
++                for r, c in bits:
++                    ctile[r][c] = 1
++                if device == 'GW1N-2' and 'PLL' in db.shortval[tiledata.ttyp]:
++                    # M64: the vendor flow always writes PLL attrs 106/107/108 = 3
++                    # (106 = PLLREG0) to the interface tile, and stock carries them
++                    # (bits (11,4),(12,4),(13,4) of (0,0)); the M41 raw path never
++                    # did. Likely the PLL regulator enables (H-TRIM-REQUIRED).
++                    reg_idx = {db.logicinfo['PLL'][(code, 3)] for code in (106, 107, 108)}
++                    reg_bits = get_shortval_fuses(db, tiledata.ttyp, reg_idx, 'PLL')
++                    for r, c in reg_bits:
++                        tile[r][c] = 1
++                    print(f"RPLL: PLLREG boilerplate 106/107/108 -> {len(reg_bits)} bits at the interface tile")
++                where = f"tile ({cr},{cc}) ttyp 88" if cr is not None else f"tile ({row-1},{col-1})"
++                print(f"RPLL raw-inject: {len(attrs_idx)} attrs -> {len(bits)} fuse bits at {where}")
++            else:
++                pll_attrs = set_pll_attrs(db, 'RPLL', 0,  parms)
++                bits = set()
++                if 'PLL' in db.shortval[tiledata.ttyp]:
++                    bits = get_shortval_fuses(db, tiledata.ttyp, pll_attrs, 'PLL')
++                #print(typ, tiledata.ttyp, bits)
++                for r, c in bits:
++                    tile[r][c] = 1
+         elif typ.startswith('PLLA'):
+             pll_attrs = set_pll_attrs(db, 'PLLA', 0,  parms)
+             bits = get_shortval_fuses(db, 1024, pll_attrs, 'PLL')
+@@ -3897,6 +3985,11 @@ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+             print("unknown type", typ)
+ 
+     # second IO pass
++    # NB: initialize before the loop — designs with zero IO cells (e.g. PLL-only
++    # feasibility tests) skip the loop body entirely and the unused-pin pass below
++    # still reads this variable (S1b fix, 2026-12-10; behavior unchanged for designs
++    # with IOs since the loop rebinds it per bank).
++    in_bank_attrs = {}
+     for bank, ios in _io_bels.items():
+         in_bank_attrs = {}
+         # check IO standard
+@@ -3933,6 +4026,19 @@ def place(db, tilemap, bels, cst, args, slice_attrvals, extra_slots):
+                     snd = iob_name
+                     raise Exception(f"Different IO standard for bank {bank}: {fst} sets {iostd}, {snd} sets {iob.attrs['IO_TYPE']}.")
+ 
++        if not vccio:
++            # M64: a bank holding only inputs took LVCMOS12 here, whatever the
++            # inputs' IO_TYPE said, so 3.3 V inputs were read through 1.2 V
++            # receivers (fpga-2c53t M63: the left ADC bus, banks 3/4). Use the
++            # inputs' IO_TYPE when it was given explicitly and they all agree;
++            # an unconstrained input bank keeps the old default.
++            in_types = {iob.attrs['IO_TYPE'] for iob in ios.values()
++                        if iob.flags['mode'] == 'IBUF' and iob.flags.get('IO_TYPE_SET')
++                        and not iob.attrs['IO_TYPE'].startswith('LVDS')}
++            if len(in_types) == 1:
++                iostd = in_types.pop()
++                vccio = _vcc_ios[iostd]
++                print(f"bank {bank}: inputs only, VCCIO {vccio} from their IO_TYPE {iostd}")
+         if not vccio:
+             if device not in {'GW5A-25A', 'GW5AST-138C'}:
+                 iostd = 'LVCMOS12'
+@@ -4583,6 +4689,15 @@ def set_slice_fuses(db, tilemap, slice_attrvals):
+         if f'CLS{num}' in db.shortval[db.grid[row - 1][col - 1]]:
+             #print(f"slice ({row - 1}, {col - 1}), {num}, {attrvals}, {av}")
+             bits = get_shortval_fuses(db, db.grid[row - 1][col - 1], av, f'CLS{num}')
++            # M59 (fpga-2c53t): on GW1N-2 the CLS3 table's "no flops" defaults
++            # share fuses with CLS2's flop config ((20,35),(21,35),(22,36) are
++            # CLS2 LSR/REGSET bits). A LUT6/LUT7 in a tile therefore turned CLS2's
++            # preset flops into LSR-off RESET flops. Gowin EDA never sets those
++            # bits with preset flops in CLS2, so when slice 2 holds flops, drop
++            # the CLS3 bits that belong to CLS2's table and keep the rest.
++            if num == 3 and 'REGMODE' in slice_attrvals.get((row, col, 2), {}):
++                cls2 = db.shortval[db.grid[row - 1][col - 1]].get('CLS2', {})
++                bits = set(bits) - set().union(*[set(b) for b in cls2.values()])
+             tile = tilemap[(row - 1, col - 1)]
+             for brow, bcol in bits:
+                 tile[brow][bcol] = 1
+@@ -4613,6 +4728,12 @@ def main():
+     parser.add_argument('--reconfign_as_gpio', action = 'store_true')
+     parser.add_argument('--cpu_as_gpio', action = 'store_true')
+     parser.add_argument('--i2c_as_gpio', action = 'store_true')
++    # M47 fix: line ~3672 references args.allow_pinless_io but no argument
++    # defined it -> AttributeError masked the intended diagnostic on any
++    # IO tile absent from this package's bank map. Opt-in, loud by default.
++    parser.add_argument('--allow_pinless_io', action = 'store_true',
++                        help = 'pack IO tiles with no package pin mapping '
++                               '(default: fail with a named exception)')
+     if pil_available:
+         parser.add_argument('--png')
+ 
+@@ -4700,6 +4821,105 @@ def main():
+ 
+     set_adc_iobuf_fuses(db, tilemap)
+ 
++    # fpga-2c53t M64: GOWIN_PACK_STOCK_TIES=<reference.fs> copies, into the PLL
++    # tiles (0,0) and (1,0), every constant tie-off the reference bitstream
++    # makes there (pip chains rooted at VSS/VCC inside the tile) whose
++    # destination wire this design leaves unused. Stock ties all of the
++    # GW1N-2 PLL's dynamic-control inputs (B0/B1 to VCC, the rest to VSS);
++    # nextpnr leaves them unrouted (M42: tying them collides with the arch's
++    # rail arcs), i.e. floating on silicon.
++    ties_ref = os.environ.get('GOWIN_PACK_STOCK_TIES')
++    if ties_ref and device == 'GW1N-2':
++        # M64g: constants are followed ACROSS tiles (stock ties FDLY/PSDA/
++        # DUTYDA/ODSEL bits through N211, a wire that starts one tile south),
++        # and a constant this design already drives identically counts as a
++        # constant (B6/B7 <- N250 was skipped because N250 <- VSS was "ours").
++        ref = chipdb.tile_bitmap(db, bslib.read_bitstream(ties_ref)[0])
++        import re as _re
++        def _decode(bm, pos):
++            t = bm.get(pos) if hasattr(bm, 'get') else bm[pos]
++            if t is None:
++                return {}
++            on = {(r, c) for r in range(len(t)) for c in range(len(t[0])) if t[r][c]}
++            out = {}
++            for dst, srcs in db[pos].pips.items():
++                region = set().union(*[set(b) for b in srcs.values()])
++                used = on & region
++                if used:
++                    m = [s_ for s_, b in srcs.items() if set(b) == used]
++                    out[dst] = (m[0] if m else None, used)
++            return out
++        def _origin(pos, w):
++            # hop wire seen part-way along -> (tile, wire) where it starts
++            m = _re.fullmatch(r'([NSEW])([12])(\d)([1-8])', w)
++            if not m:
++                return pos, w
++            d, kind, idx, hop = m.group(1), m.group(2), m.group(3), int(m.group(4))
++            dr, dc = {'N': (1, 0), 'S': (-1, 0), 'E': (0, -1), 'W': (0, 1)}[d]
++            o = (pos[0] + dr * hop, pos[1] + dc * hop)
++            if not (0 <= o[0] < db.rows and 0 <= o[1] < db.cols):
++                return pos, w
++            return o, f'{d}{kind}{idx}0'
++        area = [(r, c) for r in range(0, 3) for c in range(0, 3)]
++        sdec = {p_: _decode(ref, p_) for p_ in area}
++        odec = {p_: _decode(tilemap, p_) for p_ in area}
++        def _const(dec, pos, w, depth=0):
++            if w in ('VSS', 'VCC'):
++                return w
++            if depth > 8:
++                return None
++            pos, w = _origin(pos, w)
++            if pos not in dec or w not in dec[pos]:
++                return None
++            src = dec[pos][w][0]
++            return _const(dec, pos, src, depth + 1) if src else None
++        def _copy_chain(pos, w, depth=0):
++            # make our (pos, w) carry stock's constant; False if it would clash
++            if w in ('VSS', 'VCC'):
++                return True
++            pos, w = _origin(pos, w)
++            want = _const(sdec, pos, w)
++            if w in odec[pos]:
++                return _const(odec, pos, w) == want
++            src, bits = sdec[pos][w]
++            if not _copy_chain(pos, src, depth + 1):
++                return False
++            for r, c in bits:
++                tilemap[pos][r][c] = 1
++            odec[pos][w] = (src, bits)
++            return True
++        for pos in [(0, 0), (1, 0)]:
++            copied, clash = [], []
++            for dst, (src, _) in sorted(sdec[pos].items()):
++                if dst in odec[pos] or _const(sdec, pos, dst) is None:
++                    continue
++                (copied if _copy_chain(pos, dst) else clash).append(
++                    f'{dst}<-{src}={_const(sdec, pos, dst)}')
++            print(f"stock ties at {pos}: {len(copied)} wires: " + ' '.join(copied) +
++                  (f"  CLASH (not copied): {' '.join(clash)}" if clash else ''))
++        # M64f: GOWIN_PACK_STOCK_CFG=1 also copies every global CFG entry the
++        # reference sets (pin roles: DONE/READY/I2C as GPIO, JTAG_EN, code 11
++        # unnamed). These change dedicated pins that never appear in a design's
++        # pad list, so pad-level comparisons cannot see them.
++        if os.environ.get('GOWIN_PACK_STOCK_CFG'):
++            li = db.rev_logicinfo('CFG')
++            names = {v: k for k, v in attrids.cfg_attrids.items()}
++            for row in range(db.rows):
++                for col in range(db.cols):
++                    tt = db.grid[row][col]
++                    if 'CFG' not in db.shortval.get(tt, {}):
++                        continue
++                    st, ours = ref[(row, col)], tilemap[(row, col)]
++                    added = []
++                    for key, bits in db.shortval[tt]['CFG'].items():
++                        if bits and all(st[r][c] for r, c in bits) and not all(ours[r][c] for r, c in bits):
++                            for r, c in bits:
++                                ours[r][c] = 1
++                            code, val = li[key[0]]
++                            added.append(f'{names.get(code, code)}={val}')
++                    if added:
++                        print(f"stock CFG at ({row},{col}): " + ' '.join(added))
++
+     for row in range(db.rows):
+         for col in range(db.cols):
+             set_const_fuses(db, row, col, tilemap[(row, col)])
+diff --git a/apycula/gowin_unpack.py b/apycula/gowin_unpack.py
+index e1bdfc0..4bacae7 100644
+--- a/apycula/gowin_unpack.py
++++ b/apycula/gowin_unpack.py
+@@ -14,6 +14,7 @@ from apycula.bslib import read_bitstream, display
+ _device = ""
+ _pinout = ""
+ _packages = {
++        'GW1N-2' : 'QFN48XF',
+         'GW1N-1' : 'LQFP144', 'GW1NZ-1' : 'QFN48', 'GW1N-4' : 'PBGA256', 'GW1N-9C' : 'UBGA332',
+         'GW1N-9' : 'PBGA256', 'GW1NS-4' : 'QFN48P', 'GW1NS-2' : 'LQFP144', 'GW2A-18': 'PBGA256',
+         'GW2A-18C' : 'PBGA256S', 'GW5A-25A' : 'MBGA121N', 'GW5AST-138C' : 'PBGA484A'
+@@ -310,6 +311,10 @@ def parse_attrvals(tile, logicinfo_table, fuse_table, attrname_table, tableName)
+ # type 'A'| 'B'
+ _pll_cells = {}
+ 
++# M22: muxes where >1 source shared the exact used bitset (undecidable from
++# fuses); collected during parsing, summarized once at the end of main().
++_ambiguous_muxes = []
++
+ # returns the A cell of the PLL
+ def get_pll_A(db, row, col, typ):
+     if typ == 'B':
+@@ -613,25 +618,34 @@ def parse_tile_(db, row, col, tile, bm=None, default=True, noiostd = True):
+                     clock_pips[f'LWSPINE{half}{qd}{num}'] = f'LW{half}{num}'
+         #print("flags:", sorted(bels.get(name, set())))
+ 
++    # M22: when several sources share the exact used bitset (degenerate mux
++    # tables -- e.g. the GT00/GT10 clock taps, whose fuses carry enable only),
++    # NO source can be preferred: the old loop silently kept the LAST match,
++    # emitting arbitrary driver assigns. Suppress those; report the count.
+     pips = {}
+     for dest, srcs in tiledata.pips.items():
+         pip_bits = set().union(*srcs.values())
+         used_bits = {(row, col)
+                      for row, col in pip_bits
+                      if tile[row][col] == 1}
+-        for src, bits in srcs.items():
+-            # optionally ignore the defautl set() state
+-            if bits == used_bits and (default or bits):
+-                pips[dest] = src
++        matches = [src for src, bits in srcs.items()
++                   # optionally ignore the defautl set() state
++                   if bits == used_bits and (default or bits)]
++        if len(matches) == 1:
++            pips[dest] = matches[0]
++        elif len(matches) > 1:
++            _ambiguous_muxes.append((_device, row, col, 'pips', dest, matches))
+ 
+     for dest, srcs in tiledata.clock_pips.items():
+         pip_bits = set().union(*srcs.values())
+         used_bits = {(row, col)
+                      for row, col in pip_bits
+                      if tile[row][col] == 1}
+-        for src, bits in srcs.items():
+-            if bits == used_bits:
+-                clock_pips[dest] = src
++        matches = [src for src, bits in srcs.items() if bits == used_bits]
++        if len(matches) == 1:
++            clock_pips[dest] = matches[0]
++        elif len(matches) > 1:
++            _ambiguous_muxes.append((_device, row, col, 'clock_pips', dest, matches))
+ 
+     # elvds IO uses the B bel bits
+     for name in skip_bels:
+@@ -914,8 +928,11 @@ _iologic_ports = {
+                    'Q11': 'F1', 'Q12': 'F2', 'Q13': 'F3', 'Q14': 'F4', 'Q15': 'F5' },
+ }
+ def iologic_ports_by_type(typ, portmap):
++    # M22: return SORTED lists -- these were sets of tuples, so primitive
++    # port emission order flipped between runs (hash-seed order), breaking
++    # byte-reproducible netlists. Port order carries no semantics.
+     if typ not in {'IDES16', 'OSER16'}:
+-        return { (_iologic_ports[typ][port], wire) for port, wire in portmap.items() if port in _iologic_ports[typ].keys() }
++        return sorted((_iologic_ports[typ][port], wire) for port, wire in portmap.items() if port in _iologic_ports[typ].keys())
+     elif typ in {'OSER16', 'IDES16'}:
+         ports = { (port, wire) for port, wire in _iologic_ports[typ].items()}
+         ports.add(('RESET', portmap['RESET']))
+@@ -926,7 +943,7 @@ def iologic_ports_by_type(typ, portmap):
+             ports.add(('D', portmap['D']))
+         else:
+             ports.add(('Q', portmap['Q']))
+-        return ports
++        return sorted(ports)
+ 
+ _sides = "AB"
+ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
+@@ -943,6 +960,27 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
+     belre = re.compile(r"(IOB|LUT|DFF|BANK|CFG|ALU|RAM16|ODDR|OSC[ZFHWO]?|BUFS|RPLL[AB]|PLLVR|IOLOGIC|BSRAM|DSP)(\w*)")
+     bels_items = move_iologic(bels)
+ 
++    # M15 (GW1N-2 scope work): constant-1 LUT slots.
++    # Fuse convention: "fuse set => INIT bit 0" (val = 0xffff - sum(1<<f)).
++    # All 16 set => val==0 => tied VSS below. ZERO set => val==0xffff =>
++    # constant 1 — but the bels key is only created when >=1 fuse fires, so
++    # such slots were silently dropped while their F lane stayed wired into
++    # routing aliases (e.g. R17C14_F3 in the 2C53T stock design, M14).
++    # Tie those lanes to VCC, unless an ALU (SUM) or RAM16 (DO bus) bel in
++    # this tile already claims the lane.
++    _tile_bels = db[dbrow, dbcol].bels
++    for _bel_name in list(_tile_bels.keys()):
++        _m = re.match(r"LUT(\d+)$", _bel_name)
++        if not _m:
++            continue
++        _idx = _m.group(1)
++        if f"LUT{_idx}" in bels or f"ALU{_idx}" in bels:
++            continue
++        if "RAM16" in bels and _idx in "012345":
++            continue
++        mod.wires.add(f"R{row}C{col}_F{_idx}")
++        mod.assigns.append((f"R{row}C{col}_F{_idx}", "VCC"))
++
+     iologic_detected = set()
+     disable_oddr = False
+     for bel, flags in bels_items:
+@@ -1200,8 +1238,11 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
+             else:
+                 portmap = db[dbrow, dbcol].bels[bel].portmap
+             name = f"R{row}C{col}_{kind}_{idx}"
+-            wires = set(iobmap[kind]['wires'])
+-            ports = set(chain.from_iterable(iobmap[kind].values())) - wires
++            wires_set = set(iobmap[kind]['wires'])
++            # M22: sorted iteration -- set order flipped primitive port
++            # emission between runs (hash-seed), breaking reproducible netlists.
++            wires = sorted(wires_set)
++            ports = sorted(set(chain.from_iterable(iobmap[kind].values())) - wires_set)
+ 
+             iob = codegen.Primitive(kind, name)
+ 
+@@ -1288,14 +1329,186 @@ def fix_pll_ports(pll):
+ 
+ def fix_plls(db, mod):
+     for pll_name, pll in [pr for pr in mod.primitives.items() if pr[1].typ in {'rPLL', 'PLLVR'}]:
++        # M19 (GW1N-2): this die's PLL attrs never decode an INSEL param
++        # (its fuse layout differs; see docs/06-progress-log.md), and the old
++        # unconditional deletion threw away every PLL primitive on the stock
++        # 2C53T bitstream. Keep the primitive whenever the portmap carries at
++        # least one wire; still run the param-driven fixes when present.
+         if 'INSEL' not in pll.params.keys():
+-            del mod.primitives[pll_name]
+-            continue
++            if _device == 'GW1N-2' and pll.portmap:
++                pass
++            else:
++                del mod.primitives[pll_name]
++                continue
++        else:
++            modify_pll_inputs(db, pll)
+         disable_unused_pll_ports(pll)
+-        modify_pll_inputs(db, pll)
+         mod.wires.update(pll.portmap.values())
+         fix_pll_ports(pll)
+ 
++# M22: GW1N-2 positional GT00/GT10 <- SPINE clock taps (derived M21, validated
++# 106/106 against every fuse-set GBO<-GT edge chip-wide; see
++# docs/06-progress-log.md). The GT mux tables in this family are degenerate
++# (all sources share one bitset => the fuses carry tap ENABLE only), so the
++# tapped source is positional:
++#   left  (col <= 9): pair = [1,0,3,2][col % 4],       base spine 16 (quad 2)
++#   right (col >= 10): pair = [3,2,1,0][(col - 10) % 4], base spine 24 (quad 3)
++# GT00 taps SPINE{base+pair}; GT10 taps SPINE{base+pair+4}. Unlike a static
++# chipdb node this is FUSE-CONDITIONAL: a join is emitted only where the stock
++# design actually enabled the tap, so undisturbed devices/components keep
++# their true (unconnected) state.
++_GT_PHASE_L = [1, 0, 3, 2]
++_GT_PHASE_R = [3, 2, 1, 0]
++_GT_CENTER_COL = 9  # measured: cols=20, center_col=9 (die's own grid)
++
++def gt_tap_spine(col, dest):
++    if col <= _GT_CENTER_COL:
++        n = 16 + _GT_PHASE_L[col % 4]
++    else:
++        n = 24 + _GT_PHASE_R[(col - _GT_CENTER_COL - 1) % 4]
++    if dest == 'GT10':
++        n += 4
++    return f'SPINE{n}'
++
++def emit_gt_tap_aliases(db, bm, mod):
++    """Alias every ENABLED GT00/GT10 instance to its phase-selected SPINE."""
++    emitted = skipped_aliased = 0
++    def by_name_len(el):
++        return len(el[2])
++    for (row, col), tile in bm.items():
++        td = db[row, col]
++        for dest in ('GT00', 'GT10'):
++            srcs = td.clock_pips.get(dest)
++            if not srcs:
++                continue
++            bits = set().union(*srcs.values())
++            if not bits or not all(tile[r][c] == 1 for r, c in bits):
++                continue  # tap not enabled here
++            spine = gt_tap_spine(col, dest)
++            node = db.nodes.get(spine)
++            if not node:
++                print(f'WARNING: M22 no node {spine} for GT tap @({row},{col})')
++                continue
++            # resolve the spine-side root exactly like the Himbaechel-node
++            # pass: shortest wire name first (stable), first DECLARED member
++            root = None
++            for r2, c2, w in sorted(node[1], key=by_name_len):
++                cand = f'R{r2 + 1}C{c2 + 1}_{w}'
++                if cand in mod.wires:
++                    root = cand
++                    break
++            if root is None:
++                print(f'WARNING: M22 {spine} has no declared wire @(GT {row},{col})')
++                continue
++            # M22b: anchor on a DECLARED wire. The node pass may root a
++            # vertical GT group at an undeclared instance (no pip in that row
++            # references it), and defines for undeclared names are never
++            # emitted -- anchoring there silently drops the join. Scan every
++            # row of this column for declared GT instances and use the first;
++            # repoint any other declared members at it so the vertical chain
++            # survives in macro space too.
++            cands = []
++            for r2 in range(db.rows):
++                n2 = f'R{r2 + 1}C{col + 1}_{dest}'
++                if n2 in mod.wires:
++                    cands.append(n2)
++            if not cands:
++                print(f'WARNING: M22 no declared {dest} wire in col {col}; join dropped')
++                continue
++            cands.sort()
++            anchor = cands[0]
++            for m in cands[1:]:
++                mod.wire_aliases[m] = anchor
++            # Unconditional: the anchor may carry a stale node-pass entry
++            # (it was never meant to be a hub); re-anchoring IS the join.
++            mod.wire_aliases[anchor] = root
++            emitted += 1
++    print(f'M22: GT<-SPINE tap aliases emitted: {emitted} (skipped {skipped_aliased})')
++
++# M25 HYPOTHESIS H1 (docs/06-progress-log.md): GW1N-2's enabled GT10 (secondary)
++# taps at ARCHITECTURAL-GHOST phases ride the half-local dcs (primary-clock
++# distribution) wires instead of nonexistent spines. Evidence: spines with
++# index%8 in {6,7} are absent on BOTH dies of this family (M24 census); GT10
++# muxes uniquely list P?6?/P?7? dcs sources alongside spines; stock fuses
++# exactly P37B (left), P47B (right), P46A (right) and nothing else in those
++# families; pad R5C1_IA's cone feeds ONLY P37B/P47B (dedicated clock input,
++# board note: 25 MHz FPGA oscillator). Phase->family mapping p2->?6, p3->?7
++# (? = 3 left half, 4 right half) is order-preserving from the mux source
++# lists; the letter (A-D) is NOT guessed -- it follows whichever family member
++# this netlist actually shows driven. Residual ambiguity: the p2/p3 <-> ?6/?7
++# assignment could be swapped (H2); static analysis cannot discriminate, so
++# every join below is printed as HYPOTHESIS-grade. Flip _M25_DCS_FALLBACK off
++# to restore pure-M22 output.
++_M25_DCS_FALLBACK = True
++_M25_GHOST_MOD8 = (6, 7)
++
++def _m25_resolve(mod, name, depth=0):
++    seen = 0
++    while name in mod.wire_aliases and seen < depth + 64:
++        name = mod.wire_aliases[name]
++        seen += 1
++    return name
++
++def _m25_driven_carriers(mod):
++    """family-prefix -> resolved root, for dcs wires with a non-rail driver."""
++    import re as _re
++    out = {}
++    pat = _re.compile(r'^(R\d+C\d+)_(P[34][67][A-D])$')
++    for dest, src in mod.assigns:
++        m = pat.match(_m25_resolve(mod, dest))
++        if not m:
++            continue
++        s = _m25_resolve(mod, src)
++        if s in ('VCC', 'VSS') or s.replace('.', '', 1).isdigit():
++            continue
++        fam = m.group(2)[:-1]          # e.g. P37
++        out.setdefault(fam, _m25_resolve(mod, f'{m.group(1)}_{m.group(2)}'))
++    return out
++
++def emit_dcs_fallback_aliases(db, bm, mod):
++    """Join enabled ghost-phase GT10 taps to their half-local dcs carrier."""
++    import re as _re
++    carriers = _m25_driven_carriers(mod)
++    emitted = 0
++    for (row, col), tile in bm.items():
++        td = db[row, col]
++        srcs = td.clock_pips.get('GT10')
++        if not srcs:
++            continue
++        bits = set().union(*srcs.values())
++        if not bits or not all(tile[r][c] == 1 for r, c in bits):
++            continue                    # tap not enabled
++        if col <= _GT_CENTER_COL:
++            p = _GT_PHASE_L[col % 4]
++            q = 3
++        else:
++            p = _GT_PHASE_R[(col - _GT_CENTER_COL - 1) % 4]
++            q = 4
++        n = (16 if q == 3 else 24) + p + 4
++        if n % 8 not in _M25_GHOST_MOD8:
++            continue                    # real-spine column: M22 owns it
++        fam = f'P{q}{6 if p == 2 else 7}'
++        carrier = carriers.get(fam)
++        if carrier is None:
++            print(f'WARNING: M25 no driven {fam}* carrier for ghost GT10 '
++                  f'@(row {row}, col {col}); join dropped')
++            continue
++        # group this column's declared GT10 wires (M22 skipped ghost columns
++        # before its anchoring step, so they are still on node-pass aliases)
++        cands = sorted(f'R{r2 + 1}C{col + 1}_GT10' for r2 in range(db.rows)
++                       if f'R{r2 + 1}C{col + 1}_GT10' in mod.wires)
++        if not cands:
++            print(f'WARNING: M25 no declared GT10 wire in col {col}; dropped')
++            continue
++        anchor = cands[0]
++        for mname in cands[1:]:
++            mod.wire_aliases[mname] = anchor
++        mod.wire_aliases[anchor] = carrier
++        emitted += 1
++        print(f'M25 HYPOTHESIS: GT10 col {col} (phase p{p}, ghost spine '
++              f'{n}) <- {fam} carrier {carrier}')
++    print(f'M25: dcs fallback joins emitted: {emitted}')
++
+ def main():
+     pil_available = True
+     try:
+@@ -1339,7 +1552,11 @@ def main():
+ 
+     # make wire aliases from Himbaechel nodes
+     def by_name_len(el):
+-        return len(el[2])
++        # M22: full tie-break (len, then position) -- member sets iterate in
++        # hash-seed order, which made the chosen alias ROOT flip between
++        # unpack runs (~280 cosmetically-different defines, same equivalence
++        # classes). Total order => byte-reproducible netlists.
++        return (len(el[2]), el)
+ 
+     for node_desc in db.nodes.values():
+         root_wire = None
+@@ -1410,6 +1627,19 @@ def main():
+ 
+     fix_plls(db, mod)
+ 
++    if _device == 'GW1N-2':
++        emit_gt_tap_aliases(db, bm, mod)
++        if _M25_DCS_FALLBACK:
++            emit_dcs_fallback_aliases(db, bm, mod)
++
++    if _ambiguous_muxes:
++        print(f'M22: suppressed {len(_ambiguous_muxes)} ambiguous mux matches '
++              f'(degenerate bitsets, no unique source):')
++        for dev, r, c, tbl, dest, matches in _ambiguous_muxes[:6]:
++            print(f'    ({r},{c}) {tbl} {dest}: {matches}')
++        if len(_ambiguous_muxes) > 6:
++            print(f'    ... and {len(_ambiguous_muxes) - 6} more')
++
+     with open(args.output, 'w') as f:
+         mod.write(f)
+ 

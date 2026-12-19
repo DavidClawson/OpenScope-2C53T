@@ -8,6 +8,11 @@ Open-source replacement firmware for the FNIRSI 2C53T handheld oscilloscope / mu
 
 ## Top-Level
 
+- [Installing OpenScope](install.md) — calibration backup, flashing over USB, our own bootloader, going back to stock
+- [What works, and how well](status.md) — every feature's stage, known sharp edges, what has been tested where
+- [Building OpenScope](building.md) — toolchain, build targets, emulator, project layout
+- [Ways to help](help_wanted.md) — things to try, measure, photograph or solve
+- [The scope's FPGA: a guide](fpga_guide.md) — how the FPGA fits into the scope, how to build and load your own design, what misled us, and ideas to pick up
 - [Feature specs](specs/) — the plan: one promotion-ladder spec per feature, plus the catalog of what's missing and the community-demand audit
 - [Stock V1.2.0 reference measurements](reference/stock_v120_measurements.md) — one unit under stock against a Brymen BM869s (#122): the generator's level, 52 Ω output impedance and frequency, the meter's DC and AC volts (RMS, response by frequency, when its frames carry a frequency), the inputs, CH1 against CH2, two RC low-passes; tables with links to the logs
 - [Board revisions](board_revisions.md) — V1.4 vs the earlier unlabelled board: parts identified on each (ADC, meter chip, boost/charger), the stock meter command table, and which board OpenScope runs on

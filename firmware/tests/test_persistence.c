@@ -1,13 +1,13 @@
 /*
  * Unit tests for persistence display module.
- * Build: gcc -o tests/test_persistence tests/test_persistence.c src/ui/persistence.c -lm -Isrc/ui
- * Run:   ./tests/test_persistence
+ * Run: make test-persistence
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "persistence.h"
+#include "shared_mem.h"
 
 static int tests_passed = 0;
 static int tests_failed = 0;
@@ -254,6 +254,39 @@ static void test_clear(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Test 9: the pool is shared. Once another owner has it, nothing here may
+ * touch it: X-Y borrows it and never gives it back, and a clear on a layout
+ * change then zeroed the FFT's window, so the FFT read -211 dB everywhere
+ * (unit #1, 2026-12-18). */
+static void test_evicted(void)
+{
+    printf("Test 9: hands off the pool once evicted\n");
+    persist_init();
+    persist_set_mode(PERSIST_LOW);
+    uint8_t *pool = shared_mem_acquire(SHMEM_OWNER_FFT);
+    memset(pool, 0x5A, PERSIST_WIDTH * PERSIST_HEIGHT);
+
+    uint16_t y_values[PERSIST_WIDTH] = { 0 };
+    persist_clear();
+    persist_decay();
+    persist_set_mode(PERSIST_OFF);
+    persist_decay();
+    persist_add_point(3, 3);
+    persist_add_trace(y_values, 0);
+    persist_deinit();
+    for (uint32_t i = 0; i < PERSIST_WIDTH * PERSIST_HEIGHT; i++)
+        ASSERT_EQ(pool[i], 0x5A, "FFT's pool must be untouched");
+    ASSERT(shared_mem_owner() == SHMEM_OWNER_FFT, "deinit must not release the FFT's pool");
+    ASSERT(!persist_is_initialized(), "evicted means not initialized");
+    ASSERT(persist_get_buffer() == NULL, "and no buffer");
+
+    persist_init();
+    ASSERT(persist_is_initialized(), "init takes it back");
+    tests_passed++;
+    printf("  PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 int main(void)
@@ -268,6 +301,7 @@ int main(void)
     test_color_mapping();
     test_bounds();
     test_clear();
+    test_evicted();
 
     printf("\n=== Results: %d passed, %d failed ===\n", tests_passed, tests_failed);
     return tests_failed > 0 ? 1 : 0;

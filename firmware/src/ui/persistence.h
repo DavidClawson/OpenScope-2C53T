@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 #define PERSIST_WIDTH  320
-#define PERSIST_HEIGHT 168   /* = SCOPE_PLOT_H (scope_geom.h); asserted in scope_ui.c */
+#define PERSIST_HEIGHT 216   /* = SCOPE_PLOT_H_MAX (scope_geom.h); asserted in scope_ui.c */
 
 typedef enum {
     PERSIST_OFF = 0,

@@ -199,6 +199,11 @@ extern volatile uint32_t lcd_stat_px;
 extern volatile uint32_t lcd_stat_win;
 
 /* Drawing primitives */
+/* Rows from here down are left alone by lcd_set_pixel, lcd_fill_rect and
+ * lcd_blit_rect (so by all text too). LCD_HEIGHT = no clip. Display task only,
+ * and only around one repaint: the scope plot under the softkey bar. */
+extern uint16_t lcd_clip_bottom;
+
 void lcd_set_pixel(uint16_t x, uint16_t y, uint16_t color);
 void lcd_blit_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pixels);
 void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);

@@ -38,6 +38,7 @@ C_SOURCES += src/ui/meter_ui.c
 C_SOURCES += src/ui/softkey.c
 C_SOURCES += src/ui/scope_softkey.c
 C_SOURCES += src/ui/scope_strip.c
+C_SOURCES += src/ui/scope_layout.c
 C_SOURCES += src/ui/drawstat.c
 C_SOURCES += src/ui/fuse_model.c
 C_SOURCES += src/ui/siggen_ui.c
@@ -47,6 +48,7 @@ C_SOURCES += src/ui/resistor_calc_ui.c
 C_SOURCES += src/ui/bode_ui.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
+C_SOURCES += src/dsp/trig_pos.c
 C_SOURCES += src/ui/scope_measure.c
 C_SOURCES += src/ui/scope_cal.c
 C_SOURCES += src/ui/scope_timebase.c
@@ -684,7 +686,7 @@ test-scope-freq: $(BUILD_DIR)/test_scope_freq
 # were fixed; they run in test_config_persist now.)
 CONFIG_PERSIST_SRCS = src/util/config.c src/util/settings_store.c src/util/auto_off.c \
                       src/drivers/flash_regions.c \
-                      src/ui/theme.c src/ui/scope_state.c src/ui/scope_cal.c src/ui/scope_timebase.c
+                      src/ui/theme.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/scope_cal.c src/ui/scope_timebase.c
 CONFIG_PERSIST_DEPS = tests/test_config_persist.c $(CONFIG_PERSIST_SRCS) \
                       src/util/config.h src/util/settings_store.h src/drivers/flash_regions.h
 CONFIG_PERSIST_CC   = $(HOST_CC) -std=c11 -Wall -Wextra -Werror -O1 \
@@ -832,7 +834,13 @@ $(BUILD_DIR)/test_continuity_veto: tests/test_continuity_veto.c src/drivers/cont
 test-continuity-veto: $(BUILD_DIR)/test_continuity_veto
 	$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
+.PHONY: test-avg-sample
+$(BUILD_DIR)/test_avg_sample: tests/test_avg_sample.c src/dsp/avg_sample.h src/dsp/fft_live.c src/ui/scope_measure.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -Isrc/dsp -Isrc/ui $< src/dsp/fft_live.c src/ui/scope_measure.c -lm -o $@
+test-avg-sample: $(BUILD_DIR)/test_avg_sample
+	./$<
+
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
 
 # Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
 # bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result
@@ -859,11 +867,38 @@ $(BUILD_DIR)/test_scope_softkey: tests/test_scope_softkey.c src/ui/scope_softkey
                                  src/ui/scope_strip.c src/ui/scope_strip.h src/ui/softkey.c src/ui/softkey.h src/ui/scope_state.c src/ui/theme.c \
                                  src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DFEATURE_FFT -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp \
-		$< src/ui/scope_softkey.c src/ui/scope_strip.c src/ui/softkey.c src/ui/scope_state.c src/ui/theme.c \
+		$< src/ui/scope_softkey.c src/ui/scope_strip.c src/ui/softkey.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/theme.c \
 		src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c -lm -o $@
 
 .PHONY: test-scope-softkey
 test-scope-softkey: $(BUILD_DIR)/test_scope_softkey
+	$<
+
+# Persistence buffer: decay, bounds, and never touching the shared pool once
+# another owner (the FFT) has it.
+$(BUILD_DIR)/test_persistence: tests/test_persistence.c src/ui/persistence.c src/ui/persistence.h src/dsp/shared_mem.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DUSE_CMSIS_DSP -Isrc/ui -Isrc/dsp $< src/ui/persistence.c src/dsp/shared_mem.c -o $@
+
+.PHONY: test-persistence
+test-persistence: $(BUILD_DIR)/test_persistence
+	$<
+
+# Trigger position: key steps, reg 0x0B, time kept across timebases, labels.
+$(BUILD_DIR)/test_trig_pos: tests/test_trig_pos.c src/dsp/trig_pos.c src/dsp/trig_pos.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/trig_pos.c -o $@
+
+.PHONY: test-trig-pos
+test-trig-pos: $(BUILD_DIR)/test_trig_pos
+	$<
+
+# Softkeys setting (Always / Auto-hide / Off): when the bar is up, what a press
+# does while it is hidden, how tall the plot is, and the saved setting's byte.
+$(BUILD_DIR)/test_scope_layout: tests/test_scope_layout.c src/ui/scope_layout.c src/ui/scope_layout.h \
+                                src/ui/scope_geom.h src/util/config.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui -Isrc/drivers -Isrc/util $< src/ui/scope_layout.c -o $@
+
+.PHONY: test-scope-layout
+test-scope-layout: $(BUILD_DIR)/test_scope_layout
 	$<
 
 # Measurement strip (softkey UI P2, slice 2): every preset over extreme
@@ -910,6 +945,7 @@ test-shmem-layout: $(BUILD_DIR)/test_shmem_layout $(BUILD_DIR)/test_shmem_layout
 #   guest-coldtrace    cold boot -> configured FPGA -> live trace (the rig)
 #   guest-coldtrace-slow  same, AUTO read cadence 500 ms (acq starvation test)
 #   guest-coldtrace-la    same, bit-bang config SCK slowed for 24 MS/s logic analyzers
+#   guest-ownfpga-coldtrace  coldtrace with OUR FPGA design (fpga/), experimental
 #   guest-debugclk     coldtrace but loads the debugclk_hw_top DIAGNOSTIC bitstream
 #   guest-configB      config only; also the queued CDC single-variable test
 #   guest-configB-arm  config + engine arm, no live readout
@@ -1205,6 +1241,20 @@ guest-coldtrace-usart: clean all
 guest-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1
 guest-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-coldtrace: clean all
+
+# [LIVE] guest-ownfpga-coldtrace -- guest-coldtrace with our own FPGA design
+# (../fpga/) in place of stock's bitstream. EXPERIMENTAL, tested on one unit.
+# The FPGA picks the trigger edge (reg 0x09) and needs no ~200 ms pause between
+# captures, so the poll starts one fill + 5 ms after a handover; peak detect is
+# the Acquire key in the CH1/CH2 menus. After a stock-bitstream boot the FPGA
+# needs a real power cycle first (docs/fpga_guide.md).
+guest-ownfpga-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_own.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5
+guest-ownfpga-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
+guest-ownfpga-coldtrace: clean all
+
+# Turn a fresh ../fpga/out/scope.fs into the header the target above compiles in.
+ownfpga-header:
+	python3 ../scripts/fs2header.py ../fpga/out/scope.fs src/drivers/fpga_bitstream_own.h --name openscope-scope
 
 # [M1 2026-09-04] guest-coldtrace-meter — coldtrace plus reachable meter submodes.
 #

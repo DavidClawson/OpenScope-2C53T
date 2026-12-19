@@ -23,6 +23,8 @@ extern void system_clock_config(void);
 #include "lcd.h"
 #include "ui.h"
 #include "scope_softkey.h"
+#include "scope_geom.h"
+#include "scope_layout.h"
 #include "signal_gen.h"
 #include "watchdog.h"
 #include "scope_state.h"
@@ -343,6 +345,9 @@ static uint32_t scope_ui_epoch(const scope_state_t *s)
     h = redraw_epoch_mix(h, (uint32_t)active_channel);
     h = redraw_epoch_mix(h, (uint32_t)s->timebase_idx
                             | ((uint32_t)s->running << 8));
+#ifndef EMULATOR_BUILD
+    h = redraw_epoch_mix(h, (uint32_t)fpga_wrong_design());
+#endif
 
     h = redraw_epoch_mix(h, (uint32_t)s->ch1.enabled
                             | ((uint32_t)s->ch1.vdiv_idx << 1)
@@ -431,6 +436,27 @@ static bool scope_incremental_available(const scope_state_t *s)
 #endif
 }
 
+/* Softkey bar hidden or shown, plot short or tall (scope_layout.h). Called
+ * once a display loop, before anything is drawn. True if it changed. */
+static bool scope_layout_service(void)
+{
+    if (current_mode != MODE_OSCILLOSCOPE) return false;
+    if (scope_bars_expired((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS)))
+        scope_softkeys_timeout();
+    const int h_was = SCOPE_PLOT_H;
+    scope_layout_kind_t kind = SCOPE_LAYOUT_OVERLAY;
+#ifdef FEATURE_FFT
+    if (scope_view == SCOPE_VIEW_WATERFALL)  kind = SCOPE_LAYOUT_FIXED;
+    else if (scope_view != SCOPE_VIEW_TIME)  kind = SCOPE_LAYOUT_RESIZE;
+#endif
+    if (!scope_layout_latch(kind)) return false;
+    if (SCOPE_PLOT_H != h_was) {
+        scope_cursor_clamp();
+        persist_clear();                /* its rows are plot rows */
+    }
+    return true;
+}
+
 /* Single scope render entry point, shared by the queue commands and the
  * periodic path so both always pick the same renderer for a given view. */
 static void scope_render_inner(uint32_t frame, redraw_action_t action);
@@ -450,6 +476,9 @@ static void scope_render(uint32_t frame, redraw_action_t action)
     drawstat_mark_t m;
     drawstat_begin(&m);
     scope_render_inner(frame, action);
+#ifndef EMULATOR_BUILD
+    if (fpga_wrong_design()) draw_fpga_design_notice();
+#endif
     drawstat_end(k, &m);
 }
 
@@ -507,6 +536,7 @@ static void vDisplayTask(void *pvParameters)
     vTaskDelay(pdMS_TO_TICKS(750));
 
     /* Initial draw */
+    (void)scope_layout_service();
     lcd_clear(COLOR_BLACK);
     draw_status_bar();
     draw_info_bar();
@@ -555,7 +585,9 @@ static void vDisplayTask(void *pvParameters)
          * which is exactly the countdown flicker this flag exists to stop.
          * The overlay owner ends with DCMD_REDRAW_ALL, which repaints
          * everything a dropped command would have. */
-        if (xQueueReceive(xDisplayQueue, &cmd, pdMS_TO_TICKS(50)) == pdTRUE) {
+        const bool got_cmd = xQueueReceive(xDisplayQueue, &cmd, pdMS_TO_TICKS(50)) == pdTRUE;
+        const bool layout_changed = scope_layout_service();
+        if (got_cmd) {
             if (ui_modal_active)
                 cmd = DCMD_NONE_MODAL_DROP;
             switch (cmd) {
@@ -696,6 +728,22 @@ static void vDisplayTask(void *pvParameters)
         }
         if (current_mode == MODE_OSCILLOSCOPE) {
             const scope_state_t *ss_anim = scope_state_get();
+            /* The softkey bar came or went. In the time view it covers the
+             * plot, so showing it is just drawing it; every other change
+             * repaints the plot. Outside `running`: a stopped scope's bar
+             * must go away too. DCMD_REDRAW_ALL has already done all this. */
+            if (layout_changed && !(got_cmd && cmd == DCMD_REDRAW_ALL)) {
+                draw_info_bar();
+                g_info_bar_epoch = info_bar_epoch();
+                if (scope_bars_shown() && scope_view == SCOPE_VIEW_TIME) {
+                    scope_ui_strip_refresh();
+                } else {
+                    const redraw_action_t act = scope_incremental_available(ss_anim)
+                                                ? REDRAW_INCREMENTAL : REDRAW_FULL;
+                    scope_render(frame, act);
+                    redraw_gate_mark(&scope_gate, scope_ui_epoch(ss_anim), frame, act);
+                }
+            }
             /* Mask pass/fail readout (badge row 2, below the live band): its
              * own epoch, like the info bar, so a counter never sits stale
              * waiting for a full repaint. Time view only -- the slot belongs

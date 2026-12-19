@@ -2,6 +2,12 @@
 
 *2026-12-16 to 2026-12-17, bench unit #1. FPGA stage S1, branch `fpga-hello`.*
 
+> **Correction, later the same day:** the diagnosis below is wrong. The flops
+> were held in reset by an untied GSR input, not starved of a clock, and
+> diag3/diag4 never tested the right wire. With GSR tied (and counters built
+> without carry chains) the open-toolchain hello passes. See
+> [The reset was always on](2026-12-17-the-reset-was-always-on.md).
+
 Until now, every bitstream this project has loaded into the FPGA was FNIRSI's
 own scope image, lifted out of the stock firmware. The long-term plan needs
 our own FPGA designs, and stage S1 is the smallest possible test of that: a

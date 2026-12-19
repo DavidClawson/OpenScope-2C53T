@@ -168,9 +168,18 @@ typedef struct {
      * trigger point is drawn. Default 160 = mid-screen, so half the window is
      * pre-trigger. The record holds 512 samples each side of the hardware
      * trigger once it is time-ordered (EXP-53, dev plan 2.3), so any column
-     * is reachable at 1 sample per pixel. Not persisted. */
-    int16_t         trig_x;
+     * is reachable at 1 sample per pixel. Not persisted. Since 2026-12-18 a
+     * build with our own FPGA design takes columns off the screen too
+     * (trig_pos.h); trig_x_tb is the timebase it was set at. Write both
+     * through scope_trig_x_set() and read through scope_trig_x(). */
+    int32_t         trig_x;
+    uint8_t         trig_x_tb;
 } scope_state_t;
+
+/* The trigger's column at the timebase now selected, and its setter, which
+ * clamps to what this build can do (scope_ui.c). */
+int32_t scope_trig_x(void);
+void    scope_trig_x_set(int32_t tx);
 
 /* ═══════════════════════════════════════════════════════════════════
  * Lookup tables (defined in scope_state.c)
@@ -214,6 +223,7 @@ void scope_toggle_running(scope_state_t *s);
 
 /* Cursor operations */
 void scope_cursor_cycle_mode(void);
+void scope_cursor_clamp(void);      /* keep the H cursors on a plot that just shrank */
 void scope_cursor_next_sel(void);
 void scope_cursor_move(int16_t delta);
 

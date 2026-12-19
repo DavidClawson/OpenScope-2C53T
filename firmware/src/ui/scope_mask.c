@@ -91,7 +91,12 @@ static void start_teach(uint8_t chans, uint16_t frames)
         g_teach_refusal = "out of heap for the mask (needs ~1.6 KB)";
         return;
     }
-    int16_t pre = ss->trig_x;            /* cover what is on the glass */
+    const int32_t tx = scope_trig_x();
+    if (tx < 0 || tx >= (int32_t)MASK_PF_SPAN) {
+        g_teach_refusal = "the trigger is off the screen";
+        return;
+    }
+    int16_t pre = (int16_t)tx;           /* cover what is on the glass */
     if (pre < 8) pre = 8;
     if (pre > (int16_t)MASK_PF_SPAN - 8) pre = (int16_t)MASK_PF_SPAN - 8;
     g_hold = false;
@@ -165,6 +170,7 @@ static mask_pf_cond_t cond_now(void)
     c.trig_code   = fpga_acq_trig_code_get();
     c.trig_edge   = (ss->trigger.edge == TRIG_RISING) ? 0u : 1u;
     c.trig_src    = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    c.peak        = fpga_acq_record_peak() ? 1u : 0u;
     return c;
 }
 
@@ -196,9 +202,7 @@ void scope_mask_on_commit(const volatile uint8_t *ch1, const volatile uint8_t *c
     f.cond = cond_now();
     f.anchor = -1;
     if (ch1 != NULL && ss->trigger.source != TRIG_SRC_CH2)
-        f.anchor = (int16_t)trig_edge_anchor(ch1,
-                        (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET,
-                        ss->trigger.edge == TRIG_RISING);
+        f.anchor = (int16_t)fpga_acq_trig_anchor(ch1, ss->trigger.edge == TRIG_RISING);
 
     mask_pf_state_t before = m->state;
     mask_pf_result_t r = mask_pf_frame(m, &f);

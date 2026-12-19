@@ -196,6 +196,13 @@ void scope_cursor_cycle_mode(void)
     }
 }
 
+void scope_cursor_clamp(void)
+{
+    cursor_state_t *c = &g_scope.cursor;
+    if (c->h1_y > CURSOR_SCOPE_BOT) c->h1_y = CURSOR_SCOPE_BOT;
+    if (c->h2_y > CURSOR_SCOPE_BOT) c->h2_y = CURSOR_SCOPE_BOT;
+}
+
 void scope_cursor_next_sel(void)
 {
     cursor_state_t *c = &g_scope.cursor;
