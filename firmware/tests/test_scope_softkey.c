@@ -83,7 +83,7 @@ void scope_key_mask(void)
 void scope_key_readout(void)   { actions++; scope_strip_preset_cycle(); }
 void scope_key_view(void)      { actions++; scope_view = (scope_view_t)((scope_view + 1) % SCOPE_VIEW_COUNT); }
 void scope_key_fft_window(void){ actions++; g_fft.window = (fft_window_t)((g_fft.window + 1) % FFT_WINDOW_COUNT); }
-uint8_t scope_key_trig_code(void) { return 254; }   /* the widest code text */
+int32_t scope_key_trig_q4(void) { return 254 * 16; }   /* the widest code text */
 
 /* ── helpers ──────────────────────────────────────────────────────── */
 #define CELL_TEXT_W  (SOFTKEY_CELL_W - 1 - 4)       /* cell, minus divider and left padding */

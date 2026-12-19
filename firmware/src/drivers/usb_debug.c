@@ -61,6 +61,7 @@
 #include "../ui/scope_measure.h"
 #include "../ui/scope_timebase.h"
 #include "../dsp/trig_pos.h"
+#include "../dsp/trig_level.h"
 #include "../ui/scope_mask.h"
 #include "../ui/scope_record.h"
 #include "../ui/meter_voltage_wave.h"
@@ -2985,18 +2986,32 @@ static void cmd_fpga_scope_level(const char *args)
     while (*args == ' ') args++;
     scope_state_t *ss = scope_state_get();
     if (*args) {
-        int neg = 0; uint32_t lv = 0; const char *p = args;
-        if (*p == '-') { neg = 1; p++; }
-        if (parse_int(p, &lv) != 0 || lv > 100u) {
-            usb_send_str("usage: fpga scope level [-100..100]\r\n"); return;
+        uint32_t lv = 0; const char *p = args;
+        const bool q4 = strncmp(p, "x16 ", 4) == 0, neg = !q4 && *p == '-';
+        p += q4 ? 4 : neg ? 1 : 0;
+        if (parse_int(p, &lv) != 0 || (q4 ? lv < TRIG_LEVEL_Q4_MIN || lv > TRIG_LEVEL_Q4_MAX : lv > 100u)) {
+            usb_send_str("usage: fpga scope level [-100..100 | x16 16..4064]\r\n"); return;
         }
-        ss->trigger.level = neg ? -(int)lv : (int)lv;
-        if (!fpga_apply_trigger_level(ss->trigger.level)) {
+        if (!(q4 ? fpga_apply_trigger_q4((int32_t)lv) : fpga_apply_trigger_level(neg ? -(int)lv : (int)lv))) {
             usb_send_str("acq task would not park — reg 0x08 NOT written\r\n"); return;
         }
     }
-    usb_debug_printf("trigger level %d -> reg 0x08 code 0x%02X in force (boot reconcile wrote 0x%02X)\r\n",
-                     ss->trigger.level, fpga_acq_trig_code_get(), fpga_trigger_reconcile_code());
+    const int32_t q = fpga_acq_trig_q4_get();
+    usb_debug_printf("trigger level %d -> reg 0x08 code 0x%02X in force (boot reconcile wrote 0x%02X); exactly %ld/16\r\n",
+                     ss->trigger.level, fpga_acq_trig_code_get(), fpga_trigger_reconcile_code(), (long)q);
+    /* The two samples either side of the trigger in the record on the screen,
+     * in 1/256 codes: in NORMAL the level lies between them. */
+    const volatile uint8_t *b = fpga_acq_trig_source_get() ? fpga_get_ch2_buf() : fpga_get_ch1_buf();
+    int32_t i = -1;
+    if (b != NULL && fpga_data_ready() && fpga_acq_record_time_ordered() &&
+        fpga_acq_trig_index(b, ss->trigger.edge == TRIG_RISING, &i) && i >= 1 && i < (int32_t)FPGA_ADC_BUF_SIZE) {
+        const uint32_t g = fpga_acq_frame_generation();
+        const volatile int8_t *fr = fpga_acq_frac(b);
+        const int32_t x = ((int32_t)b[i - 1] - (int32_t)FPGA_ADC_OFFSET) * 256 + (fr ? fr[i - 1] : 0);
+        const int32_t y = ((int32_t)b[i] - (int32_t)FPGA_ADC_OFFSET) * 256 + (fr ? fr[i] : 0);
+        if (g == fpga_acq_frame_generation() && !(g & 1u))
+            usb_debug_printf("record %lu: %ld -> %ld /256\r\n", (unsigned long)g, (long)x, (long)y);
+    }
 }
 
 /* `fpga acqgate [on|off]` — stock's PRE-read gate (EXP-29/30). Pairs with
@@ -8265,9 +8280,9 @@ static void mask_print_status(void)
         usb_send_str("\r\n");
     }
     if (s.state == MASK_PF_READY) {
-        usb_debug_printf("taught under: range %u/%u coupling %u/%u tb 0x%02X trig code %u %s src CH%u  spread %u cnt\r\n",
+        usb_debug_printf("taught under: range %u/%u coupling %u/%u tb 0x%02X trig level %u/16 %s src CH%u  spread %u cnt\r\n",
                          s.cond.range[0], s.cond.range[1], s.cond.coupling[0], s.cond.coupling[1],
-                         s.cond.timebase, s.cond.trig_code, s.cond.trig_edge ? "falling" : "rising",
+                         s.cond.timebase, s.cond.trig_q4, s.cond.trig_edge ? "falling" : "rising",
                          (unsigned)s.cond.trig_src + 1u, (unsigned)s.spread);
     }
     usb_debug_printf("tested %lu  pass %lu  fail %lu  skipped %lu  missed %lu  max-consec-fail %lu\r\n",
@@ -8595,7 +8610,7 @@ static const shell_cmd_t shell_cmds[] = {
     CMD_A("fpga scope trigmode", cmd_fpga_scope_trigmode, 0,
           "fpga scope trigmode [auto|normal|single]  Acq wait policy (EXP-43)\r\n"),
     CMD_A("fpga scope level", cmd_fpga_scope_level, 0,
-          "fpga scope level [-100..100]    Digital trigger level -> reg 0x08 code (EXP-41)\r\n"),
+          "fpga scope level [n | x16 n]     Trigger level, -100..100 or in 1/16 ADC codes (reg 0x08)\r\n"),
     CMD_A("fpga scope timebase", cmd_fpga_scope_timebase, 0,
           "fpga scope timebase [code]      Set timebase in BOTH display state and reg 0x01 (hex)\r\n"),
     CMD_A("fpga scope center", cmd_fpga_scope_center, 0,

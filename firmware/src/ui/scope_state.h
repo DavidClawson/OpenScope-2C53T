@@ -77,7 +77,8 @@ typedef struct {
     trigger_mode_t  mode;
     trigger_edge_t  edge;
     trigger_source_t source;
-    int16_t         level;          /* Trigger level (pixel offset from center) */
+    int16_t         level;          /* Trigger level, screen rows about mid-scale ... */
+    uint8_t         fine;           /* ... plus this, in 1/16 ADC codes (trig_level.h) */
 } trigger_state_t;
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -218,7 +219,6 @@ void scope_toggle_bw_limit(channel_state_t *ch);
 void scope_toggle_channel(channel_state_t *ch);
 void scope_adjust_vdiv(channel_state_t *ch, int direction);
 void scope_adjust_timebase(scope_state_t *s, int direction);
-void scope_adjust_trigger_level(scope_state_t *s, int direction);
 void scope_toggle_running(scope_state_t *s);
 
 /* Cursor operations */

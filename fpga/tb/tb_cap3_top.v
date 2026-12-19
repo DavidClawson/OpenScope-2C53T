@@ -31,6 +31,9 @@
 //       04/05 return; it drops a record held in the old format, and off again
 //       returns zero fractions
 //   T16 a timebase change drops a held record
+//   T17 a trigger level between two counts ("08 cc ff") on a 3-count averaged
+//       triangle: fires between the two averaged samples either side of it,
+//       both edges; "08 cc" alone clears the fraction; plain samples ignore it
 //   T7  raw mode (with a position set, which it must ignore) still gives cap2's linear record
 `timescale 1ns/1ps
 module tb;
@@ -48,7 +51,9 @@ module tb;
     reg [7:0] ctr = 0;
     reg       noisy = 0;                                 // T8: -2..+2 counts per sample
     integer   nseed = 7;
-    reg [1:0] shape = 0;                                 // 0 triangle, 1 glitch, 2 square
+    reg [2:0] shape = 0;                                 // 4: 127..130, the parts of a count by dithering
+    integer   sv = 0, se = 0, sup = 1, sq;               // 1/16384 counts
+                                                         // 0 triangle, 1 glitch, 2 square
     integer   gc = 0;
     cap3_top #(.WBITS(14), .HOLD(HOLD)) dut(.sclk(sclk), .si(si), .csn(csn), .so(so), .drdy_n(drdy_n),
                  .osc(osc), .adc_clk(adc_clk), .adc_d(adc_d), .adc2_d({1'b1, adc2_d[6:0]}),   // pad 7 = stuck placeholder, as on the board
@@ -63,8 +68,10 @@ module tb;
             else    begin if (tri_v == 40)  begin up = 1; tri_v = 41;  end else tri_v = tri_v - 1; end
         end
         gc = (gc == 19999) ? 0 : gc + 1;
+        if (sup) begin sv = sv + 3; if (sv >= 49152) sup = 0; end else begin sv = sv - 3; if (sv <= 0) sup = 1; end
+        sq = (sv + se) >>> 14; se = sv + se - (sq << 14);
         adc2_d <= #6 (counter_mode ? ctr : shape == 1 ? (gc == 37 ? 8'd200 : 8'd60) :
-                      shape == 2 ? (gc < 10037 ? 8'd60 : 8'd200) : shape == 3 ? 8'd255 : noisy ? tri_v + $dist_uniform(nseed, 0, 4) - 2 : tri_v);
+                      shape == 2 ? (gc < 10037 ? 8'd60 : 8'd200) : shape == 3 ? 8'd255 : shape == 4 ? 8'd127 + sq[7:0] : noisy ? tri_v + $dist_uniform(nseed, 0, 4) - 2 : tri_v);
     end
 
     integer errors = 0, drdy_falls = 0;
@@ -266,6 +273,40 @@ module tb;
         window(8'h01, 8'h0D, 2); window(8'h0A, 8'h00, 2); window(8'h09, 8'h00, 2); #10000000; wait_strobed(30);
         end
     endtask
+    task fine_check(input [7:0] c, input [3:0] f, input integer rising, input integer two);
+        integer i, a, b, l, bad; reg [7:0] wa, wb;
+        begin bad = 0; l = two ? c * 16 : c * 16 + f;
+            window(8'h09, rising ? 8'h41 : 8'h42, 2);
+            if (two) begin window3(8'h08, c, 8'hB0); window(8'h08, c, 2); end
+            else window3(8'h08, c, {f, 4'h5});               // the low nibble is not looked at
+            window(8'h0E, 8'hFF, 40);
+            if (rx[27] !== c || rx[28] !== (two ? 8'h00 : {f, 4'h0})) begin errors++; $display("FAIL T17 level reads back %h %h", rx[27], rx[28]); end
+            #10000000; wait_strobed(30);                     // flush
+            for (i = 0; i < 4; i++) begin
+                #(12000000 + i * 450000);
+                s0 = drdy_falls; window(8'h04, 8'hFF, 1027); s1 = drdy_falls; wa = rx[514]; wb = rx[515];
+                window(8'h14, 8'hFF, 1027); a = wa * 16 + rx[514][7:4]; b = wb * 16 + rx[515][7:4];
+                window(8'h05, 8'hFF, 1027);
+                if (s1 != s0 + 1 || (rising ? !(a < l && b >= l) : !(a >= l && b < l))) begin bad++;
+                    if (bad == 1) $display("FAIL T17 level %0d/16, %0s: strobe %0d, %0d -> %0d", l, rising ? "rising" : "falling", s1 - s0, a, b); end
+            end
+            if (bad) errors++;
+            else $display("T17 level %0d + %0d/16 %0s: 4/4 records cross it at 511/512 (last %0d -> %0d sixteenths)", c, two ? 0 : f, rising ? "rising" : "falling", a, b);
+        end
+    endtask
+    task fine_tests;
+        begin
+        shape = 4; window(8'h01, 8'h0D, 2); window(8'h0A, 8'h06, 2);
+        fine_check(128, 5, 1, 0); fine_check(128, 5, 0, 0); fine_check(128, 11, 1, 0); fine_check(128, 11, 0, 0);
+        fine_check(129, 1, 1, 0); fine_check(128, 0, 1, 1); fine_check(129, 0, 0, 1);
+        // plain samples: above 128 + 8/16 means 129 and up
+        shape = 0; window(8'h0A, 8'h02, 2); window(8'h09, 8'h41, 2); window3(8'h08, 8'h80, 8'h80);
+        #10000000; wait_strobed(30); #12000000; wait_strobed(30);
+        if (s1 == s0 || !(r1[511] < 129 && r1[512] >= 129)) begin errors++; $display("FAIL T17 plain: %0d -> %0d", r1[511], r1[512]); end
+        else $display("T17 plain samples, level 128 + 8/16: %0d -> %0d", r1[511], r1[512]);
+        window(8'h08, 8'h80, 2); window(8'h0A, 8'h00, 2); window(8'h09, 8'h00, 2); #10000000; wait_strobed(30);
+        end
+    endtask
     // T8/T9: n records at stepped phases; every CH1 slope over +/-40 must be `want`
     task edge_run(input integer n, input integer want, input [8*24-1:0] tag);
         integer i, good;
@@ -296,7 +337,7 @@ module tb;
         if ($test$plusargs("avgonly")) begin         // quick look at T15/T16; lvl as the full run leaves it
             window(8'h0D, 8'h00, 2); window(8'h08, 8'h80, 2); lvl = 128;
             window(8'h0A, 8'h02, 2); window(8'h09, 8'h41, 2); #10000000; wait_strobed(30);
-            avg_tests;
+            avg_tests; fine_tests;
             if (errors == 0) $display("PASS: averaging"); else $display("FAILED: %0d errors", errors);
             $finish;
         end
@@ -417,7 +458,7 @@ module tb;
         pos_check(664, 1); pos_check(1500, 1);
         shape = 0; window(8'h0A, 8'h00, 2); window(8'h09, 8'h00, 2); window3(8'h0B, 8'h02, 8'h00);
         #10000000; wait_strobed(30);
-        avg_tests;
+        avg_tests; fine_tests;
         // timebase 0x0F (25 kS/s, /500): one record ~41 ms
         window(8'h01, 8'h0F, 2); maxstep = 8;      // 0x0F: ~7.8 counts/sample
         #45000000; wait_strobed(90);                 // flush one begun at 0x0D
@@ -439,7 +480,7 @@ module tb;
             if (bd || ch < 250 || ch > 260 || s1 != s0 + 1) begin errors++; $display("FAIL T7 raw record"); end
         end
         $display("edges seen: %0d rising, %0d falling", nrise, nfall);
-        if (errors == 0) $display("PASS: cap3_top (trigger at 512 after the pointer, one seam, either edge, 1 strobe/pair, pair from one record, edge select with noise, CH2 source, time order, peak detect, trigger position, averaging, optional hold, hold above level, resume, 0x0D/0x0F, raw linear)");
+        if (errors == 0) $display("PASS: cap3_top (trigger at 512 after the pointer, one seam, either edge, 1 strobe/pair, pair from one record, edge select with noise, CH2 source, time order, peak detect, trigger position, averaging, level between counts, optional hold, hold above level, resume, 0x0D/0x0F, raw linear)");
         else $display("FAILED: %0d errors", errors);
         $finish;
     end

@@ -67,6 +67,6 @@ void    scope_key_fft_window(void);  /* next FFT window */
 bool    scope_key_acq_supported(void);   /* this build's FPGA has the modes below */
 uint8_t scope_key_acq_mode(void);        /* the setting: 0 normal, 1 peak detect, 2 average */
 uint8_t scope_key_acq_active(void);      /* what the FPGA was told (the wire) */
-uint8_t scope_key_trig_code(void);   /* reg 0x08 code in force (the wire, not the setter) */
+int32_t scope_key_trig_q4(void);     /* level in force, 1/16 ADC codes (the wire, not the setter) */
 
 #endif /* SCOPE_SOFTKEY_H */

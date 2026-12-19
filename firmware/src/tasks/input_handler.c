@@ -25,6 +25,7 @@
 #include "scope_cal.h"
 #include "../ui/scope_timebase.h"
 #include "../dsp/trig_pos.h"
+#include "../dsp/trig_level.h"
 #include "signal_gen.h"
 #include "theme.h"
 #include "math_channel.h"
@@ -526,14 +527,31 @@ static void trig_source_follow_channels(void)
     else if (!src2 && !ss->ch1.enabled && ss->ch2.enabled) (void)trig_source_to(1);
 }
 
+/* The level the firmware recorded as written, not a recomputation: report the
+ * wire, not the setter's intent. NULL = the write failed. */
+static void trig_level_text(const char *what, char *pb, size_t n)
+{
+    const unsigned q = (unsigned)fpga_acq_trig_q4_get();
+    if (what == NULL)  snprintf(pb, n, "Trig level NOT SET");
+    else if (q & 15u)  snprintf(pb, n, "%s%u.%02u", what, q >> 4, (q & 15u) * 100u / 16u);
+    else               snprintf(pb, n, "%s%u", what, q >> 4);
+}
+
+/* UP/DOWN on the level: one ADC code a press (an eighth while averaging),
+ * faster while held. */
+static void trig_level_key(int dir, char *pb, size_t n)
+{
+    static trig_level_run_t run;
+    const uint32_t now = (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
+    const int32_t q4 = trig_level_step(&run, fpga_acq_trig_q4_get(), dir, fpga_acq_fine_level(), now);
+    trig_level_text(fpga_apply_trigger_q4(q4) ? "Trig level " : NULL, pb, n);
+}
+
 /* Level -> 50%: the middle of the trigger SOURCE's record span (reg 0x06,
  * the channel the comparator watches). The comparator fires at (reg 0x08 -
- * 28) in record units (EXP-53/56), so the code asked for is mid + 28; the
- * level chosen is the one whose code lands nearest it, found through the
- * same map the register writer uses, so no inverse formula can drift. */
+ * 28) in record units (EXP-53/56), so the level asked for is mid + 28. */
 void scope_key_trig_50(void)
 {
-    scope_state_t *ss = scope_state_get();
     const volatile uint8_t *b = fpga_acq_trig_source_get() ? fpga_get_ch2_buf()
                                                            : fpga_get_ch1_buf();
     char pb[24];
@@ -541,31 +559,26 @@ void scope_key_trig_50(void)
         scope_show_popup("Level 50%: no signal");
         return;
     }
-    uint8_t mn = 255, mx = 0;
+    /* 1/256 counts: an averaged record has fractions, and far less noise. */
+    const volatile int8_t *fr = fpga_acq_frac(b);
+    int mn = 255 * 256, mx = 0;
     for (uint32_t i = 0; i < FPGA_ADC_BUF_SIZE; i++) {
-        uint8_t v = b[i];
+        const int v = (int)b[i] * 256 + (fr ? fr[i] : 0);
         if (v < mn) mn = v;
         if (v > mx) mx = v;
     }
-    if (mx - mn < 8) {                      /* a quarter division: nothing to centre on */
+    if (mx - mn < (fr ? 1 : 8) * 256) {     /* nothing to centre on */
         scope_show_popup("Level 50%: flat signal");
         return;
     }
-    const int want = ((int)mn + (int)mx) / 2 + 28;
-    int best = 0, best_err = 1 << 30;
-    for (int lv = -100; lv <= 100; lv++) {
-        int err = (int)fpga_trigger_code_from_level(lv) - want;
-        if (err < 0) err = -err;
-        if (err < best_err) { best_err = err; best = lv; }
-    }
-    ss->trigger.level = (int16_t)best;
-    const bool ok = fpga_apply_trigger_level(best);
-    snprintf(pb, sizeof(pb), ok ? "Level 50%%: code %u" : "Level 50%% NOT SET",
-             (unsigned)fpga_acq_trig_code_get());
+    int32_t q4 = ((mn + mx) / 2 - (int)FPGA_ADC_OFFSET * 256 + 8) / 16;
+    if (!fpga_acq_fine_level()) q4 = (q4 + 8) & ~15;
+    const bool ok = fpga_apply_trigger_q4(q4);
+    trig_level_text(ok ? "Level 50%: " : NULL, pb, sizeof(pb));
     scope_show_popup(pb);
 }
 
-uint8_t scope_key_trig_code(void) { return fpga_acq_trig_code_get(); }
+int32_t scope_key_trig_q4(void) { return fpga_acq_trig_q4_get(); }
 
 void scope_key_cursors(void)
 {
@@ -1064,15 +1077,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_trig_level_focus) {
-            scope_adjust_trigger_level(ss, 1);
-            /* Through the ONE writer of reg 0x08, so the register, the
-             * persisted level and the marker cannot diverge. The popup shows
-             * the code the firmware records as in force, not a recomputation:
-             * the inert-controls lesson is to report the wire, not the
-             * setter's intent. */
-            const bool lv_ok = fpga_apply_trigger_level(ss->trigger.level);
-            snprintf(pb, sizeof(pb), lv_ok ? "Trig %+d  code %u" : "Trig %+d  NOT SET",
-                     ss->trigger.level, (unsigned)fpga_acq_trig_code_get());
+            trig_level_key(+1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {
@@ -1149,15 +1154,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_trig_level_focus) {
-            scope_adjust_trigger_level(ss, -1);
-            /* Through the ONE writer of reg 0x08, so the register, the
-             * persisted level and the marker cannot diverge. The popup shows
-             * the code the firmware records as in force, not a recomputation:
-             * the inert-controls lesson is to report the wire, not the
-             * setter's intent. */
-            const bool lv_ok = fpga_apply_trigger_level(ss->trigger.level);
-            snprintf(pb, sizeof(pb), lv_ok ? "Trig %+d  code %u" : "Trig %+d  NOT SET",
-                     ss->trigger.level, (unsigned)fpga_acq_trig_code_get());
+            trig_level_key(-1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {

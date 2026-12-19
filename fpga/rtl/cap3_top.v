@@ -19,7 +19,11 @@
 //     1 rising, 2 falling; bits 7..4 = hysteresis H in ADC counts. Rising
 //     fires on the first sample >= L after one < L - H; falling on the first
 //     < L after one >= L + H. Without H the ~+/-2.5 counts of noise on a slow
-//     ramp fire the wrong edge. Either-edge ignores H.
+//     ramp fire the wrong edge. Either-edge ignores H. While averaging, H is
+//     in 1/8 counts instead: the noise is that much smaller (M70).
+//   * Trigger level, "08 cc ff": ff bits 7..4 = sixteenths of a count above
+//     cc (M70). Optional; "08 cc" alone clears them. Only averaged samples
+//     have fractions: any other sample is above L from the next whole count on.
 //   * Record format (M67), "0A xx" (boots 0 = stock's format):
 //     bit 1 = time order: a held record is read oldest sample first, so the
 //       trigger is always at index 512. Reads during a fill stay raw.
@@ -157,6 +161,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
 
     reg [6:0] sr;
     reg [7:0] op, reg01, reg08;
+    reg [3:0] reg08f;                             // M70: sixteenths of the level
     reg [3:0] mode;                               // M64: {raw, src[2:0]}, "0D xx"
     reg       holden;                             // M65d: "0D xx" bit 4
     reg [7:0] reg09;                              // M66: {H, 2'b0, edge}
@@ -184,7 +189,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     reg       full_s1, full_s2, fvalid, rd_tog, drdy;
     reg       ack_tog, ack_s1, ack_s2;               // M65: refill acknowledged (osc -> sclk)
     initial begin
-        op = 8'h00; reg01 = 8'h10; reg08 = 8'hAD; frames = 7'd0;
+        op = 8'h00; reg01 = 8'h10; reg08 = 8'hAD; reg08f = 4'd0; frames = 7'd0;
         full_s1 = 1'b0; full_s2 = 1'b0; fvalid = 1'b0; rd_tog = 1'b0; drdy = 1'b0;
         ack_tog = 1'b0; ack_s1 = 1'b0; ack_s2 = 1'b0;
     end
@@ -193,7 +198,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     reg [9:0]  pre;
     reg [15:0] post;
     reg        armed, hit;
-    reg [7:0]  prev1;
+    reg [11:0] prev1;
     reg [9:0]  waddr, base3;
     initial base3 = 10'h3FD;
     // PLL counter results (osc domain, below), read quasi-statically
@@ -218,8 +223,14 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
         end
         if (!csn && cnt == 16'd15 && op == 8'h01)
             reg01 <= {sr, si};                    // timebase write "01 xx"
-        if (!csn && cnt == 16'd15 && op == 8'h08)
-            reg08 <= {sr, si};                    // M65: trigger level "08 xx"
+        // M65: trigger level "08 cc"; M70: "08 cc ff". Between the two bytes the
+        // osc domain sees cc.0, for one SPI byte.
+        if (!csn && cnt == 16'd15 && op == 8'h08) begin
+            reg08  <= {sr, si};
+            reg08f <= 4'd0;
+        end
+        if (!csn && cnt == 16'd23 && op == 8'h08)
+            reg08f <= sr[6:3];
         if (!csn && cnt == 16'd15 && op == 8'h06)
             src   <= si;
         if (!csn && cnt == 16'd15 && op == 8'h09)
@@ -297,6 +308,8 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
                  13'd24:  diag_q <= npost[15:8];
                  13'd25:  diag_q <= {npost[7:1], 1'b0};
                  13'd26:  diag_q <= {5'b10000, reg0a};
+                 13'd27:  diag_q <= reg08;
+                 13'd28:  diag_q <= {reg08f, 4'd0};
                  default: diag_q <= 8'h80;
     endcase
     always @* begin
@@ -373,22 +386,25 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
 
     always @(posedge osc) if (s_en) begin d_r <= adc_d; d2_r <= adc2; end
 
-    reg [7:0]  tb1, tb2, lv1, lv2;
+    reg [7:0]  tb1, tb2;
+    reg [11:0] lv1, lv2;                          // M70: 8.4, as everything it is compared with
     // M65 trigger state (osc domain)
-    initial begin pre = 10'd0; post = 16'd0; armed = 1'b0; hit = 1'b0; prev1 = 8'h00;
-                  lv1 = 8'hAD; lv2 = 8'hAD; end
+    initial begin pre = 10'd0; post = 16'd0; armed = 1'b0; hit = 1'b0; prev1 = 12'h000;
+                  lv1 = 12'hAD0; lv2 = 12'hAD0; end
     // M65b: the comparator sees the RAW ADC byte against reg 0x08. The -28 of
     // EXP-56 is the firmware's own record offset (FPGA_ADC_OFFSET): the record
     // buffer is raw - 28, so the trigger lands at code - 28 THERE.
-    wire [7:0] lvl   = lv2;
+    wire [11:0] lvl  = lv2;
     reg        tog1, tog2, tog3;
     reg [13:0] div;
     reg        we;
     reg [7:0]  wdata, wdata2;
+    reg [7:0]  wfr, wfr2;                         // M69: their fractions
     // M66: the trigger looks at the selected channel's sample being written
-    reg [7:0]  eg1, eg2, lo, hi;
+    reg [7:0]  eg1, eg2;
+    reg [11:0] lo, hi;
     reg        src1, src2, qlo, qhi, pv;
-    initial begin eg1 = 8'h00; eg2 = 8'h00; lo = 8'hAD; hi = 8'hAD; src1 = 1'b0; src2 = 1'b0;
+    initial begin eg1 = 8'h00; eg2 = 8'h00; lo = 12'hAD0; hi = 12'hAD0; src1 = 1'b0; src2 = 1'b0;
                   qlo = 1'b0; qhi = 1'b0; pv = 1'b0; end
     // M67 peak detect: d2_r / d_r are the previous ADC sample (one s_en old)
     reg  [2:0] fm1, fm2;
@@ -402,7 +418,8 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     wire [7:0] mn2n  = (pfirst || d_r  < mn2) ? d_r  : mn2;
     wire [7:0] mx2n  = (pfirst || d_r  > mx2) ? d_r  : mx2;
     wire       te    = pk ? s_en : we;            // trigger looks at every ADC sample
-    wire [7:0] ts    = pk ? (src2 ? d_r : d2_r) : (src2 ? wdata2 : wdata);
+    wire [11:0] ts   = pk ? {src2 ? d_r : d2_r, 4'd0}
+                          : src2 ? {wdata2, wfr2[7:4]} : {wdata, wfr[7:4]};   // fractions are 0 unless averaging
     wire       lt    = ts < lvl;
     wire       fire  = (eg2[1:0] == 2'd1) ? (qlo && !lt) :
                        (eg2[1:0] == 2'd2) ? (qhi &&  lt) :
@@ -432,7 +449,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     reg         av;                               // averaging in force
     reg  [13:0] nsum;                             // ones above the 2^k range
     reg  [2:0]  nsh, shl;
-    reg  [7:0]  alo1, alo2, wfr, wfr2;
+    reg  [7:0]  alo1, alo2;
     reg         acy1, acy2;
     reg  [11:0] ahi1, ahi2;
     initial begin av = 1'b0; shl = 3'd0; alo1 = 8'd0; alo2 = 8'd0; acy1 = 1'b0; acy2 = 1'b0;
@@ -446,6 +463,7 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
         default: begin nsum = 14'h3E00; nsh = 3'd3; end      //  512 of 1000
     endcase
     wire        summing = ~|(div & nsum);
+    wire [11:0] hyst = av ? {7'd0, eg2[7:4], 1'b0} : {4'd0, eg2[7:4], 4'd0};
 
     // M68 trigger position
     reg         pt1, pt2, pt3;
@@ -458,14 +476,14 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     always @(posedge osc) begin
         pt1  <= pos_tog; pt2 <= pt1; pt3 <= pt2;
         tb1  <= reg01;  tb2  <= tb1;              // quasi-static; 2-flop sync
-        lv1  <= reg08;  lv2  <= lv1;
+        lv1  <= {reg08, reg08f};  lv2  <= lv1;
         tog1 <= rd_tog; tog2 <= tog1; tog3 <= tog2;
         he1  <= holden; he2  <= he1;
         eg1  <= reg09;  eg2  <= eg1;
         src1 <= src;    src2 <= src1;
         fm1  <= reg0a;  fm2  <= fm1;
-        lo   <= (lv2 > {4'd0, eg2[7:4]}) ? lv2 - {4'd0, eg2[7:4]} : 8'd1;
-        hi   <= (lv2 > 8'd255 - {4'd0, eg2[7:4]}) ? 8'd255 : lv2 + {4'd0, eg2[7:4]};
+        lo   <= (lv2 > hyst) ? lv2 - hyst : 12'h010;
+        hi   <= (lv2 > 12'hFF0 - hyst) ? 12'hFF0 : lv2 + hyst;
         // osc/4 (a diagnostic ADC clock) halves the samples per interval: no averaging
         av   <= fm2[2] && !fm2[0] && !raw && m2[2:0] != 3'd1;
         we   <= 1'b0;

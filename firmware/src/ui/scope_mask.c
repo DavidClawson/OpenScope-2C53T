@@ -167,7 +167,7 @@ static mask_pf_cond_t cond_now(void)
     c.coupling[0] = (uint8_t)ss->ch1.coupling;
     c.coupling[1] = (uint8_t)ss->ch2.coupling;
     c.timebase    = fpga_acq_rate_idx_get();
-    c.trig_code   = fpga_acq_trig_code_get();
+    c.trig_q4     = (uint16_t)fpga_acq_trig_q4_get();
     c.trig_edge   = (ss->trigger.edge == TRIG_RISING) ? 0u : 1u;
     c.trig_src    = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
     c.peak        = fpga_acq_record_peak() ? 1u : 0u;

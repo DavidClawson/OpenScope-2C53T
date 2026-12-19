@@ -121,7 +121,12 @@ static void skv_trig_slope(char *b, uint8_t n)
 }
 /* The code in force on the wire (reg 0x08), not a recomputation from the
  * level: the inert-controls lesson. */
-static void skv_trig_level(char *b, uint8_t n) { snprintf(b, n, "code %u", (unsigned)scope_key_trig_code()); }
+static void skv_trig_level(char *b, uint8_t n)
+{
+    const unsigned q = (unsigned)scope_key_trig_q4();
+    if (q & 15u) snprintf(b, n, "%u.%02u", q >> 4, (q & 15u) * 100u / 16u);
+    else         snprintf(b, n, "code %u", q >> 4);
+}
 /* Lit only while the arrows really set the level: the time view, no cursors
  * (cursors take the arrows first). */
 static bool ska_trig_level(void)
