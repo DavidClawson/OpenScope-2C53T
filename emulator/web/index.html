@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenScope 2C53T simulator</title>
+<style>
+  :root { color-scheme: dark; --bg:#15191e; --key:#2a3038; --edge:#444c56; --text:#e6edf3; --dim:#9aa4af; --lit:#2f6fd0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:20px 16px 40px; display:grid; grid-template-columns:minmax(0,640px) minmax(200px,1fr); gap:24px; }
+  header { grid-column:1/-1; }
+  h1 { font-size:20px; margin:0; }
+  p { margin:4px 0; color:var(--dim); }
+  a { color:#79b0ff; }
+  canvas { display:block; width:100%; image-rendering:pixelated; background:#000; border:1px solid var(--edge); }
+  .keys { display:grid; gap:8px; margin-bottom:20px; grid-template-columns:repeat(4,1fr); }
+  .keys.soft { margin:0; gap:0; }
+  .keys.soft button { border-radius:0 0 6px 6px; }
+  button, select { font:inherit; color:var(--text); background:var(--key); border:1px solid var(--edge); border-radius:6px; }
+  button { padding:8px 4px; cursor:pointer; touch-action:none; user-select:none; }
+  button kbd { display:block; font:11px ui-monospace, monospace; color:var(--dim); }
+  button:hover { border-color:var(--dim); }
+  button.down { background:var(--lit); }
+  button:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid #79b0ff; outline-offset:1px; }
+  .ch1 { color:#f2e14c; } .ch2 { color:#4cd8f2; }
+  aside label { display:block; margin-bottom:12px; color:var(--dim); }
+  aside select { display:block; width:100%; padding:6px; margin-top:2px; }
+  aside > button { display:block; width:100%; margin-bottom:8px; }
+  #status { min-height:1.5em; color:#e3b341; }
+  @media (max-width:760px) { main { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>OpenScope 2C53T simulator</h1>
+    <p>The firmware's own screens and key handling, running in your browser. The signals and meter readings are made up.</p>
+  </header>
+  <section>
+    <canvas id="lcd" width="320" height="240" role="img" aria-label="The instrument's screen"></canvas>
+    <div class="keys soft" id="soft"></div>
+    <p id="status" role="status">Loading…</p>
+  </section>
+  <aside>
+    <div class="keys" id="pad"></div>
+    <label>Go to screen <select id="screen"></select></label>
+    <label>Signal on the inputs
+      <select id="signal">
+        <option value="0">CH1 2 kHz sine, CH2 1 kHz square</option>
+        <option value="1">CH1 50 Hz sine, CH2 open</option>
+        <option value="2">CH1 10 kHz square, CH2 10 kHz triangle</option>
+        <option value="3">Nothing connected</option>
+      </select></label>
+    <button id="restart">Restart</button>
+    <button id="save">Save picture</button>
+    <p id="build"></p>
+    <p><a href="https://github.com/DavidClawson/OpenScope-2C53T">Project on GitHub</a></p>
+  </aside>
+</main>
+<script type="module">
+import createSim from './sim.js';
+
+// id = button_id_t in firmware/src/ui/ui.h. The soft row sits under the
+// screen in the same order as on the instrument.
+const SOFT = [
+  { id:3, name:'move', label:'MOVE', key:'v' },      { id:4, name:'select', label:'SELECT', key:' ', hint:'Space' },
+  { id:5, name:'trigger', label:'TRIGGER', key:'t' }, { id:6, name:'prm', label:'PRM', key:'p' },
+];
+const PAD = [
+  { id:1, name:'ch1', label:'CH1', key:'1', cls:'ch1' }, { id:2, name:'ch2', label:'CH2', key:'2', cls:'ch2' },
+  { id:7, name:'auto', label:'AUTO', key:'a' },          { id:8, name:'save', label:'SAVE', key:'s' },
+  { id:9, name:'menu', label:'MENU', key:'m' },          { id:10, name:'up', label:'▲', key:'ArrowUp', hint:'↑', rep:1, aria:'Up' },
+  { id:14, name:'ok', label:'OK', key:'Enter', hint:'Enter' }, { id:15, name:'power', label:'POWER', key:null, hint:'hold' },
+  { id:12, name:'left', label:'◀', key:'ArrowLeft', hint:'←', rep:1, aria:'Left' },
+  { id:11, name:'down', label:'▼', key:'ArrowDown', hint:'↓', rep:1, aria:'Down' },
+  { id:13, name:'right', label:'▶', key:'ArrowRight', hint:'→', rep:1, aria:'Right' },
+];
+const KEYS = [...SOFT, ...PAD];
+const $ = id => document.getElementById(id);
+const ctx = $('lcd').getContext('2d');
+const image = ctx.createImageData(320, 240);
+let sim = null, last = 0, loading = 0, screens = [];
+
+function say(t) { if ($('status').textContent !== t) $('status').textContent = t; }
+
+// A restart is a new copy of the program, so nothing is left over.
+async function start(keys = '') {
+  const mine = ++loading;
+  const s = await createSim();
+  if (mine !== loading) return;             // a newer start overtook this one
+  s._sim_boot();
+  s._sim_signal(+$('signal').value);
+  s._sim_step(2500);
+  for (const k of keys.split(' ').filter(Boolean)) {
+    s._sim_key(KEYS.find(x => x.name === k).id);
+    s._sim_step(150);
+  }
+  if (keys) s._sim_step(1500);
+  sim = s;
+  last = performance.now();
+  say('');
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!sim) return;
+  // A hidden tab stops calling us: carry on from here, do not catch up.
+  sim._sim_step(Math.min(100, Math.max(0, Math.floor(now - last))));
+  last += Math.floor(now - last);
+  const p = sim._sim_frame();
+  image.data.set(sim.HEAPU8.subarray(p, p + image.data.length));
+  ctx.putImageData(image, 0, 0);
+  if (sim._sim_is_off()) say('Switched off. Press any key to start again.');
+}
+
+const held = new Map();
+function down(k) {
+  if (held.has(k) || !sim) return;
+  k.el.classList.add('down');
+  if (sim._sim_is_off()) { held.set(k, 0); restart(); return; }
+  if (k.name === 'power') sim._sim_power_held(1);
+  sim._sim_key(k.id);
+  // Arrow repeat as button_scan.c does it: 500 ms, then every 150 ms.
+  const again = () => { sim._sim_key(k.id); held.set(k, setTimeout(again, 150)); };
+  held.set(k, k.rep ? setTimeout(again, 500) : 0);
+}
+function up(k) {
+  if (!held.has(k)) return;
+  clearTimeout(held.get(k));
+  held.delete(k);
+  k.el.classList.remove('down');
+  if (k.name === 'power') sim._sim_power_held(0);
+}
+
+function build(row, list) {
+  for (const k of list) {
+    const b = k.el = document.createElement('button');
+    b.textContent = k.label;
+    if (k.cls) b.className = k.cls;
+    if (k.aria) b.setAttribute('aria-label', k.aria);
+    const h = document.createElement('kbd');
+    h.textContent = k.hint ?? k.key.toUpperCase();
+    b.append(h);
+    b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); down(k); });
+    for (const e of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(e, () => up(k));
+    row.append(b);
+  }
+}
+build($('soft'), SOFT);
+build($('pad'), PAD);
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'SELECT') return;
+  // Enter and Space on a focused button that is not an instrument key act on it.
+  const own = KEYS.find(k => k.el === e.target);
+  if (e.target.tagName === 'BUTTON' && !own && (e.key === 'Enter' || e.key === ' ')) return;
+  const k = own && (e.key === 'Enter' || e.key === ' ') ? own : KEYS.find(k => k.key === e.key || k.key === e.key.toLowerCase());
+  if (!k) return;
+  e.preventDefault();
+  if (!e.repeat) down(k);
+});
+addEventListener('keyup', () => { for (const k of [...held.keys()]) up(k); });
+addEventListener('blur', () => { for (const k of [...held.keys()]) up(k); });
+
+// The screen is in the address (#trigger), so a link can point at one.
+function fromHash() {
+  const s = screens.find(x => x.id === location.hash.slice(1)) ?? screens[0];
+  $('screen').value = s.id;
+  return start(s.keys);
+}
+const restart = () => { $('screen').value = screens[0].id; history.replaceState(null, '', '#'); return start(); };
+$('screen').addEventListener('change', e => { location.hash = e.target.value; e.target.blur(); });
+addEventListener('hashchange', fromHash);
+$('signal').addEventListener('change', e => { sim?._sim_signal(+e.target.value); e.target.blur(); });
+$('restart').addEventListener('click', restart);
+$('save').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.download = `openscope-${$('screen').value}.png`;
+  a.href = $('lcd').toDataURL();
+  a.click();
+});
+
+try {
+  screens = await (await fetch('screens.json')).json();
+  for (const g of new Set(screens.map(s => s.group))) {
+    const og = document.createElement('optgroup');
+    og.label = g;
+    for (const s of screens.filter(s => s.group === g)) og.append(new Option(s.name, s.id));
+    $('screen').append(og);
+  }
+  await fromHash();
+  requestAnimationFrame(frame);
+  $('build').textContent = 'Firmware ' + (await (await fetch('version.txt')).text()).trim();
+} catch (e) {
+  console.error(e);
+  say('The simulator did not start: ' + e.message);
+}
+</script>
+</body>
+</html>
