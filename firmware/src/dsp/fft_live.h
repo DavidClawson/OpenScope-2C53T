@@ -32,6 +32,11 @@
 uint16_t fft_live_prepare(const uint8_t *rec, uint16_t n,
                           int16_t *out, uint16_t out_cap);
 
+/* Add an averaged record's fractions (dsp/avg_sample.h) to what
+ * fft_live_prepare() wrote, and take out the DC again. frac is the record's,
+ * from its first sample; NULL: no-op. */
+void fft_live_add_frac(int16_t *out, const int8_t *frac, uint16_t count);
+
 /* True when a frequency axis may be labelled in hertz. */
 bool fft_live_axis_known(float sample_rate_hz);
 

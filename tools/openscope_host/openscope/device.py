@@ -68,7 +68,7 @@ SHELL_LEVELS = ("readonly", "bench", "unsafe")
 BENCH_SHELL = (
     # scope settings, through the same entry points the UI uses
     "fpga scope timebase", "fpga scope range", "fpga scope center", "fpga scope vdiv",
-    "fpga scope trigmode", "fpga scope level", "fpga scope edge", "fpga scope peak", "fpga scope hpos",
+    "fpga scope trigmode", "fpga scope level", "fpga scope edge", "fpga scope peak", "fpga scope acquire", "fpga scope hpos",
     "fpga scope softtrig", "fpga scope graticule", "fpga scope source", "trig", "trig2",
     "mode", "ui softkeys",
     # waveform pass/fail (EXP-69): teach/tol/clear/run/stop change RAM state only

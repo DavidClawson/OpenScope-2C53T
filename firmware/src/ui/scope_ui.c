@@ -19,6 +19,7 @@
 #include "scope_layout.h"
 #include "scope_strip.h"
 #include "softkey.h"
+#include "avg_sample.h"
 #include "scope_measure.h"
 #include "scope_cal.h"
 #include "scope_timebase.h"
@@ -338,6 +339,7 @@ static bool measure_live_channel(const volatile uint8_t *buf,
     for (int attempt = 0; attempt < 3; attempt++) {
         uint32_t g0 = fpga_acq_frame_generation();
         scope_measure_record((const uint8_t *)buf, FPGA_ADC_BUF_SIZE, m);
+        scope_measure_refine((const uint8_t *)buf, (const int8_t *)fpga_acq_frac(buf), FPGA_ADC_BUF_SIZE, m);
         if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
             break;
     }
@@ -670,8 +672,8 @@ void scope_popup_overlay_tick(void)
 typedef struct {
     bool    on;
     int16_t y_top, y_bot;
-    int     h, span;
-    uint8_t mn;
+    int     h, span, mn;      /* span and mn in 1/256 counts (dsp/avg_sample.h) */
+    const volatile int8_t *fr; /* the drawn samples' fractions, or NULL */
 } autofit_t;
 
 /* mask_ch: the channel this band draws (0/1), or -1. When a finished mask
@@ -683,19 +685,22 @@ static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
                          int16_t y_top, int16_t y_bot, int8_t mask_ch)
 {
     uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
-    uint8_t mn = 255, mx = 0;
+    const volatile int8_t *fr = fpga_acq_frac(buf);
+    int mn = 255 * 256, mx = 0;
     for (uint16_t x = 0; x < n; x++) {
-        uint8_t sv = buf[x];
+        int sv = avg_fine(buf, fr, x);
         if (sv < mn) mn = sv;
         if (sv > mx) mx = sv;
     }
     uint8_t elo, ehi;
     if (mask_ch >= 0 && scope_mask_extent((uint8_t)mask_ch, &elo, &ehi)) {
-        if (elo < mn) mn = elo;
-        if (ehi > mx) mx = ehi;
+        if (elo * 256 < mn) mn = elo * 256;
+        if (ehi * 256 > mx) mx = ehi * 256;
     }
-    int span = (int)mx - (int)mn;
-    if (span < 8) span = 8;                 /* don't zoom pure noise to full band */
+    /* Don't zoom pure noise to full band; averaging leaves far less of it. */
+    const int span_min = fr ? 2 * 256 : 8 * 256;
+    int span = mx - mn;
+    if (span < span_min) span = span_min;
     int h = (int)(y_bot - y_top) - 3;       /* usable height, small margin */
     if (h < 4) h = 4;
 
@@ -705,14 +710,20 @@ static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
     a->h     = h;
     a->span  = span;
     a->mn    = mn;
+    a->fr    = fr;
+}
+
+static inline int16_t autofit_y_fine(const autofit_t *a, int v)
+{
+    int yy = (int)(a->y_bot - 2) - ((v - a->mn) * a->h) / a->span;
+    if (yy < a->y_top) yy = a->y_top;
+    if (yy >= a->y_bot) yy = a->y_bot - 1;
+    return (int16_t)yy;
 }
 
 static inline int16_t autofit_y(const autofit_t *a, uint8_t v)
 {
-    int yy = (int)(a->y_bot - 2) - ((int)((int)v - a->mn) * a->h) / a->span;
-    if (yy < a->y_top) yy = a->y_top;
-    if (yy >= a->y_bot) yy = a->y_bot - 1;
-    return (int16_t)yy;
+    return autofit_y_fine(a, (int)v * 256);
 }
 
 /*
@@ -763,7 +774,7 @@ static void vband_note(uint8_t slot, uint8_t channel, uint8_t range_idx,
 static float autofit_counts_per_pixel(const autofit_t *a)
 {
     if (!a->on || a->h <= 0) return 0.0f;
-    return (float)a->span / (float)a->h;
+    return (float)a->span / (256.0f * (float)a->h);
 }
 
 /*
@@ -809,7 +820,7 @@ static int16_t trigger_marker_y_full(const scope_state_t *ss)
     const bool c1 = ss->ch1.enabled, c2 = ss->ch2.enabled;
     const volatile uint8_t *src = src2 ? b2 : b1;
     uint16_t toff = scope_soft_trigger_offset(ss, src);
-    autofit_t a = { false, 0, 0, 0, 8, 0 };
+    autofit_t a = { false, 0, 0, 0, 8 * 256, 0, NULL };
     if (c1 && c2)
         autofit_prep(&a, src + toff, src2 ? (int16_t)(SCOPE_MID_Y + 1) : (int16_t)SCOPE_TOP,
                                      src2 ? (int16_t)SCOPE_BOT : (int16_t)(SCOPE_MID_Y - 1),
@@ -925,7 +936,7 @@ static float draw_channel_autofit(const volatile uint8_t *buf, uint16_t color,
     const uint16_t bnd_c  = theme_get()->text_secondary;
     int16_t prev_y = -1;
     for (uint16_t x = 0; x < n; x++) {
-        int16_t y = autofit_y(&a, buf[x]);
+        int16_t y = autofit_y_fine(&a, avg_fine(buf, a.fr, x));
         uint16_t cc = mask_px_fail(mask_ch, x) ? fail_c : color;
         uint8_t blo, bhi;
         if (g_mask_bounds_on && mask_ch >= 0 && MASK_BOUND_DOT(x) &&
@@ -2308,8 +2319,8 @@ void draw_scope_live_frame(void)
     const bool en1 = ss->ch1.enabled;
     const bool en2 = ss->ch2.enabled;
 
-    autofit_t a1 = { false, 0, 0, 0, 8, 0 };
-    autofit_t a2 = { false, 0, 0, 0, 8, 0 };
+    autofit_t a1 = { false, 0, 0, 0, 8 * 256, 0, NULL };
+    autofit_t a2 = { false, 0, 0, 0, 8 * 256, 0, NULL };
     if (en1 && en2) {
         autofit_prep(&a1, b1, SCOPE_TOP, SCOPE_MID_Y - 1, 0);
         autofit_prep(&a2, b2, SCOPE_MID_Y + 1, SCOPE_BOT, 1);
@@ -2339,8 +2350,8 @@ void draw_scope_live_frame(void)
 
     for (uint16_t x = 0; x < LCD_WIDTH; x++) {
         /* One transform, shared with the full path — see autofit_prep. */
-        int16_t y1 = a1.on ? autofit_y(&a1, b1[x]) : (int16_t)SCOPE_MID_Y;
-        int16_t y2 = a2.on ? autofit_y(&a2, b2[x]) : (int16_t)SCOPE_MID_Y;
+        int16_t y1 = a1.on ? autofit_y_fine(&a1, avg_fine(b1, a1.fr, x)) : (int16_t)SCOPE_MID_Y;
+        int16_t y2 = a2.on ? autofit_y_fine(&a2, avg_fine(b2, a2.fr, x)) : (int16_t)SCOPE_MID_Y;
 
         /* 2-px dot plus a span to the previous sample, so steep edges draw
          * as connected verticals instead of the full path's dotted gaps. */
@@ -2570,6 +2581,7 @@ static fft_src_t fft_prepare_input(int16_t *sbuf, uint16_t *n_out,
             uint32_t g0 = fpga_acq_frame_generation();
             n = fft_live_prepare((const uint8_t *)b, FPGA_ADC_BUF_SIZE,
                                  sbuf, FFT_SIZE);
+            fft_live_add_frac(sbuf, (const int8_t *)fpga_acq_frac(b), n);
             if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
                 break;
         }
