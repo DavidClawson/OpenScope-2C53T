@@ -19,6 +19,7 @@
  */
 
 #include "ui.h"
+#include "fmt_float.h"
 #include "lcd.h"
 #include "font.h"
 #include "theme.h"
@@ -290,48 +291,6 @@ static void meter_update_stats(float value)
         hist_min_val = meter_min_val;
         hist_max_val = meter_max_val;
     }
-}
-
-/* ═══════════════════════════════════════════════════════════════════
- * Helper: format float into buffer
- * ═══════════════════════════════════════════════════════════════════ */
-
-static void fmt_float(char *buf, int buf_size, float val, int decimals)
-{
-    int i = 0;
-    if (val < 0.0f) {
-        buf[i++] = '-';
-        val = -val;
-    }
-
-    uint32_t int_part = (uint32_t)val;
-    float frac_part = val - (float)int_part;
-
-    char tmp[12];
-    int t = 0;
-    if (int_part == 0) {
-        tmp[t++] = '0';
-    } else {
-        while (int_part > 0 && t < 11) {
-            tmp[t++] = '0' + (int_part % 10);
-            int_part /= 10;
-        }
-    }
-    for (int j = t - 1; j >= 0 && i < buf_size - 1; j--) {
-        buf[i++] = tmp[j];
-    }
-
-    if (decimals > 0 && i < buf_size - 2) {
-        buf[i++] = '.';
-        for (int d = 0; d < decimals && i < buf_size - 1; d++) {
-            frac_part *= 10.0f;
-            int digit = (int)frac_part;
-            if (digit > 9) digit = 9;
-            buf[i++] = '0' + digit;
-            frac_part -= (float)digit;
-        }
-    }
-    buf[i] = '\0';
 }
 
 /* ═══════════════════════════════════════════════════════════════════

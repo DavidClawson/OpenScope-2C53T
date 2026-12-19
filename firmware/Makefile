@@ -925,6 +925,26 @@ $(BUILD_DIR)/test_scope_strip: tests/test_scope_strip.c src/ui/scope_strip.c src
 test-scope-strip: $(BUILD_DIR)/test_scope_strip
 	$<
 
+# The meter's number text: rounding, carry, sign and buffer limits.
+$(BUILD_DIR)/test_fmt_float: tests/test_fmt_float.c src/ui/fmt_float.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/ui $< -lm -o $@
+
+.PHONY: test-fmt-float
+test-fmt-float: $(BUILD_DIR)/test_fmt_float
+	$<
+
+# Signal generator screen: every line of text stays inside the panel and off
+# the other lines, for every waveform.
+$(BUILD_DIR)/test_siggen_ui: tests/test_siggen_ui.c src/ui/siggen_ui.c \
+                             src/dsp/signal_gen.c src/ui/theme.c src/fonts/font.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DEMULATOR_BUILD -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp -Isrc/util \
+	    $< src/dsp/signal_gen.c src/ui/theme.c src/fonts/font.c src/fonts/font_small.c \
+	    src/fonts/font_medium.c src/fonts/font_large.c -lm -o $@
+
+.PHONY: test-siggen-ui
+test-siggen-ui: $(BUILD_DIR)/test_siggen_ui
+	$<
+
 .PHONY: test-shmem-layout
 test-shmem-layout: $(BUILD_DIR)/test_shmem_layout $(BUILD_DIR)/test_shmem_layout_cmsis
 	$(BUILD_DIR)/test_shmem_layout
