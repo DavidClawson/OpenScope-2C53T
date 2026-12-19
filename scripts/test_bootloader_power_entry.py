@@ -26,11 +26,14 @@ class BootloaderPowerEntryTests(unittest.TestCase):
     def test_recovery_docs_name_power_prm_not_power_alone(self) -> None:
         root = Path(__file__).resolve().parents[1]
         readme = (root / "README.md").read_text()
+        install = (root / "docs/install.md").read_text()
         claude = (root / "CLAUDE.md").read_text()
         dfu_header = (root / "firmware/src/drivers/dfu_boot.h").read_text()
         watchdog = (root / "firmware/src/drivers/watchdog.c").read_text()
 
-        self.assertIn("POWER+PRM", readme)
+        # The recovery steps live in the install guide; the README must lead there.
+        self.assertIn("POWER+PRM", install)
+        self.assertIn("(docs/install.md)", readme)
         self.assertIn("POWER+PRM", claude)
         self.assertIn("POWER+PRM", dfu_header)
         self.assertIn("POWER+PRM", watchdog)
