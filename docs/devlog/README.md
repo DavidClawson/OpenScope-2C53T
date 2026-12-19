@@ -77,7 +77,7 @@ a different unit. Both scope axes carry real numbers as of 2026-08-19.
 
 The main thread now is **wiring the layer above acquisition**: the FFT, math,
 measurement and decoder code that is written, host-tested, and still fed
-synthetic input. The [feature maturity table](../../README.md#feature-maturity)
+synthetic input. The [feature maturity table](../status.md#feature-maturity)
 tracks how far each one has actually been taken.
 
 Recent entries worth reading for method rather than result:

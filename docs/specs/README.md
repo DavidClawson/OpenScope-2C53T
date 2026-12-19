@@ -1,6 +1,6 @@
 # Feature specs — the forward half of the maturity matrix
 
-The README's [Feature maturity](../../README.md#feature-maturity) table says
+The [Feature maturity](../status.md#feature-maturity) table says
 where each feature **stands**. This directory says what would **move each one
 up** — and which features should exist that don't yet.
 
