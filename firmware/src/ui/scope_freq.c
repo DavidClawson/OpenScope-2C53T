@@ -13,22 +13,17 @@
 #include <math.h>
 #include <string.h>
 
-/* Scratch. ~12 KB of .bss against 224 KB of SRAM. Not reentrant: one caller,
- * the display task. */
+/* Scratch. ~8 KB of .bss against 224 KB of SRAM. Not reentrant.
+ *
+ * There used to be a third 4 KB array here, a cached Hann table rebuilt
+ * whenever n changed. On clean records (no half-record retry) the cache held
+ * and cost nothing; the window is now computed inline with the identical
+ * expression (bit-identical samples, same test results). The price is ~n
+ * software cosf per pass, roughly 1 ms per 1024-sample estimate on the M4F
+ * (estimated, not timed), a few times a second: accepted for 4 KB of RAM
+ * (RAM diet, 2026-11-11). */
 static float fft_re[SCOPE_FREQ_MAX_N];
 static float fft_im[SCOPE_FREQ_MAX_N];
-static float hann[SCOPE_FREQ_MAX_N];
-static uint16_t hann_n;                     /* length `hann` was built for */
-
-static void build_hann(uint16_t n)
-{
-    if (hann_n == n)
-        return;
-    for (uint16_t i = 0; i < n; i++)
-        hann[i] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * (float)i /
-                                     (float)(n - 1u));
-    hann_n = n;
-}
 
 /* In-place radix-2 decimation-in-time FFT. n must be a power of two. */
 static void fft(uint16_t n)
@@ -86,17 +81,28 @@ static bool analyse(const uint8_t *s, uint16_t n, float *bin, float *sharp)
         sum += (float)s[i];
     const float mean = sum / (float)n;
 
-    build_hann(n);
     for (uint16_t i = 0; i < n; i++) {
-        fft_re[i] = ((float)s[i] - mean) * hann[i];
+        const float hann = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * (float)i /
+                                              (float)(n - 1u));
+        fft_re[i] = ((float)s[i] - mean) * hann;
         fft_im[i] = 0.0f;
     }
 
     fft(n);
 
     /* Power spectrum, DC discarded: DC is not a signal and including it would
-     * let a pedestal dominate the sharpness figure. */
+     * let a pedestal dominate the sharpness figure.
+     *
+     * Bin 0 is still converted to power, though it stays out of the total and
+     * the peak search: it is the left neighbour of a bin-1 peak in the
+     * interpolation below. EXP-76 (2026-11-25): it used to be left as the raw
+     * real part, which after the mean removal and the window is often
+     * NEGATIVE; sqrtf() of it gave NaN, NaN became bin 0 in the harmonic loop,
+     * the loop never reached `half`, and the display task spun there forever.
+     * A flat, unconnected input puts the peak at bin 1 in most records, so
+     * the scope screen froze within seconds at any timebase with a rate. */
     const uint16_t half = (uint16_t)(n >> 1);
+    fft_re[0] = fft_re[0] * fft_re[0] + fft_im[0] * fft_im[0];
     float total = 0.0f;
     uint16_t peak = 0;
     float peak_p = 0.0f;
@@ -125,11 +131,37 @@ static bool analyse(const uint8_t *s, uint16_t n, float *bin, float *sharp)
      * within +/-1 bin of each other. For h == 1 this is exactly the old
      * peak+/-1 fraction, so the sine and noise cases are unchanged.
      */
+    /* Parabolic interpolation on MAGNITUDES, which is where the standard
+     * three-point vertex formula is unbiased for a windowed sinusoid. Done
+     * BEFORE the harmonic sum: the harmonics of a tone at bin 32.76 sit at
+     * 32.76 * h, not at 33 * h. With integer multiples of the integer peak the
+     * windows drift off the comb by 0.24 bin per harmonic, and from h = 7 a
+     * square's harmonic power is counted as "not signal": a clean square then
+     * reads 0.90-0.91, on the gate, and refuses on quantisation noise alone
+     * (EXP-67, unit #3: r7 refused 5 of 6 clean records at 0.73-0.90; the
+     * same records read 0.93-0.97 with the windows on the comb). */
+    const float m_lo = sqrtf(fft_re[peak - 1u]);
+    const float m_pk = sqrtf(fft_re[peak]);
+    const float m_hi = sqrtf(fft_re[peak + 1u]);
+    const float den = m_lo - 2.0f * m_pk + m_hi;
+    const float frac = (den != 0.0f) ? (0.5f * (m_lo - m_hi) / den) : 0.0f;
+    const float fbin = (float)peak + frac;
+
+    /* The vertex of three points around a local maximum lies within half a
+     * bin of it. Anything else (bin 0 outweighing a bin-1 peak, or a NaN from
+     * any source) is not a usable peak, and below it would also stall the
+     * harmonic walk: refuse it here. Written so a NaN fails the test. */
+    if (!(fbin >= 0.5f && fbin < (float)half))
+        return false;
+
     {
         float sig = 0.0f;
         uint16_t counted_to = 0u;           /* highest bin already summed */
-        for (uint16_t h = 1u; ; h++) {
-            const uint32_t c = (uint32_t)peak * h;
+        /* Bounded as well as guarded: with fbin >= 0.5 the comb reaches
+         * `half` by h = 2 * half, so this bound never cuts a real walk short;
+         * it only guarantees the display task gets out of here. */
+        for (uint16_t h = 1u; h <= (uint16_t)(2u * half); h++) {
+            const uint32_t c = (uint32_t)(fbin * (float)h + 0.5f);   /* on the comb */
             if (c + 1u >= half)
                 break;
             uint16_t lo = (c > 1u) ? (uint16_t)(c - 1u) : 1u;
@@ -143,15 +175,7 @@ static bool analyse(const uint8_t *s, uint16_t n, float *bin, float *sharp)
         *sharp = sig / total;
     }
 
-    /* Parabolic interpolation on MAGNITUDES, which is where the standard
-     * three-point vertex formula is unbiased for a windowed sinusoid. */
-    const float a = sqrtf(fft_re[peak - 1u]);
-    const float b = sqrtf(fft_re[peak]);
-    const float c = sqrtf(fft_re[peak + 1u]);
-    const float den = a - 2.0f * b + c;
-    const float frac = (den != 0.0f) ? (0.5f * (a - c) / den) : 0.0f;
-
-    *bin = (float)peak + frac;
+    *bin = fbin;
     return true;
 }
 
@@ -162,6 +186,7 @@ bool scope_freq_estimate(const uint8_t *samples, uint16_t n,
         return false;
 
     memset(out, 0, sizeof(*out));
+    out->why = SCOPE_FREQ_WHY_NO_PEAK;
 
     if (samples == NULL || n < 64u || n > SCOPE_FREQ_MAX_N ||
         (n & (uint16_t)(n - 1u)) != 0u)
@@ -203,9 +228,28 @@ bool scope_freq_estimate(const uint8_t *samples, uint16_t n,
     out->sharpness = sharp;
     out->window = win;
 
-    if (sharp < SCOPE_FREQ_MIN_SHARP || bin < SCOPE_FREQ_MIN_BIN)
+    /* Sharpness first. FS_LOW tells the user a faster timebase would give an
+     * answer, which is only true when there IS a clear periodic signal. The
+     * first ordering (samples per period first) put "fs low" on an
+     * unconnected CH2 at 50 kS/s: noise peaks at a random bin, often a high
+     * one (bench, 2026-12-16). A smeared record is refused as TORN wherever
+     * its peak is. */
+    if (sharp < SCOPE_FREQ_MIN_SHARP) {
+        out->why = SCOPE_FREQ_WHY_TORN;
         return false;                        /* hz stays 0.0f */
+    }
+    /* A sharp peak at a high bin is the dangerous case: #120's folded 250 Hz
+     * scored as a clean square. */
+    if (bin * SCOPE_FREQ_MIN_SPP >= (float)n) {
+        out->why = SCOPE_FREQ_WHY_FS_LOW;
+        return false;
+    }
+    if (bin < SCOPE_FREQ_MIN_BIN) {
+        out->why = SCOPE_FREQ_WHY_LOW_BIN;
+        return false;
+    }
 
     out->hz = bin * sample_rate_hz / (float)n;
+    out->why = SCOPE_FREQ_WHY_OK;
     return true;
 }

@@ -8,6 +8,13 @@
  * [3] synthetic sweep, sines and squares from 0.2 to 31 periods per record,
  *     both edges, random rotation: never wrong; integer periods (seam
  *     invisible by construction) must be refused, not guessed.
+ * [7] what happens to a record of the other edge (trig_edge_show_wrong_edge):
+ *     the rule, and a simulated AUTO loop in which every record is the other
+ *     edge, with the old rule (always drop) as the negative control. The old
+ *     rule is modelled here (drop, fallback counted from the last handover),
+ *     not the old fpga.c code called, and nothing on the host exercises the
+ *     fpga.c wiring (the hook, the free-run commit, the counters): that part
+ *     is checked on hardware only.
  */
 #include <math.h>
 #include <stdio.h>
@@ -102,6 +109,30 @@ int main(void)
     CHECK(off == 0, "every confident seam is the true rotation (%d found, %d exact, %d off)", found, exact, off);
     CHECK(found >= 900, "finds the seam on >= 75%% of 1200 fractional-period records (%d)", found);
 
+    /* M67: records our own bitstream delivers in time order (oldest at 0). */
+    printf("[4b] known start index (trig_edge_classify_at)\n");
+    {
+        int same = 0, n_known = 0, sq_ok = 0, wrong_k = 0;
+        static uint8_t ord[1024];
+        for (unsigned i = 0; i < EDGE_FIXTURE_N; i++) {
+            uint32_t k = 0;
+            if (!trig_edge_find_seam(EDGE_FIXTURES[i].rec, &k)) continue;
+            for (uint32_t j = 0; j < 1024u; j++) ord[j] = EDGE_FIXTURES[i].rec[(j + k) & 1023u];
+            n_known++;
+            if (trig_edge_classify_at(ord, 0, EDGE_FIXTURES[i].crossing) ==
+                trig_edge_classify(EDGE_FIXTURES[i].rec, EDGE_FIXTURES[i].crossing)) same++;
+        }
+        CHECK(n_known >= 40 && same == n_known, "ordered real records classify as their rotated form (%d/%d)", same, n_known);
+        for (int up = 0; up < 2; up++) {             /* one clean step at the trigger */
+            for (int j = 0; j < 1024; j++) ord[j] = ((j >= 512) == (up != 0)) ? 180 : 60;
+            trig_edge_class_t want = up ? TRIG_EDGE_CLASS_RISING : TRIG_EDGE_CLASS_FALLING;
+            if (trig_edge_classify_at(ord, 0, 128) == want) sq_ok++;
+            if (trig_edge_classify(ord, 128) == want) wrong_k++;
+        }
+        CHECK(sq_ok == 2, "a single step at the trigger: both directions right (%d/2)", sq_ok);
+        CHECK(wrong_k < 2, "control: the seam search gets that step wrong or refuses (%d/2 right)", wrong_k);
+    }
+
     printf("[5] seam by linear prediction (fast periodic records)\n");
     static const double fast[] = { 0.3, 1.3, 4.4, 9.1, 16.5, 31.3, 41.3, 60.6, 82.6 };
     int l_exact = 0, l_late = 0, l_early = 0, l_off = 0, l_ref = 0, v_found = 0, any_found = 0;
@@ -167,6 +198,39 @@ int main(void)
         if (d == 0) s_exact++; else s_bad++;
     }
     CHECK(s_bad == 0 && s_found >= 300, "with a stray sample 0: %d found, %d exact, %d wrong", s_found, s_exact, s_bad);
+
+    printf("[7] a record of the other edge\n");
+    CHECK(!trig_edge_show_wrong_edge(0, 5000, 250), "NORMAL/SINGLE: dropped, however long nothing came");
+    CHECK(!trig_edge_show_wrong_edge(1, 249, 250), "AUTO inside its budget: dropped");
+    CHECK(trig_edge_show_wrong_edge(1, 250, 250), "AUTO with nothing committed for a budget: shown");
+    CHECK(!trig_edge_show_wrong_edge(1, -5, 250), "a negative interval (commit after the read) is not starvation");
+    {
+        /* Ticks wrap: last commit just before the wrap, read just after. */
+        uint32_t commit = 0xFFFFFF00u, read = 0x00000100u;
+        CHECK(trig_edge_show_wrong_edge(1, (int32_t)(read - commit), 250),
+              "a wrapped tick counter: 512 ms since the commit is starvation");
+    }
+    {
+        /* AUTO, every strobed record the other edge, one every 190 ms (the
+         * FPGA's hold), budget 280 ms, 5 s. The old rule (drop, and the
+         * free-run fallback counts from the last handover, which each drop
+         * resets) commits nothing; the new one shows about one record per
+         * budget. */
+        const uint32_t budget = 280u, period = 190u;
+        int commits_old = 0, commits_new = 0;
+        uint32_t last_commit = 0u, last_handover = 0u;
+        for (uint32_t t = period; t <= 5000u; t += period) {
+            last_handover = t;                            /* a strobed record arrived */
+            if (trig_edge_show_wrong_edge(1, (int32_t)(t - last_commit), budget)) {
+                commits_new++;
+                last_commit = t;
+            }
+            /* old rule: dropped; the fallback looks at t - last_handover = 0 */
+            if ((int32_t)(t - last_handover) >= (int32_t)budget) commits_old++;
+        }
+        CHECK(commits_old == 0, "negative control, the old rule: %d commits in 5 s (AUTO frozen)", commits_old);
+        CHECK(commits_new >= 10, "the new rule: %d commits in 5 s", commits_new);
+    }
 
     printf("\n%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;

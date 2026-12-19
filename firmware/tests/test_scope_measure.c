@@ -514,6 +514,154 @@ static int test_soft_trigger(void)
     return bad;
 }
 
+/* A record on an ADC rail (review of #112): its extremes are the rail's, so
+ * any voltage from it must be refused. The flag must be set by one sample at
+ * either rail and must stay clear for a record that only comes close. */
+/* The rails as a record stores them (adc_rail.h): the acquisition keeps
+ * raw - 28, so the top is 227 and the bottom flattens at 1..3. Samples above
+ * 227 cannot occur on hardware and are not used here. */
+static void clamp_to_adc(uint8_t *b, uint16_t n, uint8_t floor)
+{
+    for (uint16_t i = 0; i < n; i++) {
+        if (b[i] > 227u) b[i] = 227u;
+        if (b[i] < floor) b[i] = floor;
+    }
+}
+
+static int test_clip(void)
+{
+    static uint8_t b[1024];
+    scope_measure_t m;
+    int bad = 0;
+
+    gen_sine(b, 1024, 64, 100.0f, 115.0f, 0.0f);          /* 15..215 */
+    scope_measure_record(b, 1024, &m);
+    bad += chk("sine inside the ADC: not clipped", m.valid && !m.clipped);
+
+    /* Unit #1, review of #112 (2026-12-15): overdriven range 4, 1 kHz 2 Vpp,
+     * 204 of 1024 samples flat at 227, Vpp printed 1.767 V. A sine whose
+     * top is cut at 227 over about a fifth of the record; the bottom stays
+     * clear of the floor, so only the top rail can flag it. */
+    gen_sine(b, 1024, 64, 115.0f, 134.0f, 0.0f);          /* 19..249, cut */
+    clamp_to_adc(b, 1024, 0u);
+    unsigned flat = 0;
+    for (int i = 0; i < 1024; i++) flat += (b[i] == 227u);
+    scope_measure_record(b, 1024, &m);
+    bad += chk("unit #1 r4 record: a fifth flat at 227", flat > 180u && flat < 230u);
+    bad += chk("unit #1 r4 record: clipped", m.valid && m.clipped);
+    /* Negative control: the rule this replaces could not see it. */
+    bad += chk("old 0/255 rule misses it", !(m.min == 0u || m.max == 255u));
+
+    gen_sine(b, 1024, 64, 130.0f, 100.0f, 0.0f);          /* bottom cut */
+    clamp_to_adc(b, 1024, 2u);
+    scope_measure_record(b, 1024, &m);
+    bad += chk("bottom flat at 2: clipped", m.clipped);
+    bad += chk("old 0/255 rule misses it too", !(m.min == 0u || m.max == 255u));
+
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
+    scope_measure_record(b, 1024, &m);
+    bad += chk("square at 4 / 226: not clipped", !m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
+    b[700] = 227u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 227: clipped", m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
+    b[3] = 3u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 3: clipped", m.clipped);
+
+    gen_square(b, 1024, 64, 50.0f, 4u, 226u);
+    b[3] = 0u;
+    scope_measure_record(b, 1024, &m);
+    bad += chk("one sample at 0: clipped", m.clipped);
+
+    gen_const(b, 1024, 227u);                              /* railed flat */
+    scope_measure_record(b, 1024, &m);
+    bad += chk("railed flat at 227: clipped", m.clipped);
+
+    scope_measure_record(NULL, 0, &m);
+    bad += chk("no record: not clipped", !m.valid && !m.clipped);
+    return bad;
+}
+
+/*
+ * The level gate against single-sample noise (2026-12-16). An idle CH2 is
+ * +-1 count of noise, but now and then one spike stretches RAW max-min to 6,
+ * and a gate on raw pp then let Duty print 0.1% or 88% for a channel with
+ * nothing on it. The gate is on pp_robust. Controls: each refusal below is
+ * checked to be one the old raw-pp rule would have PASSED, so these checks
+ * can fail; and every real signal in the fixtures must still pass.
+ */
+static int load_records(const char *path, int with_header,
+                        uint8_t (*out)[N], int max)
+{
+    static char line[16384];
+    FILE *fh = fopen(path, "r");
+    if (!fh) { printf("FAIL: cannot open %s\n", path); return -1; }
+    int count = -1, got = 0;
+    while (fgets(line, sizeof line, fh)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        if (count < 0) { count = atoi(line); continue; }
+        if (with_header) {                 /* "range code fs drive span" line */
+            if (!fgets(line, sizeof line, fh)) break;
+        }
+        if (got >= max) break;
+        char *p = line;
+        for (int i = 0; i < N; i++) out[got][i] = (uint8_t)strtol(p, &p, 10);
+        got++;
+    }
+    fclose(fh);
+    if (got != count) { printf("FAIL: %s: %d of %d records\n", path, got, count); return -1; }
+    return got;
+}
+
+static int test_level_gate(void)
+{
+    static uint8_t buf[N];
+    static uint8_t recs[80][N];
+    scope_measure_t m;
+    int bad = 0;
+
+    /* Synthetic: +-1 dither with one spike to +5. */
+    for (int i = 0; i < N; i++) buf[i] = (uint8_t)(127 + (i % 3));
+    buf[500] = 133;
+    scope_measure_record(buf, N, &m);
+    bad += chk("spike: raw pp reaches the floor (old rule would pass)",
+               m.pp >= SCOPE_MEASURE_MIN_PP);
+    bad += chk("spike: NOT level_valid", !m.level_valid);
+
+    /* Real: CH2 idle on unit #1, 40 records. */
+    int n = load_records("tests/fixtures/scope_records_ch2_idle.txt", 0, recs, 80);
+    if (n < 0) return bad + 1;
+    int refused = 0, old_pass = 0;
+    for (int r = 0; r < n; r++) {
+        scope_measure_record(recs[r], N, &m);
+        if (!m.level_valid) refused++;
+        if (m.pp >= SCOPE_MEASURE_MIN_PP) old_pass++;
+    }
+    printf("   CH2 idle: %d/%d refused; the raw-pp rule would pass %d\n", refused, n, old_pass);
+    bad += chk("CH2 idle: every record refused", refused == n);
+    bad += chk("CH2 idle: the fixture holds records the old rule passed", old_pass > 0);
+
+    /* Real signals: every record of both sine sets keeps its level. */
+    const char *sets[] = { "tests/fixtures/scope_records.txt",
+                           "tests/fixtures/scope_records_heldout.txt" };
+    for (int k = 0; k < 2; k++) {
+        n = load_records(sets[k], 1, recs, 80);
+        if (n < 0) { bad++; continue; }
+        int kept = 0;
+        for (int r = 0; r < n; r++) {
+            scope_measure_record(recs[r], N, &m);
+            if (m.level_valid) kept++;
+        }
+        printf("   %s: %d/%d keep level_valid\n", sets[k], kept, n);
+        bad += chk("real signals: every record keeps level_valid", kept == n);
+    }
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     g_verbose = (argc > 1 && strcmp(argv[1], "-v") == 0);
@@ -537,6 +685,12 @@ int main(int argc, char **argv)
            b_bad > 0 ? "control OK (test can fail)" : "*** CONTROL FAILED ***");
     if (b_bad == 0) fail = 1;
 
+    printf("level gate vs single-sample noise (CH2 idle, 2026-12-16)\n");
+    int gate_bad = test_level_gate();
+    printf("   %d failed check(s) -> %s\n\n", gate_bad,
+           gate_bad == 0 ? "PASS" : "*** FAIL ***");
+    if (gate_bad) fail = 1;
+
     printf("period-bias sweep (issue #26)\n");
     int sweep_bad = test_period_sweep();
     printf("   %d failed check(s) -> %s\n\n", sweep_bad,
@@ -554,6 +708,12 @@ int main(int argc, char **argv)
     printf("   %d failed check(s) -> %s\n\n", trig_bad,
            trig_bad == 0 ? "PASS" : "*** FAIL ***");
     if (trig_bad) fail = 1;
+
+    printf("records on an ADC rail (review of #112)\n");
+    int clip_bad = test_clip();
+    printf("   %d failed check(s) -> %s\n\n", clip_bad,
+           clip_bad == 0 ? "PASS" : "*** FAIL ***");
+    if (clip_bad) fail = 1;
 
     printf(fail ? "RESULT: FAIL\n" : "RESULT: PASS\n");
     return fail;

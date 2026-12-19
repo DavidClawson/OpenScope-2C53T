@@ -583,10 +583,41 @@ class Scope:
 
         `fpga scope level <n>` is the one writer of SPI3 reg 0x08 (EXP-43,
         `3ec8fd9`); it records what is in force for the UI and re-primes the
-        capture. `n` is the UI unit (code = 128 + 1.2 n by readback, EXP-56).
+        capture. `n` is the UI unit: code = 128 + n*256/168 (1.52 n) since the
+        measurement strip shrank the plot to 168 px on 2026-12-16; 1.33 n
+        (192 px) from 2026-12-15; 1.2 n before (EXP-56).
         The reply carries `code 0x..`, which is the number to trust.
         """
         return self.cmd(f"fpga scope level {int(level)}")
+
+    # -- softkey UI P2 (2026-12-15) -------------------------------------
+    # The scope's MOVE/SELECT/TRIGGER/PRM are softkeys and CH1/CH2 open a
+    # channel menu, so a script that drives the real buttons has to know
+    # which bar is up: CHn pressed while its own menu is open turns the
+    # channel OFF.
+
+    def scope_menu(self) -> str:
+        """Which scope bar is up: main, trigger, measure or channel."""
+        m = re.search(r"scope_menu=(\w+)", self.cmd("ui dump"))
+        return m.group(1) if m else "?"
+
+    def scope_main_bar(self) -> bool:
+        """Back out to the main bar. PRM is '< Back' in every menu but View
+        on the main bar, so it is pressed only while a menu is open."""
+        for _ in range(3):
+            if self.scope_menu() == "main":
+                return True
+            self.cmd("btn prm")
+            time.sleep(0.3)
+        return self.scope_menu() == "main"
+
+    def scope_channel_menu(self, ch: int) -> bool:
+        """Open CHn's menu (Coupling / Probe) from the main bar, turning the
+        channel on if it was off. Never toggles it off."""
+        self.scope_main_bar()
+        self.cmd(f"btn ch{ch}")
+        time.sleep(0.3)
+        return self.scope_menu() == "channel"
 
     def trigger_level_raw(self, code: int) -> str:
         """Write reg 0x08 directly, leaving the UI's idea of the level stale.
@@ -834,6 +865,15 @@ class JDS6600:
     register -- precisely the "stable plausible wrong number" this module exists
     to prevent (EXP-20 lost a whole sweep to it) -- so every setter here READS
     BACK and raises if the value did not take.
+
+    ⚠ CH2 DC OFFSET IS UNRELIABLE (2026-10-03, EXP-70): do not use the CH2
+    offset for DC-level work. Register 28 reads back correct, but the output
+    (a) ignored the first change after an output enable, (b) moved the
+    opposite way to the commanded step in the coupled runs, and (c) after a
+    cable swap ignored its own steps entirely while a CH1 offset write moved
+    it by ~1 V. Use CH1 for DC steps, swapping the cable to reach either scope
+    input. The CH1 offset behaved on every reading. Raw: reverse_engineering/
+    captures/exp70/{jds_first_step_*,cable_swap_sign_test}.log.
 
     Registers: 20 output enable (a,b); 21/22 waveform; 23/24 frequency
     (Hz x 100, unit field 0); 25/26 amplitude (mV, == Vpp); 27/28 offset

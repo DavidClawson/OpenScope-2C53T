@@ -1,0 +1,170 @@
+{
+ "time": {
+  "time-live": {
+   "n": 16,
+   "avg_us": 63887,
+   "last_us": 63921,
+   "max_us": 64350,
+   "px": 53760,
+   "win": 320
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 11773,
+   "last_us": 11985,
+   "max_us": 12581,
+   "px": 8470,
+   "win": 227
+  }
+ },
+ "fft": {
+  "fft": {
+   "n": 17,
+   "avg_us": 38255,
+   "last_us": 38073,
+   "max_us": 41521,
+   "px": 62231,
+   "win": 600
+  },
+  "strip": {
+   "n": 15,
+   "avg_us": 11487,
+   "last_us": 11475,
+   "max_us": 12513,
+   "px": 8471,
+   "win": 227
+  },
+  "fft-math": {
+   "n": 17,
+   "avg_us": 14553,
+   "last_us": 14358,
+   "max_us": 17506,
+   "px": 0,
+   "win": 0
+  },
+  "fft-cols": {
+   "n": 17,
+   "avg_us": 10423,
+   "last_us": 10425,
+   "max_us": 10481,
+   "px": 47680,
+   "win": 320
+  }
+ },
+ "split": {
+  "split": {
+   "n": 17,
+   "avg_us": 38691,
+   "last_us": 38652,
+   "max_us": 39214,
+   "px": 62229,
+   "win": 920
+  },
+  "strip": {
+   "n": 15,
+   "avg_us": 11667,
+   "last_us": 11477,
+   "max_us": 12527,
+   "px": 8470,
+   "win": 227
+  },
+  "fft-math": {
+   "n": 17,
+   "avg_us": 14396,
+   "last_us": 14439,
+   "max_us": 14693,
+   "px": 0,
+   "win": 0
+  },
+  "fft-cols": {
+   "n": 17,
+   "avg_us": 5878,
+   "last_us": 5819,
+   "max_us": 6042,
+   "px": 21440,
+   "win": 320
+  }
+ },
+ "waterfall": {
+  "waterfall": {
+   "n": 16,
+   "avg_us": 35404,
+   "last_us": 35348,
+   "max_us": 35790,
+   "px": 63214,
+   "win": 520
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 11489,
+   "last_us": 11538,
+   "max_us": 11552,
+   "px": 8471,
+   "win": 227
+  }
+ },
+ "xy": {
+  "xy": {
+   "n": 21,
+   "avg_us": 37713,
+   "last_us": 36314,
+   "max_us": 54772,
+   "px": 62488,
+   "win": 405
+  },
+  "strip": {
+   "n": 12,
+   "avg_us": 12947,
+   "last_us": 11497,
+   "max_us": 29230,
+   "px": 8472,
+   "win": 228
+  }
+ },
+ "keys": {
+  "time-full": {
+   "n": 10,
+   "avg_us": 33764,
+   "last_us": 33778,
+   "max_us": 34352,
+   "px": 71028,
+   "win": 9027
+  },
+  "time-live": {
+   "n": 20,
+   "avg_us": 64825,
+   "last_us": 63793,
+   "max_us": 65953,
+   "px": 53760,
+   "win": 320
+  },
+  "strip": {
+   "n": 16,
+   "avg_us": 12516,
+   "last_us": 11564,
+   "max_us": 24973,
+   "px": 8469,
+   "win": 227
+  },
+  "redraw-all": {
+   "n": 10,
+   "avg_us": 52660,
+   "last_us": 52616,
+   "max_us": 53332,
+   "px": 171587,
+   "win": 9416
+  }
+ },
+ "meter": {
+  "draw": {
+   "n": 6,
+   "avg_us": 16771,
+   "last_us": 17480,
+   "max_us": 17517,
+   "px": 0,
+   "win": 0,
+   "full": 0,
+   "over_budget": 3
+  }
+ }
+}

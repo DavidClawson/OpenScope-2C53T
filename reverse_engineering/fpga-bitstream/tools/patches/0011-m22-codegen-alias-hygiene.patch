@@ -1,0 +1,89 @@
+diff --git a/tools/apicula/apycula/codegen.py b/tools/apicula/apycula/codegen.py
+index 94ab0eb..8138942 100644
+--- a/tools/apicula/apycula/codegen.py
++++ b/tools/apicula/apycula/codegen.py
+@@ -32,7 +32,9 @@ class Module:
+     def write(self, f):
+         f.write("module top(")
+         first = True
+-        for port in chain(self.inputs, self.outputs, self.inouts):
++        # M22: sorted for byte-reproducible netlists (sets iterate in
++        # hash-seed order; port ORDER carries no semantics here)
++        for port in sorted(chain(self.inputs, self.outputs, self.inouts)):
+             if not first:
+                 f.write(", ")
+             first = False
+@@ -40,32 +42,35 @@ class Module:
+             f.write(bare)
+         f.write(");\n")
+ 
+-        for port in self.inputs:
++        for port in sorted(self.inputs):   # M22: determinism
+             f.write("input {};\n".format(port))
+-        for port in self.outputs:
++        for port in sorted(self.outputs):  # M22: determinism
+             f.write("output {};\n".format(port))
+-        for port in self.inouts:
++        for port in sorted(self.inouts):   # M22: determinism
+             f.write("inout {};\n".format(port))
+ 
+-        for wire in self.wires:
++        for wire in sorted(self.wires):  # M22: determinism (was hash-ordered)
+             if wire in self.wire_aliases:
+                 f.write("`define {} {}\n".format(wire, self.wire_aliases[wire]))
+             else:
+                 f.write("wire {};\n".format(wire))
+ 
++        # M22: only wires that actually GET a `define line may carry the
++        # macro backtick. wire_aliases can contain entries for wires that
++        # are never declared (Himbaechel-node phantoms, BSRAM bel pin nets);
++        # backticking those expands to a NULL macro and silently disconnects
++        # the port (iverilog warns "macro ... undefined (and assumed null)").
++        defined_aliases = {w for w in self.wire_aliases if w in self.wires}
++
+         # unique assignments or not
+         #for dest, src in self.assigns:
+         for dest, src in dict(self.assigns).items():
+-            dest_px = ''
+-            src_px = ''
+-            if dest in self.wire_aliases:
+-                dest_px = '`'
+-            if src in self.wire_aliases:
+-                src_px = '`'
++            dest_px = '`' if dest in defined_aliases else ''
++            src_px = '`' if src in defined_aliases else ''
+             f.write("assign {}{} = {}{};\n".format(dest_px, dest, src_px, src))
+ 
+         for module in self.primitives.values():
+-            module.write(f)
++            module.write(f, defined_aliases)
+ 
+         f.write("endmodule\n")
+ 
+@@ -76,7 +81,14 @@ class Primitive:
+         self.portmap = {}
+         self.params = {}
+ 
+-    def write(self, f):
++    def write(self, f, aliases=None):
++        # M22 fix (vendored): wires present in `aliases` lose their `wire`
++        # declaration and exist only as `define macros; every reference must
++        # carry the macro backtick or the simulator sees an undefined
++        # identifier and silently creates an implicit net (disconnect).
++        aliases = aliases or {}
++        def px(w):
++            return ('`' + w) if w in aliases else w
+         f.write("{} {} (".format(self.typ, self.inst))
+         first = True
+         for port, wire in self.portmap.items():
+@@ -84,7 +96,9 @@ class Primitive:
+                 f.write(",")
+             first = False
+             if isinstance(wire, list):
+-                wire = "{" + ", ".join([x for x in wire]) + "}"
++                wire = "{" + ", ".join([px(x) for x in wire]) + "}"
++            else:
++                wire = px(wire)
+             f.write("\n.{}({})".format(port, wire))
+         f.write("\n);\n")
+ 

@@ -1,0 +1,203 @@
+device Build: Dec 16 2026 09:46:40, gcc 14.2.1 20241119
+setup: range 6 both channels, timebase 0x10, soft trigger on
+centering ch1... fpga scope center ch1 6
+centering ch2... fpga scope center ch2 6
+
+===== TRIGGER / ACQUISITION BLOCK (EXP-54 arms) =====
+setup: range 5 CH1, level 0, AUTO; JDS CH1 only
+  acq poll gap 30 ms; poll starts 181 ms after a handover (derived: fill + 100 ms); last handover after 4 poll r
+  acq poll start 181 ms after a handover (derived: fill + 100 ms, rate idx 0x10)
+  acq AUTO edge-wait 475 ms before the free-run fallback read (derived from timebase, rate idx 0x10)
+  host centre: DAC1=2496 -> record midline 114 (target 114)
+  precondition: CH1 record 64..164 span 100 -> OK
+
+== NORMAL 0x0E sine  (fs 50000 S/s, normal, level +0) ==
+        gens           [4912, 4924, 4936, 4950, 4962] -> advancing
+        status         edges +32 commits +16 dropped +0 unclassified +0 latency 1 ms polls-before-last 4
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +32, commits +16
+  PASS  no-commit-unstrobed PC0 edges +32 >= SPI3 OK +32 (dropped +0; edges-OK = 0)
+
+== NORMAL 0x10 sine  (fs 12500 S/s, normal, level +0) ==
+        gens           [4992, 5002, 5012, 5024, 5034] -> advancing
+        status         edges +26 commits +13 dropped +0 unclassified +2 latency 1 ms polls-before-last 4
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +26, commits +13
+  PASS  no-commit-unstrobed PC0 edges +26 >= SPI3 OK +26 (dropped +0; edges-OK = 0)
+  PASS  body           phase-step anomaly runs [1, 1, 1, 1, 1] (<= 1: one seam, no tear; max step 104 deg)
+  PASS  freq           200.7 Hz vs 201.2 commanded (-0.23%)
+
+== NORMAL 0x11 sine  (fs 5000 S/s, normal, level +0) ==
+        gens           [5058, 5066, 5074, 5082, 5090] -> advancing
+        status         edges +20 commits +10 dropped +0 unclassified +2 latency 1 ms polls-before-last 4
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +20, commits +10
+  PASS  no-commit-unstrobed PC0 edges +20 >= SPI3 OK +20 (dropped +0; edges-OK = 0)
+  PASS  body           phase-step anomaly runs [1, 1, 1, 1, 1] (<= 1: one seam, no tear; max step 42 deg)
+  PASS  freq           200.3 Hz vs 201.2 commanded (-0.43%)
+
+== NORMAL 0x12 sine  (fs 2500 S/s, normal, level +0) ==
+        gens           [5112, 5120, 5124, 5132, 5138] -> advancing
+        status         edges +17 commits +8 dropped +1 unclassified +16 latency 6 ms polls-before-last 4
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +17, commits +8
+  PASS  no-commit-unstrobed PC0 edges +17 >= SPI3 OK +16 (dropped +1; edges-OK = 1)
+  PASS  body           phase-step anomaly runs [1, 1, 1, 1, 1] (<= 1: one seam, no tear; max step 133 deg)
+  PASS  freq           200.7 Hz vs 201.2 commanded (-0.26%)
+
+== NORMAL square 4Hz 0x10  (fs 12500 S/s, normal, level +0) ==
+        gens           [5184, 5192, 5196, 5202, 5208] -> advancing
+        status         edges +15 commits +7 dropped +0 unclassified +15 latency 6 ms polls-before-last 10
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +15, commits +7
+  PASS  no-commit-unstrobed PC0 edges +15 >= SPI3 OK +15 (dropped +0; edges-OK = 0)
+
+== NORMAL square 1Hz 0x12  (fs 2500 S/s, normal, level +0) ==
+        gens           [5250, 5254, 5258, 5264, 5268] -> advancing
+        status         edges +11 commits +5 dropped +0 unclassified +11 latency 6 ms polls-before-last 16
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +11, commits +5
+  PASS  no-commit-unstrobed PC0 edges +11 >= SPI3 OK +11 (dropped +0; edges-OK = 0)
+
+== NORMAL hold above level  (fs 12500 S/s, normal, level +100) ==
+        gens           [5304, 5304, 5304, 5304, 5304] -> held
+        status         edges +0 commits +0 dropped +0 unclassified +0 latency 1 ms polls-before-last 1
+  PASS  hold           generations frozen at 5304
+  PASS  no-strobe      PC0 edges +0 with the level above the signal
+
+== NEGCTL AUTO above level  (fs 12500 S/s, auto, level +100) ==
+        gens           [5406, 5506, 5610, 5710, 5812] -> advancing
+        status         edges +0 commits +128 dropped +0 unclassified +0 latency 1 ms polls-before-last 1
+  PASS  negctl-hold    AUTO above the level ADVANCES (fallback) -- the hold metric can fail
+  PASS  negctl-strobe  and strobes nothing (PC0 edges +0): the advance is the fallback, not a trigger
+
+== NORMAL resume level 0  (fs 12500 S/s, normal, level +0) ==
+        gens           [5936, 5946, 5956, 5966, 5978] -> advancing
+        status         edges +27 commits +13 dropped +0 unclassified +0 latency 1 ms polls-before-last 4
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +27, commits +13
+  PASS  no-commit-unstrobed PC0 edges +27 >= SPI3 OK +27 (dropped +0; edges-OK = 0)
+
+== SINGLE one-shot  (fs 12500 S/s, single, level +0) ==
+        gens           [6006, 6006, 6006] -> held
+  PASS  single         gen 5996 -> [6006, 6006, 6006]: one record then held
+
+== AUTO strobed commits  (fs 12500 S/s, auto, level +0) ==
+        gens           [6018, 6028, 6038, 6048, 6058] -> advancing
+        status         edges +59 commits +29 dropped +0 unclassified +1 latency 1 ms polls-before-last 4
+  PASS  advancing      5 distinct generations of 5 grabs
+  PASS  strobed        PC0 edges +59, commits +29
+  PASS  auto-strobed   edges/commit 2.03 >= 1.5 over 10 s
+
+== EDGE rising  (fs 2500 S/s, normal, level +0) ==
+        gens           [6194, 6196, 6200, 6202, 6204, 6208, 6210, 6214] -> advancing
+        status         edges +22 commits +5 dropped +11 unclassified +0 latency 1 ms polls-before-last 10
+  PASS  advancing      8 distinct generations of 8 grabs
+  PASS  strobed        PC0 edges +22, commits +5
+  PASS  no-commit-unstrobed PC0 edges +22 >= SPI3 OK +11 (dropped +11; edges-OK = 11)
+  PASS  time-order     seam at index 0 on 8/8 records with a visible seam (seams [0, 0, 0, 0, 0, 0, 0, 0])
+  PASS  edge           8 distinct records, all rising (rrrrrrrr)
+
+== EDGE falling  (fs 2500 S/s, normal, level +0) ==
+        gens           [6220, 6222, 6226, 6228, 6232, 6234, 6238, 6240] -> advancing
+        status         edges +24 commits +6 dropped +12 unclassified +0 latency 1 ms polls-before-last 10
+  PASS  advancing      8 distinct generations of 8 grabs
+  PASS  strobed        PC0 edges +24, commits +6
+  PASS  no-commit-unstrobed PC0 edges +24 >= SPI3 OK +12 (dropped +12; edges-OK = 12)
+  PASS  edge           8 distinct records, all falling (ffffffff)
+
+== NEGCTL edge filter off  (fs 2500 S/s, normal, level +0) ==
+        gens           [6250, 6256, 6262, 6268, 6272, 6280, 6286, 6290, 6296, 6302, 6308, 6314, 6320, 6326, 6332, 6338, 6344, 6348, 6354, 6360, 6366, 6372, 6378, 6384] -> advancing
+        status         edges +70 commits +35 dropped +0 unclassified +0 latency 1 ms polls-before-last 10
+  PASS  advancing      24 distinct generations of 24 grabs
+  PASS  strobed        PC0 edges +70, commits +35
+  PASS  no-commit-unstrobed PC0 edges +70 >= SPI3 OK +70 (dropped +0; edges-OK = 0)
+  PASS  edge-negctl    filter OFF: both edges committed (rrfrrrffrfrfrfrfrrfrfrfr) -- the edge check can fail
+
+== NEGCTL unrotate off  (fs 2500 S/s, normal, level +0) ==
+        gens           [6394, 6396, 6398, 6400, 6404, 6406, 6410, 6412] -> advancing
+        status         edges +21 commits +5 dropped +11 unclassified +0 latency 1 ms polls-before-last 10
+  PASS  advancing      8 distinct generations of 8 grabs
+  PASS  strobed        PC0 edges +21, commits +5
+  PASS  no-commit-unstrobed PC0 edges +21 >= SPI3 OK +10 (dropped +11; edges-OK = 11)
+  PASS  order-negctl   unrotate OFF: seam away from index 0 ([104, 138, 97, 132, 155, 112, 117, 150]) -- the order check can fail
+
+== UNROTATE fast sine  (fs 12500 S/s, normal, level +0) ==
+        gens           [6456, 6468, 6478, 6490, 6500, 6510, 6522, 6532, 6544, 6554] -> advancing
+        status         edges +54 commits +27 dropped +0 unclassified +0 latency 1 ms polls-before-last 4
+  PASS  advancing      10 distinct generations of 10 grabs
+  PASS  strobed        PC0 edges +54, commits +27
+  PASS  no-commit-unstrobed PC0 edges +54 >= SPI3 OK +54 (dropped +0; edges-OK = 0)
+  PASS  no-internal-break 0/10 records keep a phase break inside ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) <= 1
+
+== NEGCTL unrotate off fast sine  (fs 12500 S/s, normal, level +0) ==
+        gens           [6576, 6586, 6598, 6608, 6618, 6630, 6640, 6652, 6662, 6674] -> advancing
+        status         edges +54 commits +27 dropped +0 unclassified +0 latency 1 ms polls-before-last 4
+  PASS  advancing      10 distinct generations of 10 grabs
+  PASS  strobed        PC0 edges +54, commits +27
+  PASS  no-commit-unstrobed PC0 edges +54 >= SPI3 OK +54 (dropped +0; edges-OK = 0)
+  PASS  breaks-negctl  unrotate OFF: 4/10 records with an internal break ([0, 1, 0, 0, 1, 0, 0, 1, 0, 1]) >= 3 -- the check can fail
+
+== HPOS x=40  (fs 12500 S/s, normal, level +0) ==
+        gens           [6696, 6706, 6716, 6726, 6736, 6746] -> advancing
+        status         edges +30 commits +15 dropped +0 unclassified +1 latency 1 ms polls-before-last 4
+  PASS  advancing      6 distinct generations of 6 grabs
+  PASS  strobed        PC0 edges +30, commits +15
+  PASS  no-commit-unstrobed PC0 edges +30 >= SPI3 OK +30 (dropped +0; edges-OK = 0)
+  PASS  hpos-column    all 6 frames land on column 40 (40/2/104/o1 40/2/103/o1 40/2/101/o1 40/2/101/o1 40/2/101/o1 40/2/100/o1)
+  PASS  hpos-hw        6/6 frames time-ordered; each hardware-anchored within 6 of level 100 and rising
+  PASS  hpos-fallback  frames not time-ordered use the soft anchor
+
+== HPOS x=160  (fs 12500 S/s, normal, level +0) ==
+        gens           [6768, 6778, 6788, 6798, 6808, 6820] -> advancing
+        status         edges +32 commits +16 dropped +0 unclassified +1 latency 1 ms polls-before-last 4
+  PASS  advancing      6 distinct generations of 6 grabs
+  PASS  strobed        PC0 edges +32, commits +16
+  PASS  no-commit-unstrobed PC0 edges +32 >= SPI3 OK +32 (dropped +0; edges-OK = 0)
+  PASS  hpos-column    all 6 frames land on column 160 (160/2/100/o1 160/2/104/o1 160/2/103/o1 160/2/102/o1 160/2/101/o1 160/2/102/o1)
+  PASS  hpos-hw        6/6 frames time-ordered; each hardware-anchored within 6 of level 100 and rising
+  PASS  hpos-fallback  frames not time-ordered use the soft anchor
+
+== HPOS x=280  (fs 12500 S/s, normal, level +0) ==
+        gens           [6840, 6852, 6862, 6872, 6882, 6892] -> advancing
+        status         edges +31 commits +15 dropped +0 unclassified +1 latency 1 ms polls-before-last 4
+  PASS  advancing      6 distinct generations of 6 grabs
+  PASS  strobed        PC0 edges +31, commits +15
+  PASS  no-commit-unstrobed PC0 edges +31 >= SPI3 OK +31 (dropped +0; edges-OK = 0)
+  PASS  hpos-column    all 6 frames land on column 280 (280/2/105/o1 280/2/100/o1 280/2/104/o1 280/2/104/o1 280/2/103/o1 280/2/103/o1)
+  PASS  hpos-hw        6/6 frames time-ordered; each hardware-anchored within 6 of level 100 and rising
+  PASS  hpos-fallback  frames not time-ordered use the soft anchor
+
+== NEGCTL hpos soft anchor  (fs 12500 S/s, normal, level +30) ==
+        gens           [6914, 6924, 6936, 6946, 6956, 6966] -> advancing
+        status         edges +31 commits +15 dropped +0 unclassified +2 latency 6 ms polls-before-last 4
+  PASS  advancing      6 distinct generations of 6 grabs
+  PASS  strobed        PC0 edges +31, commits +15
+  PASS  no-commit-unstrobed PC0 edges +31 >= SPI3 OK +31 (dropped +0; edges-OK = 0)
+  PASS  hpos-negctl    un-rotation OFF: soft anchor, sample at the column off the level 145 on 6/6 frames (160/1/160 160/1/160 160/1/160 160/1/160 160/1/160 160/1/161) -- the check can fail
+
+trigger-block frames saved to /tmp/claude-1000/s/395259919307/scratchpad/regr_p2s2e/trigger_frames.npz
+
+===== EXP-22 SUMMARY =====
+  NORMAL 0x0E sine       PASS
+  NORMAL 0x10 sine       PASS
+  NORMAL 0x11 sine       PASS
+  NORMAL 0x12 sine       PASS
+  NORMAL square 4Hz 0x10 PASS
+  NORMAL square 1Hz 0x12 PASS
+  NORMAL hold above level PASS
+  NEGCTL AUTO above level PASS
+  NORMAL resume level 0  PASS
+  SINGLE one-shot        PASS
+  AUTO strobed commits   PASS
+  EDGE rising            PASS
+  EDGE falling           PASS
+  NEGCTL edge filter off PASS
+  NEGCTL unrotate off    PASS
+  UNROTATE fast sine     PASS
+  NEGCTL unrotate off fast sine PASS
+  HPOS x=40              PASS
+  HPOS x=160             PASS
+  HPOS x=280             PASS
+  NEGCTL hpos soft anchor PASS
+OVERALL: PASS -- trace holds still under phase/amp/freq changes on both channels; acquisition loop triggers, holds and single-shots as specified

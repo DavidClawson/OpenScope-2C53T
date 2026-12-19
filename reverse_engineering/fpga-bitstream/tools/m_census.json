@@ -1,0 +1,222 @@
+{
+ "netlist": "../work/stock/scope_unpacked_m22_flat.v",
+ "dead_net_count": 2002,
+ "families": {
+  "F   (fast lane)": {
+   "nets": 550,
+   "pins": 2163,
+   "examples": [
+    "R10C10_F0",
+    "R10C10_F1",
+    "R10C10_F2",
+    "R10C10_F3",
+    "R10C10_F4",
+    "R10C10_F5",
+    "R10C10_F6",
+    "R10C10_F7",
+    "R10C11_F0",
+    "R10C11_F1",
+    "R10C11_F2",
+    "R10C11_F3",
+    "R10C11_F4",
+    "R10C11_F5",
+    "R10C11_F6",
+    "R10C11_F7",
+    "R10C12_F0",
+    "R10C12_F1",
+    "R10C12_F2",
+    "R10C12_F3"
+   ]
+  },
+  "LWT (LW tap)": {
+   "nets": 11,
+   "pins": 22,
+   "examples": [
+    "R10C10_LWT3",
+    "R10C10_LWT4",
+    "R10C10_LWT5",
+    "R10C10_LWT6",
+    "R10C10_LWT7",
+    "R1C10_LWT2",
+    "R1C10_LWT3",
+    "R1C10_LWT4",
+    "R1C10_LWT5",
+    "R1C10_LWT6",
+    "R1C10_LWT7"
+   ]
+  },
+  "other": {
+   "nets": 1117,
+   "pins": 5187,
+   "examples": [
+    "R10C10_Q0",
+    "R10C10_Q1",
+    "R10C10_Q2",
+    "R10C10_Q3",
+    "R10C10_Q4",
+    "R10C10_Q5",
+    "R10C10_Q6",
+    "R10C10_Q7",
+    "R10C11_Q0",
+    "R10C11_Q1",
+    "R10C11_Q2",
+    "R10C11_Q3",
+    "R10C11_Q4",
+    "R10C11_Q5",
+    "R10C11_Q6",
+    "R10C11_Q7",
+    "R10C12_Q0",
+    "R10C12_Q1",
+    "R10C12_Q2",
+    "R10C12_Q3"
+   ]
+  },
+  "SS  (span/straight)": {
+   "nets": 17,
+   "pins": 17,
+   "examples": [
+    "R10C10_SS00",
+    "R10C12_SS00",
+    "R10C13_SS00",
+    "R10C16_SS00",
+    "R10C2_SS00",
+    "R10C4_SS00",
+    "R10C5_SS00",
+    "R10C6_SS00",
+    "R10C8_SS00",
+    "R10C9_SS00",
+    "R1C10_SS00",
+    "R1C13_SS00",
+    "R1C14_SS00",
+    "R1C1_SS00",
+    "R1C5_SS00",
+    "R1C6_SS00",
+    "R1C9_SS00"
+   ]
+  },
+  "UNK (unnamed mux)": {
+   "nets": 3,
+   "pins": 3,
+   "examples": [
+    "R10C10_UNK163",
+    "R10C10_UNK164",
+    "R10C10_UNK167"
+   ]
+  },
+  "BSRAMSEL (block select)": {
+   "nets": 20,
+   "pins": 20,
+   "examples": [
+    "R10C14_BSRAMBLKSEL2CE0",
+    "R10C14_BSRAMBLKSELA2CE0",
+    "R10C14_BSRAMBLKSELB0CE2",
+    "R10C14_BSRAMBLKSELB1LSR2",
+    "R10C14_BSRAMBLKSELB2CE1",
+    "R10C17_BSRAMBLKSEL2CE0",
+    "R10C17_BSRAMBLKSELA2CE0",
+    "R10C17_BSRAMBLKSELB0CE2",
+    "R10C17_BSRAMBLKSELB1LSR2",
+    "R10C17_BSRAMBLKSELB2CE1",
+    "R10C2_BSRAMBLKSEL2CE0",
+    "R10C2_BSRAMBLKSELA2CE0",
+    "R10C2_BSRAMBLKSELB0CE2",
+    "R10C2_BSRAMBLKSELB1LSR2",
+    "R10C2_BSRAMBLKSELB2CE1",
+    "R10C5_BSRAMBLKSEL2CE0",
+    "R10C5_BSRAMBLKSELA2CE0",
+    "R10C5_BSRAMBLKSELB0CE2",
+    "R10C5_BSRAMBLKSELB1LSR2",
+    "R10C5_BSRAMBLKSELB2CE1"
+   ]
+  },
+  "LB  (LW branch)": {
+   "nets": 140,
+   "pins": 231,
+   "examples": [
+    "R11C10_LB21",
+    "R11C10_LB71",
+    "R11C11_LB21",
+    "R11C11_LB71",
+    "R11C12_LB21",
+    "R11C12_LB51",
+    "R11C12_LB71",
+    "R11C14_LB11",
+    "R11C15_LB41",
+    "R11C15_LB51",
+    "R11C15_LB61",
+    "R11C16_LB41",
+    "R11C16_LB71",
+    "R11C4_LB11",
+    "R11C5_LB01",
+    "R11C6_LB01",
+    "R11C7_LB01",
+    "R11C8_LB01",
+    "R11C9_LB21",
+    "R12C10_LB01"
+   ]
+  },
+  "RT  (routing channel)": {
+   "nets": 5,
+   "pins": 9,
+   "examples": [
+    "R11C13_E26",
+    "R11C2_W83",
+    "R7C18_S83",
+    "R9C15_S83",
+    "R9C17_S26"
+   ]
+  },
+  "CIN (ALU carry-in)": {
+   "nets": 88,
+   "pins": 88,
+   "examples": [
+    "R11C5_CIN0",
+    "R11C5_CIN1",
+    "R11C5_CIN2",
+    "R14C2_CIN4",
+    "R14C2_CIN5",
+    "R14C3_CIN0",
+    "R17C15_CIN0",
+    "R17C15_CIN1",
+    "R17C15_CIN2",
+    "R3C8_CIN0",
+    "R3C8_CIN1",
+    "R3C8_CIN2",
+    "R3C8_CIN3",
+    "R3C8_CIN4",
+    "R3C8_CIN5",
+    "R3C9_CIN0",
+    "R3C9_CIN1",
+    "R3C9_CIN2",
+    "R3C9_CIN3",
+    "R4C17_CIN4"
+   ]
+  },
+  "X   (ALU cross)": {
+   "nets": 51,
+   "pins": 154,
+   "examples": [
+    "R11C5_X04",
+    "R11C5_X08",
+    "R14C2_X08",
+    "R14C3_X04",
+    "R14C3_X08",
+    "R14C4_X04",
+    "R16C17_X03",
+    "R16C5_X03",
+    "R17C15_X04",
+    "R17C15_X08",
+    "R17C18_X04",
+    "R3C8_X04",
+    "R3C8_X08",
+    "R3C9_X04",
+    "R4C17_X08",
+    "R4C18_X04",
+    "R4C18_X08",
+    "R4C19_X04",
+    "R5C10_X04",
+    "R5C10_X08"
+   ]
+  }
+ }
+}

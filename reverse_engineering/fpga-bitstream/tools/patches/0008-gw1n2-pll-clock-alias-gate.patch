@@ -1,0 +1,26 @@
+diff --git a/tools/apicula/apycula/chipdb.py b/tools/apicula/apycula/chipdb.py
+index d404a6b..2e234ad 100644
+--- a/tools/apicula/apycula/chipdb.py
++++ b/tools/apicula/apycula/chipdb.py
+@@ -2329,7 +2329,11 @@ def fse_create_pll_clock_aliases(db, device):
+         for col in range(db.cols):
+             for w_dst, w_srcs in db[row, col].clock_pips.items():
+                 for w_src in w_srcs.keys():
+-                    if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C'}:
++                    # M20: 'GW1N-2' added — its BUFS row (ttyp 80-86 @ db row 9)
++                    # exposes TRPLL0CLKx as clock_pip sources exactly like the
++                    # siblings; without this the PLL_O nodes stayed local to the
++                    # PLL tile and the F-wire -> spine fanout never aliased.
++                    if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C', 'GW1N-2'}:
+                         if w_src in _pll_loc[device].keys():
+                             # Himbaechel node
+                             db.nodes.setdefault(w_src, ("PLL_O", set()))[1].add((row, col, w_src))
+@@ -2342,7 +2346,7 @@ def fse_create_pll_clock_aliases(db, device):
+             if (row, col) in db.hclk_pips:
+                 for w_dst, w_srcs in db.hclk_pips[row, col].items():
+                     for w_src in w_srcs.keys():
+-                        if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C'}:
++                        if device in {'GW1N-1', 'GW1NZ-1', 'GW1NS-2', 'GW1NS-4', 'GW1N-4', 'GW1N-9C', 'GW1N-9', 'GW2A-18', 'GW2A-18C', 'GW1N-2'}:  # M20: +GW1N-2
+                             if w_src in _pll_loc[device]:
+                                 db.nodes.setdefault(w_src, ("PLL_O", set()))[1].add((row, col, w_src))
+ 

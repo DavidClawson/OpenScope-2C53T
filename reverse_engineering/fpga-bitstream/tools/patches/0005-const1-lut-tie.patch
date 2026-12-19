@@ -1,0 +1,48 @@
+Const-1 LUT tie for gowin_unpack (M15, 2026-12-09)
+===================================================
+
+Applied to: tools/apicula/apycula/gowin_unpack.py, in tile2verilog(),
+immediately after `bels_items = move_iologic(bels)`.
+
+Problem (M14): the LUT decode convention is "fuse set => INIT bit 0"
+(val = 0xffff - sum(1<<f)). All 16 INIT fuses set => val==0 => tied VSS
+(existing code). But ZERO fuses set => INIT==0xffff => constant 1 — and
+the bels key is only created when >=1 fuse fires, so constant-1 slots
+were silently DROPPED while their F lanes stayed wired into routing
+aliases. In the 2C53T stock design that orphaned 839 F-lane nets
+(1387 dead -> 548), including R17C14_F3/F5 which the SPI-receiver
+datapath provably consumes (fuse-verified pips E800/W800/N800/S800,
+X06, N/S/E/W100 <- F3 all set in the bitstream; ttyp-17 logic tiles
+have no other fuse store — no longval table — where a wide-LUT config
+could hide).
+
+Fix: tie unclaimed constant-1 lanes to VCC. Exclusions: slots whose F
+lane is driven by an ALU bel (SUM) or by RAM16 (DO bus) in the same
+tile.
+
+Hunk (context-accurate for the vendored tree):
+
+@@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
+     belre = re.compile(r"(IOB|LUT|DFF|BANK|CFG|ALU|RAM16|ODDR|OSC[ZFHWO]?|BUFS|RPLL[AB]|PLLVR|IOLOGIC|BSRAM|DSP)(\w*)")
+     bels_items = move_iologic(bels)
++
++    # M15 (GW1N-2 scope work): constant-1 LUT slots.
++    # Fuse convention: "fuse set => INIT bit 0" (val = 0xffff - sum(1<<f)).
++    # All 16 set => val==0 => tied VSS below. ZERO set => val==0xffff =>
++    # constant 1 — but the bels key is only created when >=1 fuse fires, so
++    # such slots were silently dropped while their F lane stayed wired into
++    # routing aliases (e.g. R17C14_F3 in the 2C53T stock design, M14).
++    # Tie those lanes to VCC, unless an ALU (SUM) or RAM16 (DO bus) bel in
++    # this tile already claims the lane.
++    _tile_bels = db[dbrow, dbcol].bels
++    for _bel_name in list(_tile_bels.keys()):
++        _m = re.match(r"LUT(\d+)$", _bel_name)
++        if not _m:
++            continue
++        _idx = _m.group(1)
++        if f"LUT{_idx}" in bels or f"ALU{_idx}" in bels:
++            continue
++        if "RAM16" in bels and _idx in "012345":
++            continue
++        mod.wires.add(f"R{row}C{col}_F{_idx}")
++        mod.assigns.append((f"R{row}C{col}_F{_idx}", "VCC"))

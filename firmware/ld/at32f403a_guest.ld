@@ -40,6 +40,54 @@ SECTIONS
     . = ALIGN(4);
   } >FLASH
 
+  /* Zero-wait window (EXP-95, 2026-12-16). The AT32F403A at EOPB0=0xFE serves
+   * flash below 0x08020000 with no wait states; above it a data read costs
+   * 100-150 cycles a word against <=5 below (`ui flashbench`). The app starts at
+   * 0x08007000, so ~100 KB of it is fast, and .text fills that in link order:
+   * whatever links late runs slow. .fast goes first and pins code the display
+   * and acquisition paths run constantly:
+   *   font.o  the glyph renderer (it linked at 0x0803072C)
+   *   fpga.o  the acquisition task, already inside the window; pinned so
+   *           what goes ahead of it cannot push it out
+   *   lcd.o, button_scan.o (the 500 Hz TMR3 ISR), scope_ui.o, scope_strip.o,
+   *   main.o (the display task's loop, scope_render)
+   *   fft.o and the CMSIS-DSP transform objects it runs per frame (EXP-98).
+   *           Their twiddle and bit-reversal tables (~40 KB at FFT_SIZE
+   *           4096) stay in slow flash: too big for the window
+   *           per-pixel and per-frame paths. They were already inside the
+   *           window by link order; pinned here so growth elsewhere cannot
+   *           push them out (the "layout lottery", EXP-95)
+   *   .text.fast*  code that asks for it by section name (`ui flashbench`'s
+   *           timed loop, which must not fetch from slow flash)
+   * scripts/test_firmware_build.py names the hot functions and fails the gate
+   * if any links at or above 0x08020000; the ASSERT below fails the link if
+   * .fast itself outgrows the window.
+   * Keep it small: everything here evicts the same amount from the end of
+   * the window. Moving the 20.6 KB of glyph tables in (EXP-95 variant A)
+   * pushed out the TMR3 ISR and the input handler and made every view
+   * slower. */
+  .fast :
+  {
+    . = ALIGN(4);
+    *font.o(.text .text.*)
+    *fpga.o(.text .text.*)
+    *lcd.o(.text .text.*)
+    *button_scan.o(.text .text.*)
+    *scope_ui.o(.text .text.*)
+    *scope_strip.o(.text .text.*)
+    *main.o(.text .text.*)
+    *fft.o(.text .text.*)
+    *arm_rfft_fast_f32.o(.text .text.*)
+    *arm_cfft_f32.o(.text .text.*)
+    *arm_cfft_radix8_f32.o(.text .text.*)
+    *arm_cmplx_mag_f32.o(.text .text.*)
+    *arm_scale_f32.o(.text .text.*)
+    *(.text.fast .text.fast.*)
+    . = ALIGN(4);
+    _efast = .;
+  } >FLASH
+  ASSERT(_efast <= 0x08020000, "the .fast section must end inside the zero-wait window")
+
   .text :
   {
     . = ALIGN(4);

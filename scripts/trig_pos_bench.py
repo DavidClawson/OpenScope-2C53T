@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Trigger position on our own FPGA design (reg 0x0B), checked on the scope.
+
+The known right answers: the fitted sine must cross the trigger level, in the
+chosen direction, AT the index the firmware reports, and its phase there must
+be the same at every position -- also when that index is far outside the
+record. Three tones that share no short common period leave no room for a
+whole-cycle error to pass.
+
+Setup: JDS6600 CH1 -> scope CH1, guest-ownfpga-coldtrace.
+  python3 scripts/trig_pos_bench.py             run on the bench
+  python3 scripts/trig_pos_bench.py --selftest  the maths, no hardware
+"""
+import math
+import os
+import re
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from exp22_stability import fresh_frame, grab_frame, load_rates  # noqa: E402
+
+TONES = (37.0, 101.0, 487.0)
+LEVEL_SPAN = 168                       # SCOPE_LEVEL_SPAN
+
+
+def fit(rec, f, fs, at):
+    """Least-squares sine of known frequency: (value, slope per sample, phase) at index `at`."""
+    n = np.arange(len(rec)) - float(at)
+    w = 2 * math.pi * f / fs
+    a = np.column_stack([np.sin(w * n), np.cos(w * n), np.ones(len(rec))])
+    (s, c, m), *_ = np.linalg.lstsq(a, np.asarray(rec, float), rcond=None)
+    return c + m, s * w, math.atan2(c, s)
+
+
+def phase_err(p, ref, f, fs):
+    """Phase difference in samples."""
+    d = math.atan2(math.sin(p - ref), math.cos(p - ref))
+    return d / (2 * math.pi * f) * fs
+
+
+def selftest():
+    rng = np.random.default_rng(1)
+    fs, bad = 12500.0, 0
+    for f in TONES:
+        for at in (512, 0, 1008, -900, -20000):
+            for shift in (0, 7):       # negative control: an index 7 samples wrong must show
+                n = np.arange(1024) - at
+                r = np.round(100 + 45 * np.sin(2 * math.pi * f / fs * n) + rng.normal(0, 1, 1024))
+                v, sl, p = fit(r, f, fs, at + shift)
+                e = phase_err(p, 0.0, f, fs)
+                ok = abs(e - shift) < 0.6 and (shift or (sl > 0 and abs(v - 100) < 1.5))
+                bad += not ok
+                if not ok:
+                    print("FAIL f=%g at=%d shift=%d: err %.2f value %.1f" % (f, at, shift, e, v))
+    print("selftest:", "FAILED" if bad else "passed")
+    return bad
+
+
+def own_design(sc):
+    """True if the FPGA runs OUR design. The firmware's version line only says
+    what it tried to load: without a real power cycle the FPGA keeps stock's
+    design, whose records look plausible and are wrong here (2026-12-18)."""
+    t = sc.cmd("spi3 opread 0E 8", timeout=6.0)
+    m = re.search(r"op 0E: s=(\w\w) (\w\w) (\w\w)", t)
+    return bool(m) and m.group(2) == "C3" and m.group(3) == "0E", t.strip()
+
+
+def main():
+    from bench import JDS6600, Scope
+    sc, j, res, fs_of = Scope(), JDS6600("/dev/ttyUSB0"), [], load_rates()
+
+    ok, reply = own_design(sc)
+    if not ok:
+        print("The FPGA is not running our design, so nothing was measured:\n  %s\n"
+              "Switch off, unplug USB until the screen is dark, then start again." % reply)
+        return 2
+
+    def rec(name, ok, detail=""):
+        res.append(bool(ok))
+        print("  %s %-44s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
+
+    def hpos(tx=None):
+        t = sc.cmd("fpga scope hpos" + ("" if tx is None else " %d" % tx))
+        m = re.search(r"asked column (-?\d+)", t)
+        return (int(m.group(1)) if m else None), t
+
+    def wait_s(tx, fs):                # a record, start to finish, with margin
+        return 6.0 + 4.0 * max(0, 672 - tx) / fs
+
+    def check(name, f, tx, code, ref, level=0, rising=True, peak=False):
+        fs = fs_of[code]
+        fr = fresh_frame(sc, commits=2, timeout=wait_s(tx, fs))
+        at = fr["off"] + fr["tx"]
+        x = np.asarray(fr["ch1"], float)
+        if peak:
+            x = np.repeat((x[0::2] + x[1::2]) / 2, 2)
+        v, sl, p = fit(x, f, fs, at)
+        want = 128 + int(level * 256 / LEVEL_SPAN) - 28
+        e = 0.0 if ref is None else phase_err(p, ref, f, fs)
+        # one sample, plus 1.5 counts of noise at this slope, plus clock error
+        tol = (2.0 if peak else 1.0) + 1.5 / max(abs(sl), 0.1) + 1e-4 * abs(at)
+        ok = (fr["anchor"] == 2 and fr["tx"] == tx and abs(e) <= tol and
+              (sl > 0) == rising and abs(v - want) <= 1.5 + tol * abs(sl))
+        rec(name, ok, "index %d, off by %+.2f smp, level %.1f (want %d), anchor %s, column %s"
+            % (at, e, v, want, fr["anchor"], fr["tx"]))
+        return p
+
+    try:
+        print(sc.cmd("version").strip())
+        sc.cmd("mode scope"); sc.cmd("fpga scope peak off"); sc.cmd("fpga scope edge rising")
+        j.waveform("sine", 1); j.amp(2.0, 1); j.offset(0, 1); j.output(True, False)
+        sc.vdiv(1, 5); sc.timebase(0x10); sc.trigger_level(0); sc.trigger_mode("normal")
+
+        for f in TONES:
+            j.freq(f, 1); hpos(160); time.sleep(1.0)
+            ref = check("%g Hz, centre" % f, f, 160, 0x10, None)
+            for tx in (8, 312, -240, -1120, -20000) + ((-57184,) if f == TONES[0] else ()) + (400, 1008):
+                a, _ = hpos(tx)
+                if a != tx:
+                    rec("%g Hz, column %d accepted" % (f, tx), False, str(a)); continue
+                check("%g Hz, column %d" % (f, tx), f, tx, 0x10, ref)
+
+        f = 101.0; j.freq(f, 1); hpos(160); time.sleep(0.5)
+        ref = check("reference", f, 160, 0x10, None)
+        hpos(-1120)
+        ps = []
+        for _ in range(6):
+            fr = fresh_frame(sc, commits=1)
+            ps.append(phase_err(fit(fr["ch1"], f, 12500.0, fr["off"])[2], ref, f, 12500.0))
+        rec("stands still off the screen", max(ps) - min(ps) <= 1.5, "spread %.2f smp" % (max(ps) - min(ps)))
+
+        sc.trigger_level(-20); check("level moved while off the screen", f, -1120, 0x10, None, level=-20)
+        sc.trigger_level(0); sc.cmd("fpga scope edge falling")
+        check("falling edge", f, -1120, 0x10, None, rising=False)
+        sc.cmd("fpga scope edge rising")
+        sc.cmd("fpga scope peak on"); check("peak detect", f, -1120, 0x10, ref, peak=True)
+        sc.cmd("fpga scope peak off"); check("peak detect off again", f, -1120, 0x10, ref)
+
+        sc.timebase(0x12); hpos(-240); sc.timebase(0x10)
+        rec("time kept across timebases", hpos()[0] == 160 - 400 * 5, "400 at 2.5 kS/s -> column %s at 12.5" % hpos()[0])
+        check("... and the record follows", f, -1840, 0x10, ref)
+        sc.timebase(0x12); rec("... and back", hpos()[0] == -240, str(hpos()[0]))
+        sc.timebase(0x10); hpos(160)
+
+        sc.cmd("fpga scope hpos -99999"); rec("refuses past the end", hpos()[0] == 160, str(hpos()[0]))
+
+        # Keys: five presses left from the centre and five back
+        for _ in range(4):
+            if "move-focus position" in sc.cmd("mask"):
+                break
+            sc.cmd("btn move"); time.sleep(0.3)
+        for b, want in (("left", list(range(144, 79, -16))), ("right", list(range(96, 161, 16)))):
+            got = []
+            for _ in want:
+                sc.cmd("btn " + b); time.sleep(0.15); got.append(hpos()[0])
+            rec("keys: " + b, got == want, str(got))
+
+        while "move-focus vdiv" not in sc.cmd("mask"):
+            sc.cmd("btn move"); time.sleep(0.3)
+
+        # No trigger: AUTO keeps moving, without an anchor; NORMAL holds
+        hpos(-1120); fresh_frame(sc, 2); j.output(False, False)
+        time.sleep(0.5); g = grab_frame(sc)["gen"]; time.sleep(2.0)
+        rec("NORMAL holds without a signal", grab_frame(sc)["gen"] - g <= 2)
+        sc.trigger_mode("auto"); fr = fresh_frame(sc, 3, 12.0)
+        rec("AUTO runs without a signal", fr["anchor"] == 0, "anchor %s" % fr["anchor"])
+        j.output(True, False); time.sleep(0.5); check("signal back", f, -1120, 0x10, ref)
+    finally:
+        sc.cmd("fpga scope hpos 160"); sc.cmd("fpga scope peak off"); sc.cmd("fpga scope edge rising")
+        sc.timebase(0x10); sc.trigger_level(0); sc.trigger_mode("auto"); j.output(False, False)
+    print("%d/%d" % (sum(res), len(res)))
+    return 0 if all(res) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(selftest() if "--selftest" in sys.argv else main())

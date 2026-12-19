@@ -58,7 +58,7 @@ USAGE
 """
 import statistics
 import sys, time
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 import numpy as np
 from bench import Scope, Siggen, peaks, parse_dump
 

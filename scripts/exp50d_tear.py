@@ -9,7 +9,7 @@ the table and the phase jump equals 2*pi*f*1024/fs_true (one buffer-length old d
 """
 import os, re, sys, time
 import numpy as np
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame, load_rates
 def fit(v, fs, f, idx):

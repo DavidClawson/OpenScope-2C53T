@@ -1,0 +1,158 @@
+{
+ "time": {
+  "time-live": {
+   "n": 16,
+   "avg_us": 66086,
+   "last_us": 65852,
+   "max_us": 66755,
+   "px": 53760,
+   "win": 320
+  },
+  "strip": {
+   "n": 13,
+   "avg_us": 19733,
+   "last_us": 19315,
+   "max_us": 20779,
+   "px": 8470,
+   "win": 227
+  }
+ },
+ "fft": {
+  "fft": {
+   "n": 16,
+   "avg_us": 48574,
+   "last_us": 48167,
+   "max_us": 49157,
+   "px": 62229,
+   "win": 600
+  },
+  "strip": {
+   "n": 13,
+   "avg_us": 19873,
+   "last_us": 20740,
+   "max_us": 20791,
+   "px": 8468,
+   "win": 227
+  },
+  "fft-math": {
+   "n": 16,
+   "avg_us": 15258,
+   "last_us": 15125,
+   "max_us": 15656,
+   "px": 0,
+   "win": 0
+  },
+  "fft-cols": {
+   "n": 16,
+   "avg_us": 11078,
+   "last_us": 11000,
+   "max_us": 11484,
+   "px": 47680,
+   "win": 320
+  }
+ },
+ "split": {
+  "split": {
+   "n": 16,
+   "avg_us": 49164,
+   "last_us": 49272,
+   "max_us": 49788,
+   "px": 62244,
+   "win": 924
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 24309,
+   "last_us": 20875,
+   "max_us": 41009,
+   "px": 8487,
+   "win": 231
+  },
+  "fft-math": {
+   "n": 16,
+   "avg_us": 15255,
+   "last_us": 15355,
+   "max_us": 15667,
+   "px": 0,
+   "win": 0
+  },
+  "fft-cols": {
+   "n": 16,
+   "avg_us": 6357,
+   "last_us": 6209,
+   "max_us": 6707,
+   "px": 21440,
+   "win": 320
+  }
+ },
+ "waterfall": {
+  "waterfall": {
+   "n": 16,
+   "avg_us": 45137,
+   "last_us": 44837,
+   "max_us": 45529,
+   "px": 63214,
+   "win": 520
+  },
+  "strip": {
+   "n": 15,
+   "avg_us": 19970,
+   "last_us": 19649,
+   "max_us": 20815,
+   "px": 8470,
+   "win": 227
+  }
+ },
+ "xy": {
+  "xy": {
+   "n": 20,
+   "avg_us": 47904,
+   "last_us": 61057,
+   "max_us": 63295,
+   "px": 62485,
+   "win": 404
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 23778,
+   "last_us": 19413,
+   "max_us": 40350,
+   "px": 8473,
+   "win": 228
+  }
+ },
+ "keys": {
+  "time-full": {
+   "n": 10,
+   "avg_us": 44402,
+   "last_us": 43995,
+   "max_us": 45187,
+   "px": 71072,
+   "win": 9067
+  },
+  "time-live": {
+   "n": 20,
+   "avg_us": 66436,
+   "last_us": 65976,
+   "max_us": 67334,
+   "px": 53760,
+   "win": 320
+  },
+  "strip": {
+   "n": 14,
+   "avg_us": 20667,
+   "last_us": 19458,
+   "max_us": 33692,
+   "px": 8472,
+   "win": 228
+  },
+  "redraw-all": {
+   "n": 10,
+   "avg_us": 69628,
+   "last_us": 69257,
+   "max_us": 70451,
+   "px": 171631,
+   "win": 9457
+  }
+ }
+}

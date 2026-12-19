@@ -59,8 +59,9 @@
 /* All user-configurable settings.
  *
  * WHICH FIELDS ARE LIVE: settings_store.c captures and re-applies the scope
- * block, the theme, the math block and the meter block. The FFT, signal
- * generator, brightness, language, auto-shutdown and sound fields are stored
+ * block, the theme, the math block, the meter block and auto-shutdown
+ * (util/auto_off.c, 2026-12-15). The FFT, signal
+ * generator, brightness, language and sound fields are stored
  * and round-tripped but NOT yet applied at boot — nothing in the firmware
  * currently owns them (there is no backlight PWM, and siggen is initialised
  * before this layer runs). They are listed here rather than deleted so a v3
@@ -86,6 +87,9 @@ typedef struct {
     bool     fft_max_hold;
     /* Signal Generator */
     uint8_t  siggen_waveform;
+    uint8_t  scope_bars_mode;    /* scope_bars_mode_t. Sits in what was a padding byte, so the
+                                  * record keeps its size and version; older records, zeroed
+                                  * before they were filled, read as 0 = Always. */
     float    siggen_frequency;
     float    siggen_amplitude;
     float    siggen_offset;

@@ -29,19 +29,20 @@
 #   floats on "whatever apt/latest ships" would silently change what it is
 #   gating. So: one Arm GNU Toolchain release, fixed below, printed in the log,
 #   and asserted (the action also checks the download against a pinned digest).
-#   15.3.Rel1 is what the maintainer's bench machine builds with, so a green gate
+#   14.2.Rel1 is what the v0.5.0 release images were built with, so a green gate
 #   here means "green with the compiler that ships". Not apt's gcc-arm-none-eabi
 #   (Ubuntu 24.04 packages 13.2.Rel1 and the version moves with the distro).
 #   To bump: change ARM_GNU_RELEASE (needs a release the action knows, see
 #   github.com/carlosperate/arm-none-eabi-gcc-action#available-releases), run
 #   the gate, and if the warning ratchet or the images change, that is the
 #   toolchain talking: say so in the PR. (WARNING_BASELINE in
-#   test_firmware_build.py was measured with 13.2.1 and still holds on 15.3.1.)
+#   test_firmware_build.py was measured with 13.2.1 and still holds on 14.2.1.)
 #
 # THE TWO VENDOR TREES ARE PINNED TO COMMITS, NOT BRANCHES
 #   firmware/at32f403a_lib and firmware/FreeRTOS are gitignored clones (README
 #   "Getting Started"). Cloning "main" would let an upstream push change the
-#   gate's verdict with no commit here. To bump:
+#   gate's verdict with no commit here. These two are the ones the releases are
+#   built from. To bump:
 #       git ls-remote https://github.com/ArteryTek/AT32F403A_407_Firmware_Library.git HEAD
 #       git ls-remote https://github.com/FreeRTOS/FreeRTOS-Kernel.git HEAD
 #   paste the SHA below, open a PR: the gate on that PR is the compatibility check.
@@ -52,7 +53,7 @@
 # BUILDS ARE REPRODUCIBLE ON CI: usb_debug.c embeds __DATE__/__TIME__, so every
 # build used to hash differently. GCC honours SOURCE_DATE_EPOCH, so the commit
 # timestamp is exported, and re-running a commit on the same runner image gives
-# byte-identical images (checked on Linux x86_64 with 15.3.Rel1, across BUILD_DIR
+# byte-identical images (checked on Linux x86_64, across BUILD_DIR
 # names and source paths). SHA256SUMS is therefore something CI can re-check.
 # It does NOT make a local macOS build match: the object code is identical on
 # both hosts, but ld pulls the libc members in a different order, so the linked
@@ -83,11 +84,15 @@ defaults:
 env:
   # Everything that can change what the compiler emits lives in these three
   # lines, shared by the gate and the release job so they cannot drift apart.
-  ARM_GNU_RELEASE: 15.3.Rel1
+  ARM_GNU_RELEASE: 14.2.Rel1
   # ArteryTek/AT32F403A_407_Firmware_Library master, "update version to v2.2.2" (2025-11-27)
   AT32_LIB_SHA: 29f8bfd95b190fa38070d2e0fbbb9f3871b0b3f5
-  # FreeRTOS/FreeRTOS-Kernel main, PR #1433 merge (2026-08-26); latest release tag is V11.3.1
-  FREERTOS_SHA: 8be86d4a24fd4091f8f4192018423ab590f408db
+  # FreeRTOS/FreeRTOS-Kernel main, PR #1411 merge (2026-05-06). Newer commits compile to different code.
+  FREERTOS_SHA: a8c9d351520d43bd94692361bd67b6d798985c98
+  # Host test dependencies; they can't change a firmware image.
+  MCP_SDK: 2.4.0
+  PYSERIAL: '3.5'
+  NUMPY: 2.5.5
 
 jobs:
   gate:
@@ -139,6 +144,19 @@ jobs:
       # mtools and dfu-util are deliberately NOT installed: they are for
       # flashing (iap_flash.py, `make flash`), and no suite in run_tests.py
       # calls either one.
+
+      - name: What two of the suites need
+        # test_openscope_host.py drives the MCP server through its SDK and saves .npz.
+        # test_ramfunc_isolated.py uses the v0.4.0 release as the known-bad
+        # image for issue #42, and checks its SHA-256 itself.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "mcp==${MCP_SDK}" "pyserial==${PYSERIAL}" "numpy==${NUMPY}"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          bin=openscope-2c53t-v0.4.0-coldtrace.bin
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$bin" \
+            "https://github.com/DavidClawson/OpenScope-2C53T/releases/download/v0.4.0/$bin"
+          echo "OPENSCOPE_RELEASE_BIN=$RUNNER_TEMP/$bin" >> "$GITHUB_ENV"
 
       - name: Fix the build timestamp to the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
@@ -207,10 +225,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # On a v* tag: build the two images a release ships, from the tagged commit,
+  # On a v* tag: build the three images a release ships, from the tagged commit,
   # with the same pinned toolchain and vendor trees, and attach them to a DRAFT
   # release. Nothing is published; a human edits the notes and presses the
-  # button. Asset names follow the v0.3.0 / v0.4.0 convention.
+  # button. Asset names follow the v0.5.0 convention.
   release:
     name: Draft release assets
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -259,24 +277,22 @@ jobs:
           path: firmware/FreeRTOS
           persist-credentials: false
 
-      - name: Build guest-coldtrace (the scope) and guest-caldump (calibration backup)
+      - name: Build coldtrace (scope), coldtrace-meter (full meter) and caldump (calibration backup)
         env:
           TAG: ${{ github.ref_name }}
-        # Each into its own BUILD_DIR, as the gate does. Both targets are
+        # Each into its own BUILD_DIR, as the gate does. The targets are
         # `clean all`, so they must run one after the other, never under -j.
         run: |
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
           echo "building ${TAG} with SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
-          make -C firmware guest-coldtrace BUILD_DIR=build-release-coldtrace
-          make -C firmware guest-caldump BUILD_DIR=build-release-caldump
           mkdir -p dist
-          cp firmware/build-release-coldtrace/firmware.bin "dist/openscope-2c53t-${TAG}-coldtrace.bin"
-          cp firmware/build-release-caldump/firmware.bin "dist/openscope-2c53t-${TAG}-caldump.bin"
-          test -s "dist/openscope-2c53t-${TAG}-coldtrace.bin"
-          test -s "dist/openscope-2c53t-${TAG}-caldump.bin"
-          (cd dist && sha256sum "openscope-2c53t-${TAG}-coldtrace.bin" "openscope-2c53t-${TAG}-caldump.bin" > SHA256SUMS)
-          (cd dist && sha256sum -c SHA256SUMS)
+          for image in coldtrace coldtrace-meter caldump; do
+            make -C firmware "guest-${image}" "BUILD_DIR=build-release-${image}"
+            cp "firmware/build-release-${image}/firmware.bin" "dist/openscope-2c53t-${TAG}-${image}.bin"
+            test -s "dist/openscope-2c53t-${TAG}-${image}.bin"
+          done
+          (cd dist && sha256sum -- *.bin > SHA256SUMS && sha256sum -c SHA256SUMS)
           {
             echo '### Release assets'
             echo "Toolchain: $(arm-none-eabi-gcc --version | sed -n 1p)"
@@ -292,6 +308,5 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: |
-            dist/openscope-2c53t-${{ github.ref_name }}-coldtrace.bin
-            dist/openscope-2c53t-${{ github.ref_name }}-caldump.bin
+            dist/*.bin
             dist/SHA256SUMS

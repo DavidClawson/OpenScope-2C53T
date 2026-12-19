@@ -8,7 +8,7 @@ reported RAW (no threshold) beside the +230 floor from the same run.
 """
 import os, re, sys, time
 import numpy as np
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame, load_rates
 def body_max(v, fs, f):

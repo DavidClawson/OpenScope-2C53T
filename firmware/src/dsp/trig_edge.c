@@ -51,7 +51,13 @@ trig_edge_class_t trig_edge_classify(const volatile uint8_t *rec, int crossing)
     uint32_t k = 0;
     if (!trig_edge_find_seam(rec, &k))
         return TRIG_EDGE_CLASS_UNKNOWN;
+    return trig_edge_classify_at(rec, k, crossing);
+}
 
+trig_edge_class_t trig_edge_classify_at(const volatile uint8_t *rec, uint32_t k, int crossing)
+{
+    if (rec == 0)
+        return TRIG_EDGE_CLASS_UNKNOWN;
     /* 2. The crossing nearest the trigger index, on a 4-sample running sum
      *    (r = the un-rotated record, r[0] oldest). */
     int c4 = 4 * crossing;
@@ -175,4 +181,32 @@ int trig_edge_find_seam_lpc(const volatile uint8_t *rec, uint32_t *k_out)
 int trig_edge_find_seam_any(const volatile uint8_t *rec, uint32_t *k)
 {
     return trig_edge_find_seam(rec, k) || trig_edge_find_seam_lpc(rec, k);
+}
+
+int trig_edge_anchor(const volatile uint8_t *rec, int c, int rising)
+{
+    if (rec == 0 || c < 4 || c > 251)
+        return -1;
+    const int hyst = 3;
+    int best = -1;
+    int armed = 0;
+    for (int i = TRIG_POS - 64; i <= TRIG_POS + 48; i++) {
+        int s = (int)rec[i];
+        if (!armed) {
+            if (rising ? (s <= c - hyst) : (s >= c + hyst)) armed = 1;
+        } else if (rising ? (s >= c) : (s <= c)) {
+            if (i >= TRIG_POS - 48) {
+                int d = i - TRIG_POS; if (d < 0) d = -d;
+                int db = best - TRIG_POS; if (db < 0) db = -db;
+                if (best < 0 || d < db) best = i;
+            }
+            armed = 0;                            /* re-arm for the next one */
+        }
+    }
+    return best;
+}
+
+int trig_edge_show_wrong_edge(int auto_mode, int32_t since_commit_ms, uint32_t budget_ms)
+{
+    return auto_mode && since_commit_ms >= 0 && (uint32_t)since_commit_ms >= budget_ms;
 }

@@ -26,6 +26,11 @@ OFFSET_TIMEBASE_MODE = 0x0B
 OFFSET_COUPLING = 0x0D
 OFFSET_TRIGGER_MODE = 0x0F
 OFFSET_SAVED_OPERATIONAL_MODE = 0x17
+OFFSET_GENERATOR_OUTPUT = 0x24
+OFFSET_GENERATOR_WAVEFORM = 0x25
+OFFSET_GENERATOR_DUTY = 0x26
+OFFSET_GENERATOR_AMPLITUDE = 0x27
+OFFSET_GENERATOR_FREQUENCY = 0x28
 OFFSET_MODE_DATA = 0x2C
 OFFSET_LANGUAGE = OFFSET_MODE_DATA
 OFFSET_SAVED_MODE = 0x30
@@ -43,6 +48,25 @@ OPENSCOPE_CONFIG_MODES = {
 STOCK_LANGUAGE_VALUES = {
     0x01: "chinese",
     0x02: "english",
+}
+
+# The generator's waveform byte is the entry's position in stock's menu.
+# Names are the labels read on a running V1.2.0 unit, entry by entry
+# (STATE_STRUCTURE.md, +0xE59).  Entry 0 is the menu's first one; its label
+# was not noted there, so it has no name here.
+STOCK_GENERATOR_WAVEFORMS = {
+    1: "Square Wave",
+    2: "Sawtooth wave",
+    3: "Half-wave",
+    4: "Full Wave",
+    5: "Step Wave",
+    6: "Reverse Step Wave",
+    7: "Index Up",
+    8: "Index Decrease",
+    9: "Direct Current",
+    10: "Multi-audio",
+    11: "Sink Pulse",
+    12: "Lorentz waves",
 }
 
 OPENSCOPE_CONFIG_LANGUAGES = {
@@ -106,6 +130,41 @@ RECOVERED_FIELDS = [
         "size": 1,
         "confidence": "partial",
         "description": "restored to ms[0xF39]; older notes disagree on exact runtime meaning",
+    },
+    {
+        "name": "generator_output",
+        "offset": OFFSET_GENERATOR_OUTPUT,
+        "size": 1,
+        "confidence": "high",
+        "description": "restored to ms[0xE58] at 0x0802CE2C; read as 1 on a unit switched off with the output on",
+    },
+    {
+        "name": "generator_waveform",
+        "offset": OFFSET_GENERATOR_WAVEFORM,
+        "size": 1,
+        "confidence": "high",
+        "description": "restored to ms[0xE59] at 0x0802CE30; the entry's position in the generator's menu",
+    },
+    {
+        "name": "generator_duty",
+        "offset": OFFSET_GENERATOR_DUTY,
+        "size": 1,
+        "confidence": "high",
+        "description": "restored to ms[0xE60] at 0x0802CE34; duty cycle in percent",
+    },
+    {
+        "name": "generator_amplitude",
+        "offset": OFFSET_GENERATOR_AMPLITUDE,
+        "size": 1,
+        "confidence": "high",
+        "description": "restored to ms[0xE61] at 0x0802CE38; amplitude in tenths of a volt",
+    },
+    {
+        "name": "generator_frequency",
+        "offset": OFFSET_GENERATOR_FREQUENCY,
+        "size": 4,
+        "confidence": "high",
+        "description": "restored to ms[0xE5C] at 0x0802CE3C; frequency in Hz",
     },
     {
         "name": "language",
@@ -221,6 +280,33 @@ def decode_language(value: int) -> dict[str, object]:
     }
 
 
+def decode_generator(data: bytes) -> dict[str, object]:
+    """The signal generator's saved settings (0x24..0x2B of the page).
+
+    Stock's start-up copies them to the state as they are, with no range
+    check, so nothing is refused here either: a value outside what the
+    menus offer is reported raw, with no name.
+    """
+    output_raw = _u8(data, OFFSET_GENERATOR_OUTPUT)
+    waveform_raw = _u8(data, OFFSET_GENERATOR_WAVEFORM)
+    amplitude_raw = _u8(data, OFFSET_GENERATOR_AMPLITUDE)
+    return {
+        "output": {
+            "raw": output_raw,
+            # 0 and 1 are the two values seen on a unit; anything else is not named.
+            "value": {0: "off", 1: "on"}.get(output_raw),
+        },
+        "waveform": {
+            "raw": waveform_raw,
+            "value": STOCK_GENERATOR_WAVEFORMS.get(waveform_raw),
+        },
+        "duty_percent": _u8(data, OFFSET_GENERATOR_DUTY),
+        "amplitude_tenths": amplitude_raw,
+        "amplitude_volts": amplitude_raw / 10,
+        "frequency_hz": _u32(data, OFFSET_GENERATOR_FREQUENCY),
+    }
+
+
 def parse_stock_settings(data: bytes, *, base_address: int = STOCK_SAVED_CONFIG_ADDRESS) -> dict[str, object]:
     _require_size(data)
     signature = _u8(data, OFFSET_SIGNATURE)
@@ -243,17 +329,25 @@ def parse_stock_settings(data: bytes, *, base_address: int = STOCK_SAVED_CONFIG_
             "coupling": _u8(data, OFFSET_COUPLING),
             "trigger_mode": _u8(data, OFFSET_TRIGGER_MODE),
             "saved_operational_mode": _u8(data, OFFSET_SAVED_OPERATIONAL_MODE),
+            "generator_output": _u8(data, OFFSET_GENERATOR_OUTPUT),
+            "generator_waveform": _u8(data, OFFSET_GENERATOR_WAVEFORM),
+            "generator_duty": _u8(data, OFFSET_GENERATOR_DUTY),
+            "generator_amplitude": _u8(data, OFFSET_GENERATOR_AMPLITUDE),
+            "generator_frequency": _u32(data, OFFSET_GENERATOR_FREQUENCY),
             "language": language_raw,
             "mode_data_word": _u32(data, OFFSET_MODE_DATA),
             "saved_mode_word": saved_mode,
         },
         "startup_mode": infer_startup_mode(signature, saved_mode),
         "language": decode_language(language_raw),
+        "generator": decode_generator(data),
         "evidence": [
             "reverse_engineering/analysis_v120/master_init_phase4.c maps the 0x08006000 restore layout",
             "reverse_engineering/analysis_v120/master_init_phase2.c maps the nonzero saved-mode meter boot tail",
             "reverse_engineering/analysis_v120/mode_selector_writer_map_2026_04_08.md records the 0xF64 restore conflict and best current interpretation",
             "Live dumps on 2026-07-27 confirm stock language byte 0x0800602C: English=0x02, Chinese=0x01, English-back=0x02",
+            "V1.2.0 start-up at 0x0802CE18..0x0802CE3C copies page bytes 0x24..0x2B to the generator's state ms[0xE58..0xE61]",
+            "One V1.2.0 unit, 2026-12-10 and 2026-12-11, read over USB: 0x08006024 was 1 after a power-off with the output on and 0 after one with it off",
         ],
     }
 
@@ -389,6 +483,16 @@ def print_summary(summary: dict[str, object]) -> None:
     print(
         "  inferred startup: "
         f"{startup['mode']} ({startup['confidence']})"
+    )
+    generator = summary["generator"]
+    print(
+        "  generator: "
+        f"output={generator['output']['value'] or 'unknown'} "
+        f"waveform={generator['waveform']['raw']}"
+        f"{' (' + generator['waveform']['value'] + ')' if generator['waveform']['value'] else ''} "
+        f"duty={generator['duty_percent']}% "
+        f"amplitude={generator['amplitude_volts']:.1f} V "
+        f"frequency={generator['frequency_hz']} Hz"
     )
     language = summary["language"]
     print(

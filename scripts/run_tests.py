@@ -59,10 +59,16 @@ SCRIPTS = Path(__file__).resolve().parent
 # not build. See its module docstring.
 SUITES = (
     "test_iap_erase_guard.py",
+    "test_iap_disk_pick.py",
     "test_flash_regions.py",
+    "test_config_persist.py",
     "test_cal_backup.py",
+    "test_cal_page_decode.py",
+    "test_factory_iap_archive.py",
     "test_flash_switcher.py",
     "test_flash_preflight.py",
+    "test_at32_dfuse_write.py",
+    "test_cdc_flash.py",
     "test_bootloader_updater.py",
     "test_bootloader_power_entry.py",
     "test_stock_dispatcher_power_handoff.py",
@@ -72,7 +78,10 @@ SUITES = (
     "test_shell_table.py",
     "test_stock_caplog.py",
     "test_run_tests.py",
+    "test_ramfunc_isolated.py",
     "test_firmware_build.py",
+    "test_remote_proto.py",
+    "test_openscope_host.py",
 )
 
 RAN_RE = re.compile(r"^Ran (\d+) test", re.MULTILINE)
@@ -231,7 +240,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"   {DIM}{r.name}{RESET}  {name}{tag}\n      {YELLOW}{reason}{RESET}")
         print(
             f"\n   {DIM}Most are fixed by building first (make -C firmware/bootloader, etc.)\n"
-            f"   and providing archive/2C53T Firmware V1.2.0/.{RESET}"
+            f"   and providing archive/2C53T Firmware V1.2.0/.\n"
+            f"   Full list: CONTRIBUTING.md, \"Running the tests\".{RESET}"
         )
 
     if failed:

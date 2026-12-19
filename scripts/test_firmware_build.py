@@ -99,6 +99,43 @@ class BuildSpec:
     check_vector_table: bool = True
 
 
+# ---------------------------------------------------------------------------
+# Zero-wait flash window (EXP-95)
+# ---------------------------------------------------------------------------
+
+ZERO_WAIT_END = 0x08020000
+
+# Functions that run per pixel, per frame or at interrupt rate, and must link
+# inside the zero-wait window. All exist in the plain guest build.
+HOT_FUNCTIONS = (
+    "font_draw_char",          # every text pixel (font.o)
+    "lcd_blit_rect",           # lcd.o: blits, fills and windows
+    "lcd_fill_rect",
+    "lcd_set_window",
+    "TMR3_GLOBAL_IRQHandler",  # button scan, 500 Hz (button_scan.o)
+    "scope_render",            # the display task's per-frame loop (main.o)
+    "scope_strip_draw_row",    # measurement strip (scope_strip.o)
+    "flashbench_read",         # the instrument itself must not fetch slow
+)
+
+
+def hot_code_violations(table: dict[str, int]) -> list[str]:
+    """Lines describing each HOT_FUNCTIONS entry that is missing from the
+    symbol table or links at or above ZERO_WAIT_END. Also checks `_efast`."""
+    bad = []
+    for name in HOT_FUNCTIONS:
+        addr = table.get(name)
+        if addr is None:
+            bad.append(f"{name}: missing from the image (renamed? update HOT_FUNCTIONS)")
+        elif (addr & ~1) >= ZERO_WAIT_END:
+            bad.append(f"{name}: links at {addr & ~1:#010x}, past the zero-wait window "
+                       f"({ZERO_WAIT_END:#010x})")
+    efast = table.get("_efast")
+    if efast is not None and efast > ZERO_WAIT_END:
+        bad.append(f"_efast: {efast:#010x}, .fast outgrew the window")
+    return bad
+
+
 @dataclass
 class BuildResult:
     spec: BuildSpec
@@ -340,6 +377,41 @@ class FirmwareBuildTests(unittest.TestCase):
     def test_bootloader_builds(self) -> None:
         """`make -C firmware/bootloader` -- the permanent 16 KB HID IAP bootloader."""
         self._assert_builds("bootloader")
+
+    def test_hot_code_in_zero_wait_window(self) -> None:
+        """Hot functions link below 0x08020000 in the guest image (EXP-95).
+
+        Flash past 0x08020000 reads at 100-150 cycles a word against <=5
+        below it (`ui flashbench`, unit #1), and identical display code ran
+        25% slower in one build than another purely by where it linked. The
+        guest linker script pins the hot objects in `.fast`; this names the
+        functions, so a hot object dropped from `.fast`, or a hot function
+        moved to a new file, shows up here rather than as a slower screen.
+        """
+        result = self._assert_builds("guest")
+        elf = result.spec.cwd / result.spec.build_dir / "firmware.elf"
+        out = subprocess.run(["arm-none-eabi-nm", str(elf)], capture_output=True,
+                             text=True, check=True).stdout
+        table = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                table[parts[2]] = int(parts[0], 16)
+        bad = hot_code_violations(table)
+        self.assertEqual(bad, [], "\n" + "\n".join(bad) + "\nAdd the object to `.fast` in "
+                         "firmware/ld/at32f403a_guest.ld (see EXP-95).")
+
+    def test_hot_code_check_catches_a_slow_function(self) -> None:
+        """Negative control: the checker reports a hot function above the
+        boundary, and a missing one, rather than passing them."""
+        table = {name: 0x08008000 for name in HOT_FUNCTIONS}
+        self.assertEqual(hot_code_violations(table), [])
+        table["font_draw_char"] = 0x080307D4       # where EXP-95 found it
+        del table["lcd_blit_rect"]
+        bad = hot_code_violations(table)
+        self.assertEqual(len(bad), 2, bad)
+        self.assertTrue(any("font_draw_char" in b and "0x080307d4" in b for b in bad), bad)
+        self.assertTrue(any("lcd_blit_rect" in b and "missing" in b for b in bad), bad)
 
     def test_no_new_compiler_warnings(self) -> None:
         """Ratchet: every warning must already be in WARNING_BASELINE.

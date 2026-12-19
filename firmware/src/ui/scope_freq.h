@@ -65,6 +65,30 @@
  * particular record cannot support a frequency, and the caller should hold the
  * previous reading or print nothing.
  *
+ * TOO FEW SAMPLES PER PERIOD (issue #120, 2026-12-16)
+ * ---------------------------------------------------
+ * A 1 kHz square sampled at 1,250 S/s read a steady, sharp 250 Hz: the
+ * fundamental itself had folded (1,250 - 1,000), and so had every harmonic,
+ * onto the comb of a 250 Hz square. Those samples are IDENTICAL to a real
+ * 250 Hz square's; no test on one record can tell them apart. At 2,495 S/s
+ * the same square read 499 Hz (its folded 3rd harmonic), then 998, then
+ * refused.
+ *
+ * What a record can be held to is a bound, like MIN_BIN: below
+ * SCOPE_FREQ_MIN_SPP samples per period the 3rd harmonic of the reading lies
+ * at or past Nyquist, so for any waveform that is not a pure sine the record
+ * cannot separate a fundamental from a fold, and both of the readings above
+ * sit there (5.0 samples per period). Refused as SCOPE_FREQ_WHY_FS_LOW so
+ * the UI can say "fs low": a faster timebase gives the answer. The cost is
+ * real and accepted: a clean sine between fs/6 and fs/2, which this module
+ * used to read (to 4.2 samples per period on the held-out set), now refuses
+ * too. Purity cannot be judged instead: the bench sines at bin 246 carry
+ * 4-9% of their power outside the fundamental, as much as a rounded square.
+ *
+ * Not caught: a fundamental that folds to a LOW frequency (1,000 Hz at
+ * 1,100 S/s reads near 100 Hz with plenty of samples per period). Only a
+ * second timebase can expose that.
+ *
  * WHY NOT CMSIS-DSP
  * -----------------
  * arm_rfft_fast_f32 is linked into every build and would be faster. This module
@@ -94,11 +118,26 @@
  * rather than measuring a tone. A bound from the window, not from a fit. */
 #define SCOPE_FREQ_MIN_BIN      4.0f
 
+/* Fewer samples per period than this and the reading's 3rd harmonic is at or
+ * past Nyquist (3 * 2 = 6): see "TOO FEW SAMPLES PER PERIOD" above. A bound
+ * from the sampling theorem, not from a fit. */
+#define SCOPE_FREQ_MIN_SPP      6.0f
+
+/* Why a record was refused (scope_freq_t.why). */
+typedef enum {
+    SCOPE_FREQ_WHY_OK = 0,      /* answered */
+    SCOPE_FREQ_WHY_NO_PEAK,     /* bad arguments, no rate, flat, or no usable peak */
+    SCOPE_FREQ_WHY_TORN,        /* not sharp: power smeared off the harmonic comb */
+    SCOPE_FREQ_WHY_LOW_BIN,     /* peak below SCOPE_FREQ_MIN_BIN: too close to DC */
+    SCOPE_FREQ_WHY_FS_LOW,      /* fewer than SCOPE_FREQ_MIN_SPP samples per period */
+} scope_freq_why_t;
+
 typedef struct {
     float    hz;         /* 0.0f when the module declines                    */
     float    bin;        /* interpolated peak, in full-record bins           */
     float    sharpness;  /* 0..1, power in peak +/- 1 over total (ex-DC)     */
     uint16_t window;     /* samples actually used: the full n, or n/2        */
+    uint8_t  why;        /* scope_freq_why_t: OK, or the reason it declined  */
 } scope_freq_t;
 
 /*

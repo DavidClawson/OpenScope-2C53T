@@ -15,6 +15,11 @@
 #include "font.h"
 #include "theme.h"
 #include "scope_state.h"
+#include "scope_geom.h"
+#include "scope_layout.h"
+#include "scope_strip.h"
+#include "softkey.h"
+#include "avg_sample.h"
 #include "scope_measure.h"
 #include "scope_cal.h"
 #include "scope_timebase.h"
@@ -25,7 +30,11 @@
 #include "persistence.h"
 #include "fpga.h"
 #include "FreeRTOS.h"   /* pvPortMalloc — the X-Y snapshot buffers */
+#include "task.h"       /* xTaskGetTickCount — the out-of-scope popup overlay */
 #include "scope_trigger.h"
+#include "trig_edge.h"
+#include "trig_pos.h"
+#include "scope_mask.h"
 #ifdef FEATURE_FFT
 #include "fft_live.h"
 #include "fft_test_signals.h"
@@ -33,41 +42,29 @@
 #include "at32f403a_407.h"  /* GPIO port reads in the debug overlay */
 #include <stdio.h>
 #include <math.h>
+#include "drawstat.h"
 #include <string.h>
 
 /* ═══════════════════════════════════════════════════════════════════
  * Layout constants
  * ═══════════════════════════════════════════════════════════════════ */
 
-#define SCOPE_TOP       18      /* Below status bar */
-#define SCOPE_BOT       (LCD_HEIGHT - 16)  /* Above info bar */
-#define SCOPE_H         (SCOPE_BOT - SCOPE_TOP)
+#define SCOPE_TOP       SCOPE_PLOT_TOP     /* below the status bar (scope_geom.h) */
+#define SCOPE_BOT       SCOPE_PLOT_BOT     /* above the measurement strip */
+#define SCOPE_H         SCOPE_PLOT_H       /* 168 or 216 px = 8 x 21 or 27 px */
 #define SCOPE_MID_Y     (SCOPE_TOP + SCOPE_H / 2)
 #ifdef SCOPE_DEBUG_OVERLAY
-#define SCOPE_DBG_Y     (LCD_HEIGHT - 60)  /* top of the debug strip */
+#define SCOPE_DBG_Y     (SCOPE_BOT - 44)   /* top of the debug strip */
 #endif
 
-/* Measurement badge layout */
-#define BADGE_W         76
-#define BADGE_H         14
-#define BADGE_PAD       2
-/* Badge rows.
- *
- * BENCH 2026-08-14: with SCOPE_DEBUG_OVERLAY the badges were INVISIBLE, and had
- * been in every build — `-DSCOPE_DEBUG_OVERLAY` is unconditional in the
- * Makefile's C_DEFS, so there was no configuration in which they showed. The
- * overlay's four lines start at SCOPE_DBG_Y (=180) and run to ~219, painting
- * straight over rows that sat at 193 and 208.
- *
- * Debug builds therefore stack the badges ABOVE the debug strip. That costs
- * waveform height, which is the right trade: an overlay build is a bench build,
- * and a measurement you cannot see is worth less than the pixels it hides. */
+/* The live band (the compositor's per-column repaint) ends at the plot's
+ * bottom edge: since slice 2 of the softkey UI (2026-12-16) the measurements
+ * live in a strip BELOW the plot (scope_strip.h), so nothing fixed sits
+ * inside the band any more. Debug builds stop it above their debug lines. */
 #ifdef SCOPE_DEBUG_OVERLAY
-#define BADGE_ROW_Y     (SCOPE_DBG_Y - BADGE_H - 2)
-#define BADGE_ROW2_Y    (BADGE_ROW_Y - BADGE_H - 1)
+#define LIVE_BAND_BOT   SCOPE_DBG_Y
 #else
-#define BADGE_ROW_Y     (SCOPE_BOT - BADGE_H - 2)
-#define BADGE_ROW2_Y    (BADGE_ROW_Y - BADGE_H - 1)
+#define LIVE_BAND_BOT   SCOPE_VIS_BOT      /* above the bar when it covers the plot */
 #endif
 
 /*
@@ -99,6 +96,17 @@ static bool popup_painted = false;
 
 #define POPUP_DURATION 10  /* ~500ms at 20fps */
 
+/* Popups outside the scope (2026-10-06, softkey UI P0; findings F15, F20).
+ * The scope's popup is counted in scope frames, and only the scope renderer
+ * counted them -- so a popup raised in the meter, siggen or settings never
+ * appeared there, and turned up stale on the next scope visit. Outside the
+ * scope it is now a tick-timed overlay the display task services, sized to
+ * its text instead of a fixed 200 px box. */
+#define POPUP_OVERLAY_MS 1200u
+static bool     ov_pending;
+static bool     ov_drawn;
+static uint32_t ov_until;
+
 void scope_show_popup(const char *text)
 {
     int i = 0;
@@ -107,8 +115,58 @@ void scope_show_popup(const char *text)
         i++;
     }
     popup_text[i] = '\0';
-    popup_frames = POPUP_DURATION;
-    popup_painted = false;
+    if (current_mode == MODE_OSCILLOSCOPE) {
+        popup_frames = POPUP_DURATION;
+        popup_painted = false;
+    } else {
+        popup_frames = 0;
+        ov_pending = true;
+        ov_drawn = false;
+        ov_until = xTaskGetTickCount() + pdMS_TO_TICKS(POPUP_OVERLAY_MS);
+    }
+}
+
+static void draw_overlay_box(void)
+{
+    const theme_t *th = theme_get();
+    const font_t *f = &font_large;
+    uint16_t tw = font_string_width(popup_text, f);
+    if (tw > LCD_WIDTH - 28) { f = &font_medium; tw = font_string_width(popup_text, f); }
+    uint16_t w = tw + 24;
+    if (w > LCD_WIDTH - 4) w = LCD_WIDTH - 4;
+    uint16_t h = (uint16_t)(f->height + 12);
+    uint16_t x = (uint16_t)((LCD_WIDTH - w) / 2);
+    uint16_t y = (uint16_t)((LCD_HEIGHT - h) / 2);
+    lcd_fill_rect(x, y, w, 1, th->highlight);
+    lcd_fill_rect(x, y + h - 1, w, 1, th->highlight);
+    lcd_fill_rect(x, y + 1, 1, h - 2, th->highlight);
+    lcd_fill_rect(x + w - 1, y + 1, 1, h - 2, th->highlight);
+    lcd_fill_rect(x + 1, y + 1, w - 2, 5, th->background);
+    font_draw_string_box(x + 1, y + 6, w - 2, popup_text, th->text_primary,
+                         th->background, f, FONT_ALIGN_CENTER);
+    lcd_fill_rect(x + 1, y + 6 + f->height, w - 2, (uint16_t)(h - 7 - f->height), th->background);
+}
+
+int ui_popup_overlay_service(bool screen_repainted)
+{
+    if (!ov_pending) return 0;
+    if ((int32_t)(xTaskGetTickCount() - ov_until) >= 0) {
+        ov_pending = false;
+        ov_drawn = false;
+        return 2;                       /* expired: caller repaints the screen */
+    }
+    if (!ov_drawn || screen_repainted) {
+        draw_overlay_box();
+        ov_drawn = true;
+        return 1;
+    }
+    return 0;
+}
+
+void ui_popup_overlay_cancel(void)
+{
+    ov_pending = false;
+    ov_drawn = false;
 }
 
 bool scope_popup_active(void)
@@ -131,7 +189,7 @@ void draw_scope_grid(void)
             lcd_set_pixel(x, y, th->grid);
     }
     /* Horizontal grid lines (dotted) */
-    for (y = SCOPE_TOP; y < SCOPE_BOT; y += 26) {
+    for (y = SCOPE_TOP; y < SCOPE_BOT; y += SCOPE_GRID_PX) {
         for (x = 0; x < LCD_WIDTH; x += 2)
             lcd_set_pixel(x, y, th->grid);
     }
@@ -235,38 +293,6 @@ static void draw_ground_markers(const scope_state_t *ss, const theme_t *th)
 }
 
 /* ═══════════════════════════════════════════════════════════════════
- * Trigger status badge
- * ═══════════════════════════════════════════════════════════════════ */
-
-static void draw_trigger_status(const scope_state_t *ss, const theme_t *th)
-{
-    const char *label;
-    uint16_t color;
-
-    if (!ss->running) {
-        label = "STOP";
-        color = th->warning;
-    } else if (ss->trigger.mode == TRIG_AUTO) {
-        label = "Auto";
-        color = th->success;
-    } else if (ss->trigger.mode == TRIG_SINGLE) {
-        label = "Ready";
-        color = th->highlight;
-    } else {
-        label = "Trig'd";
-        color = th->success;
-    }
-
-    /* Draw badge at top-right of waveform area */
-    uint16_t bw = 44;
-    uint16_t bx = LCD_WIDTH - bw - 2;
-    uint16_t by = SCOPE_TOP + 2;
-    lcd_fill_rect(bx, by, bw, 14, th->background);
-    font_draw_string_right(LCD_WIDTH - 4, by + 1, label,
-                           color, th->background, &font_small);
-}
-
-/* ═══════════════════════════════════════════════════════════════════
  * Run/Stop indicator
  * ═══════════════════════════════════════════════════════════════════ */
 
@@ -283,24 +309,9 @@ static void draw_run_stop(const scope_state_t *ss, const theme_t *th)
 }
 
 /* ═══════════════════════════════════════════════════════════════════
- * Measurement badges
+ * Measurement strip (below the plot; scope_strip.c formats and draws it)
  * ═══════════════════════════════════════════════════════════════════ */
 
-static void draw_one_badge(uint16_t x, uint16_t y, const char *label,
-                           const char *value, uint16_t color, const theme_t *th)
-{
-    /* Semi-transparent background (just use dim background) */
-    lcd_fill_rect(x, y, BADGE_W, BADGE_H, th->background);
-
-    /* Label in dim color, value in bright channel color */
-    font_draw_string(x + BADGE_PAD, y + 1, label,
-                     th->text_secondary, th->background, &font_small);
-    font_draw_string_right(x + BADGE_W - BADGE_PAD, y + 1, value,
-                           color, th->background, &font_small);
-}
-
-/* Shown wherever the instrument cannot measure the quantity today. */
-#define MEAS_NA  "--"
 
 /*
  * Measure one channel's live capture record.
@@ -328,80 +339,13 @@ static bool measure_live_channel(const volatile uint8_t *buf,
     for (int attempt = 0; attempt < 3; attempt++) {
         uint32_t g0 = fpga_acq_frame_generation();
         scope_measure_record((const uint8_t *)buf, FPGA_ADC_BUF_SIZE, m);
+        scope_measure_refine((const uint8_t *)buf, (const int8_t *)fpga_acq_frac(buf), FPGA_ADC_BUF_SIZE, m);
         if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
             break;
     }
     return m->valid;
 }
 
-/* No float formatting: the firmware links newlib-nano without
- * -u _printf_float, so "%f" prints nothing. Tenths are assembled by hand
- * here, and in scope_cursor.c for the cursor readout. */
-static void fmt_counts(char *b, size_t n, unsigned v)
-{
-    snprintf(b, n, "%ucnt", v);
-}
-
-static void fmt_tenths(char *b, size_t n, float v, const char *unit)
-{
-    if (v < 0.0f) v = 0.0f;
-    unsigned t = (unsigned)(v * 10.0f + 0.5f);
-    snprintf(b, n, "%u.%u%s", t / 10u, t % 10u, unit);
-}
-
-/*
- * Frequency with automatic Hz/kHz/MHz ranging, integer math only.
- * Same constraint as fmt_volts: newlib-nano's "%f" prints nothing.
- */
-__attribute__((unused))
-static void fmt_hz(char *b, size_t n, float hz)
-{
-    if (hz < 0.0f) hz = 0.0f;
-    if (hz < 1000.0f) {
-        const unsigned tenths = (unsigned)(hz * 10.0f + 0.5f);
-        snprintf(b, n, "%u.%uHz", tenths / 10u, tenths % 10u);
-    } else if (hz < 1000000.0f) {
-        const unsigned hundredths = (unsigned)(hz / 10.0f + 0.5f);
-        snprintf(b, n, "%u.%02ukHz", hundredths / 100u, hundredths % 100u);
-    } else {
-        const unsigned hundredths = (unsigned)(hz / 10000.0f + 0.5f);
-        snprintf(b, n, "%u.%02uMHz", hundredths / 100u, hundredths % 100u);
-    }
-}
-
-/*
- * A duration in seconds, ranged us/ms/s. Integer math, as above.
- */
-static void fmt_seconds(char *b, size_t n, float s)
-{
-    if (s < 0.0f) s = 0.0f;
-    if (s < 1e-3f) {
-        snprintf(b, n, "%uus", (unsigned)(s * 1e6f + 0.5f));
-    } else if (s < 1.0f) {
-        const unsigned hundredths_ms = (unsigned)(s * 1e5f + 0.5f);
-        snprintf(b, n, "%u.%02ums", hundredths_ms / 100u, hundredths_ms % 100u);
-    } else {
-        const unsigned hundredths = (unsigned)(s * 100.0f + 0.5f);
-        snprintf(b, n, "%u.%02us", hundredths / 100u, hundredths % 100u);
-    }
-}
-
-/*
- * Format a voltage with automatic mV/V ranging, integer math only (same
- * reason as fmt_tenths: newlib-nano's "%f" prints nothing). Sub-volt values
- * read as whole millivolts ("154mV"); at/above 1 V, two decimals ("1.66V").
- * Rounding is done once, in millivolts, so 0.9995 V shows "1.00V" rather than
- * the nonsense "1000mV".
- */
-static void fmt_volts(char *b, size_t n, float v)
-{
-    if (v < 0.0f) v = 0.0f;
-    unsigned mv = (unsigned)(v * 1000.0f + 0.5f);   /* millivolts, rounded */
-    if (mv < 1000u)
-        snprintf(b, n, "%umV", mv);
-    else
-        snprintf(b, n, "%u.%02uV", mv / 1000u, (mv % 1000u) / 10u);
-}
 
 /*
  * Vertical calibration now lives in scope_cal.c, per CHANNEL as well as per
@@ -418,13 +362,21 @@ static void fmt_volts(char *b, size_t n, float v)
  *
  * The compile-time check below is what keeps the volts/div label honest.
  * SCOPE_CAL_COUNTS_PER_DIV is a claim about THIS renderer's geometry — the
- * 26-pixel grid pitch against a 206-pixel plot showing 256 counts. If either
- * changes, the label silently starts meaning something else, so make that a
- * build failure instead.
+ * grid pitch against a plot showing 256 counts (21 px of 168 since the
+ * measurement strip, 2026-12-16; 24 of 192 with the softkey bar alone; 26 of
+ * 206 before). If either changes, the label silently
+ * starts meaning something else, so make that a build failure instead.
  */
-_Static_assert((26 * 256 + SCOPE_H / 2) / SCOPE_H == (int)SCOPE_CAL_COUNTS_PER_DIV,
-               "grid pitch no longer matches SCOPE_CAL_COUNTS_PER_DIV — "
-               "the volts/div labels in the status bar would be wrong");
+#define PLOT_H_OK(h) ((h) % SCOPE_GRID_DIVS == 0 && \
+                      ((h) / SCOPE_GRID_DIVS * 256 + (h) / 2) / (h) == (int)SCOPE_CAL_COUNTS_PER_DIV)
+_Static_assert(PLOT_H_OK(SCOPE_PLOT_BOT_SHORT - SCOPE_PLOT_TOP) && PLOT_H_OK(SCOPE_PLOT_H_MAX),
+               "the grid must divide the plot exactly, and its pitch match "
+               "SCOPE_CAL_COUNTS_PER_DIV — or the volts/div labels are wrong");
+_Static_assert(SCOPE_PLOT_BOT_TALL <= LCD_HEIGHT, "the tall plot must fit the screen");
+_Static_assert(SCOPE_PLOT_BOT_SHORT + SCOPE_STRIP_H == SOFTKEY_BAR_Y,
+               "the plot and the measurement strip must end where the softkey bar starts");
+_Static_assert(PERSIST_HEIGHT == SCOPE_PLOT_H_MAX,
+               "persistence rows must cover the tallest plot and no more");
 
 /* The cal table is indexed by the frontend range index, so its length and
  * the UI's range count are the same quantity counted twice. */
@@ -448,211 +400,202 @@ _Static_assert(SCOPE_CURSOR_SAMPLES_PER_PIXEL == 1.0f,
                "cursor dt and 1/dt would be wrong");
 
 /*
- * Measurement badges.
- *
- * Until 2026-08-13 this function printed the string literals "1.00kHz",
- * "707mV", "50.0%" and "1.00ms" — four numbers that had never touched an
- * ADC sample, on a screen a user reads as measurements. They are gone.
- *
- * What is printed now is measured from the live record, in the units this
- * instrument can actually defend (see scope_measure.h):
- *
- *   Vpp / Vrms   VOLTS wherever scope_cal.c has a bench-measured
- *                volts-per-count for that CHANNEL on that range: ranges 4-9,
- *                with 5/6/7 cross-validated three ways and 4/8/9 provisional.
- *                Ranges 0-3 rail on both channels and have no gain at all, so
- *                they still show honest ADC COUNTS ("Ncnt") rather than a
- *                plausible-but-invented voltage.
- *   Duty         a pure ratio; invariant under any affine counts->volts
- *                mapping, so it is already correct and stays correct once
- *                calibration lands. Asserted in tests/test_scope_measure.c.
- *   Freq         Hz from the SPECTRAL estimator (scope_freq.c) on measured
- *                timebase codes; declines rather than guess, with a short
- *                hold (see below). "--" on unmeasured codes.
- *   Per          SECONDS as 1/Freq while the spectral estimate stands;
- *                otherwise SAMPLES between mid-level crossings, never
- *                converted, because that crossing period is 5-50% out
- *                (EXP-13) and a bad number in real units reads as true.
- *
- * The wiring is Vpp = pp * k, Vrms = ac_rms * k, with k from
- * scope_cal_volts_per_count(ch, vdiv_idx), k == 0 meaning "show counts";
- * Hz needs the measured rate table in scope_timebase.c (EXP-17/18) and the
- * reg-0x01 code actually in force. `fpga scope measure` prints these same
- * quantities raw for the bench, from the same sources, so what EXP-19
- * validates is what the screen shows.
+ * Mask readout: the right half of the strip's CH2 row while a mask exists.
+ * Below the plot, so the compositor never paints over it, and refreshed on
+ * its own epoch from main.c (scope_ui_mask_slot_refresh) -- a pass/fail
+ * counter must never sit stale waiting for a full repaint. A SKIP is shown
+ * as such: a frozen PASS count over records that are no longer being judged
+ * would be the project's signature stable-plausible-wrong number.
  */
-static void draw_measurement_badges(const scope_state_t *ss, const theme_t *th)
+#define MASK_SLOT_X ((uint16_t)(SCOPE_STRIP_CELL_X0 + 2u * SCOPE_STRIP_CELL_W))
+#define MASK_SLOT_Y ((uint16_t)(SCOPE_STRIP_Y + SCOPE_STRIP_ROW_H))
+#define MASK_SLOT_W ((uint16_t)(LCD_WIDTH - MASK_SLOT_X))
+
+static const char *mask_skip_short(mask_pf_reason_t r)
 {
-    char buf[16];
-    scope_measure_t m1, m2;
+    switch (r) {
+    case MASK_PF_R_STALE:       return "stale";
+    case MASK_PF_R_UNTRIGGERED: return "free-run";
+    case MASK_PF_R_NOT_ORDERED: return "no seam";
+    case MASK_PF_R_NO_ANCHOR:   return "no trig";
+    case MASK_PF_R_SETTINGS:    return "settings";
+    case MASK_PF_R_SPAN:        return "span";
+    case MASK_PF_R_CLIPPED:     return "clipped";
+    default:                    return "?";
+    }
+}
 
-    const bool have1 = ss->ch1.enabled &&
-                       measure_live_channel(fpga_get_ch1_buf(), &m1);
-    const bool have2 = ss->ch2.enabled &&
-                       measure_live_channel(fpga_get_ch2_buf(), &m2);
-    const uint16_t na = th->text_secondary;   /* dim: nothing to report */
+static void draw_mask_slot(const theme_t *th)
+{
+    scope_mask_summary_t m;
+    scope_mask_summary(&m);
+    char b[32];
+    uint16_t c = th->text_secondary;
+    const uint16_t x = MASK_SLOT_X, y = MASK_SLOT_Y;
 
-    /* ── Row 1 — CH1 ─────────────────────────────────────────────── */
-    uint16_t x = 2;
-    uint16_t y1 = BADGE_ROW_Y;
+    if (m.state == MASK_PF_TEACHING) {
+        if (m.teach_last_reject != MASK_PF_R_OK)
+            snprintf(b, sizeof(b), "MASK teach %u/%u %s", (unsigned)m.teach_got,
+                     (unsigned)m.teach_target, mask_skip_short(m.teach_last_reject));
+        else
+            snprintf(b, sizeof(b), "MASK teach %u/%u", (unsigned)m.teach_got,
+                     (unsigned)m.teach_target);
+        c = th->highlight;
+    } else if (m.hold) {
+        snprintf(b, sizeof(b), "FAIL %lu/%lu HOLD-OK", (unsigned long)m.failed,
+                 (unsigned long)m.tested);
+        c = th->warning;
+    } else if (m.last.verdict == MASK_PF_V_SKIP) {
+        snprintf(b, sizeof(b), "MASK skip: %s", mask_skip_short(m.last.reason));
+        c = th->highlight;
+    } else if (m.tested == 0u) {
+        snprintf(b, sizeof(b), "MASK ready");
+        c = th->success;
+    } else {
+        snprintf(b, sizeof(b), "P%lu F%lu", (unsigned long)m.passed,
+                 (unsigned long)m.failed);
+        c = (m.last.verdict == MASK_PF_V_FAIL) ? th->warning : th->success;
+    }
+    font_draw_string_box(x, y, MASK_SLOT_W, b, c, th->background, &font_small, FONT_ALIGN_LEFT);
+}
 
-    /*
-     * Freq — spectral, not edge-counted, and it declines rather than guess.
-     *
-     * History, because it is the whole justification for the shape of this:
-     * Freq = fs / period_samples was wired up on 2026-08-18 and removed the
-     * same evening, measuring +1.6% to +112% against a known drive (EXP-13).
-     * The sample rate was never the problem; the rising-crossing period
-     * estimator found spurious crossings.
-     *
-     * EXP-16 then showed it was not the estimator either. Edge counting,
-     * autocorrelation and a spectral peak all failed on the SAME bench records
-     * and all succeeded on the same others: roughly a fifth to a half of
-     * capture records are TORN, with their spectral energy smeared over ~6
-     * bins. One record scored 0.380 coherence whole and 0.999 over its last
-     * half. Tearing does not track signal amplitude, so it cannot be screened
-     * out in advance — it has to be detected per record, which is exactly what
-     * scope_freq does. Against 72 bench captures it answers 54% of the time,
-     * is within 3.4% when it does, and is never wrong.
-     *
-     * The reading is HELD across a short run of refusals so the badge does not
-     * strobe at the tearing rate; after FREQ_HOLD_FRAMES consecutive refusals
-     * it blanks, because a stale number with no expiry is just a wrong number
-     * that used to be right.
-     */
-    static float    freq_hz;
-    static uint16_t freq_stale;
-    {
-        /* timebase_idx IS the reg-0x01 code — fpga_stock_timebase_byte()
-         * returns it unchanged, and status_bar.c reads it the same way. */
-        const float fs = scope_timebase_sample_rate(ss->timebase_idx);
-        scope_freq_t fr;
+/*
+ * The measurement strip.
+ *
+ * Until 2026-08-13 the badges here printed the string literals "1.00kHz",
+ * "707mV", "50.0%" and "1.00ms" -- four numbers that had never touched an
+ * ADC sample. What is shown now is measured from the live record, in the
+ * units this instrument can defend (scope_measure.h, scope_strip.h):
+ *
+ *   amplitudes  VOLTS wherever scope_cal.c has a bench-measured volts per
+ *               count for that CHANNEL on that range; honest ADC counts
+ *               ("Ncnt") where it has none; "clip" from a record on a rail.
+ *   Freq        Hz from the SPECTRAL estimator (scope_freq.c) on measured
+ *               timebase codes; it declines rather than guess, with a short
+ *               hold (below). "--" on unmeasured codes.
+ *   Per         1/Freq while that estimate stands, else SAMPLES between
+ *               mid-level crossings, never converted (EXP-13).
+ *   Rise/Fall   10-90% in samples, times the measured sample interval.
+ *
+ * Since slice 2 of the softkey UI (2026-12-16) both channels get the full
+ * set, in a strip below the plot (U03: CH2's trace used to run under two
+ * rows of badges), refreshed on every new capture at most ~4 Hz from the
+ * display task (main.c; F18: the badges changed only on a button press).
+ */
 
-        /* The acquisition buffer is `volatile` because the acq task fills it;
-         * the estimator only reads, and its coherence gate refuses torn
-         * records anyway — so an MCU-side tear was never able to produce a
-         * WRONG number here, only a refusal. The generation retry (P0.2)
-         * recovers those refusals: a commit landing mid-estimate re-runs the
+/* Freq hold, per channel. History, because it is the whole justification:
+ * Freq = fs / period_samples measured +1.6% to +112% against a known drive
+ * (EXP-13). EXP-16 showed that a fifth to a half of capture records are
+ * TORN, with their spectral energy smeared over ~6 bins, and that this
+ * cannot be screened out in advance -- it has to be detected per record,
+ * which scope_freq does: against 72 bench captures it answers 54% of the
+ * time, is within 3.4% when it does, and is never wrong. The reading is
+ * HELD across a short run of refusals so the cell does not strobe at the
+ * tearing rate; after FREQ_HOLD_FRAMES refusals it blanks, because a stale
+ * number with no expiry is a wrong number that used to be right. */
+static float    g_freq_hz[2];
+static uint16_t g_freq_stale[2];
+static bool     g_freq_fs_low[2];
+
+/* An FS_LOW refusal (#120) is not held: it is not a torn record between
+ * good ones but a reading the estimator says may be a fold, and holding the
+ * last number would show exactly that. It blanks at once and sets
+ * `*fs_low`, which the cell shows as "fs low". */
+static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, float fs,
+                        bool *fs_low)
+{
+    _Static_assert(FPGA_ADC_BUF_SIZE == SCOPE_FREQ_MAX_N,
+                   "estimator window must match the capture buffer");
+    bool fe = false;
+    scope_freq_t fr = { 0 };
+    if (have && fs > 0.0f) {
+        /* Generation retry (P0.2): a commit landing mid-estimate re-runs the
          * estimate on the settled frame instead of burning a hold frame. */
-        _Static_assert(FPGA_ADC_BUF_SIZE == SCOPE_FREQ_MAX_N,
-                       "estimator window must match the capture buffer");
-
-        bool fe = false;
-        if (have1) {
-            for (int attempt = 0; attempt < 3; attempt++) {
-                uint32_t g0 = fpga_acq_frame_generation();
-                fe = scope_freq_estimate((const uint8_t *)fpga_get_ch1_buf(),
-                                         FPGA_ADC_BUF_SIZE, fs, &fr);
-                if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
-                    break;
-            }
-        }
-        if (fe) {
-            freq_hz = fr.hz;
-            freq_stale = 0u;
-        } else if (freq_stale < FREQ_HOLD_FRAMES) {
-            freq_stale++;
-        } else {
-            freq_hz = 0.0f;
-        }
-
-        if (freq_hz > 0.0f) {
-            fmt_hz(buf, sizeof(buf), freq_hz);
-            draw_one_badge(x, y1, "Freq", buf, th->ch1, th);
-        } else {
-            draw_one_badge(x, y1, "Freq", MEAS_NA, na, th);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            uint32_t g0 = fpga_acq_frame_generation();
+            fe = scope_freq_estimate((const uint8_t *)buf, FPGA_ADC_BUF_SIZE, fs, &fr);
+            if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
+                break;
         }
     }
-    x += BADGE_W + 2;
-
-    /* Calibrated ranges show volts; all others fall back to ADC counts. */
-    const float k1 = scope_cal_volts_per_count(1u, ss->ch1.vdiv_idx);
-
-    if (have1) {
-        /* pp_robust, not pp: raw max-min is noise-inflated by +4..+10% of
-         * the commanded amplitude (EXP-19) — see scope_measure.h. */
-        if (k1 > 0.0f) fmt_volts(buf, sizeof(buf), (float)m1.pp_robust * k1);
-        else           fmt_counts(buf, sizeof(buf), m1.pp_robust);
-        draw_one_badge(x, y1, "Vpp", buf, th->ch1, th);
+    if (fe) {
+        g_freq_hz[ch] = fr.hz;
+        g_freq_stale[ch] = 0u;
+        g_freq_fs_low[ch] = false;
+    } else if (!have || fs <= 0.0f) {
+        g_freq_hz[ch] = 0.0f;               /* no record or no rate: nothing to hold */
+        g_freq_fs_low[ch] = false;
+    } else if (fr.why == SCOPE_FREQ_WHY_FS_LOW) {
+        g_freq_hz[ch] = 0.0f;
+        g_freq_stale[ch] = FREQ_HOLD_FRAMES;
+        g_freq_fs_low[ch] = true;
+    } else if (g_freq_stale[ch] < FREQ_HOLD_FRAMES) {
+        g_freq_stale[ch]++;
+        g_freq_fs_low[ch] = false;          /* a torn or too-slow record: not fs low */
     } else {
-        draw_one_badge(x, y1, "Vpp", MEAS_NA, na, th);
+        g_freq_hz[ch] = 0.0f;
+        g_freq_fs_low[ch] = false;
     }
-    x += BADGE_W + 2;
+    *fs_low = g_freq_fs_low[ch] && g_freq_hz[ch] <= 0.0f;
+    return g_freq_hz[ch];
+}
 
-    if (have1) {
-        if (k1 > 0.0f) fmt_volts(buf, sizeof(buf), m1.ac_rms * k1);
-        else           fmt_counts(buf, sizeof(buf), (unsigned)(m1.ac_rms + 0.5f));
-        draw_one_badge(x, y1, "Vrms", buf, th->ch1, th);
-    } else {
-        draw_one_badge(x, y1, "Vrms", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
+static void strip_gather(const scope_state_t *ss, uint8_t ch, scope_strip_input_t *in)
+{
+    const channel_state_t *c = ch ? &ss->ch2 : &ss->ch1;
+    const volatile uint8_t *buf = ch ? fpga_get_ch2_buf() : fpga_get_ch1_buf();
+    memset(in, 0, sizeof *in);
+    in->enabled = c->enabled;
+    if (!c->enabled)
+        return;
+    in->peak = fpga_acq_record_peak();
+    in->have = measure_live_channel(buf, &in->m);
+    in->peak = in->peak || fpga_acq_record_peak();   /* either side of the pass */
+    in->k  = scope_cal_volts_per_count((uint8_t)(ch + 1u), c->vdiv_idx);
+    /* timebase_idx IS the reg-0x01 code; status_bar.c reads it the same way. */
+    in->fs = scope_timebase_sample_rate(ss->timebase_idx);
+    in->hz = strip_freq(ch, in->have && !in->peak, buf, in->fs, &in->fs_low);
+}
 
-    if (have1 && m1.level_valid) {
-        fmt_tenths(buf, sizeof(buf), m1.duty_pct, "%");
-        draw_one_badge(x, y1, "Duty", buf, th->ch1, th);
-    } else {
-        /* Flat/near-flat record: the mid-level threshold would be sitting
-         * inside the noise, so a duty figure would be measuring dither. */
-        draw_one_badge(x, y1, "Duty", MEAS_NA, na, th);
-    }
+static void draw_strip(const scope_state_t *ss, const theme_t *th)
+{
+    if (!scope_bars_shown()) return;        /* it comes and goes with the softkey bar */
+    scope_strip_input_t in;
+    const bool mask = (scope_mask_state() != MASK_PF_EMPTY);
+    strip_gather(ss, 0, &in);
+    scope_strip_draw_row(0, &in, SCOPE_STRIP_CELLS, th);
+    strip_gather(ss, 1, &in);
+    scope_strip_draw_row(1, &in, mask ? 2u : SCOPE_STRIP_CELLS, th);
+    if (mask)
+        draw_mask_slot(th);        /* the right half of the CH2 row */
+}
 
-    /* ── Row 2 — period, CH2, and the legend ─────────────────────── */
-    x = 2;
-    uint16_t y2 = BADGE_ROW2_Y;
-
-    if (freq_hz > 0.0f) {
-        /*
-         * SECONDS, derived as 1/Freq from the SPECTRAL estimate above — the
-         * one estimator this project trusts (S3: held-out fixture, never
-         * wrong on 72 bench records). NOT from period_samples: the
-         * mid-level-crossing period is 5-50% out (EXP-13), which is why it
-         * was never dressed in real units. Same hold/expiry as the Freq
-         * badge, so the two can never disagree on the screen.
-         */
-        fmt_seconds(buf, sizeof(buf), 1.0f / freq_hz);
-        draw_one_badge(x, y2, "Per", buf, th->ch1, th);
-    } else if (have1 && m1.period_valid) {
-        /* No trustworthy Hz (unmeasured code, or the estimator declined and
-         * the hold expired): fall back to the crossing count in honest
-         * SAMPLES, never converted (EXP-13). */
-        snprintf(buf, sizeof(buf), "%usmp",
-                 (unsigned)(m1.period_samples + 0.5f));
-        draw_one_badge(x, y2, "Per", buf, th->ch1, th);
-    } else {
-        draw_one_badge(x, y2, "Per", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
-
-    if (have2) {
-        const float k2 = scope_cal_volts_per_count(2u, ss->ch2.vdiv_idx);
-        if (k2 > 0.0f) fmt_volts(buf, sizeof(buf), (float)m2.pp_robust * k2);
-        else           fmt_counts(buf, sizeof(buf), m2.pp_robust);
-        draw_one_badge(x, y2, "CH2pp", buf, th->ch2, th);
-    } else {
-        draw_one_badge(x, y2, "CH2pp", MEAS_NA, na, th);
-    }
-    x += BADGE_W + 2;
-
-    /*
-     * The legend is what makes the "--" and the "cnt" suffix readable
-     * without the source: it says, on the instrument itself, whether the
-     * trace is real and why the missing values are missing.
-     */
-    {
-        const char *note = (have1 || have2) ? "cnt=ADC raw  --=no tb/cal"
-                                            : "DEMO trace - no capture";
-        lcd_fill_rect(x, y2, (uint16_t)(LCD_WIDTH - x), BADGE_H,
-                      th->background);
-        if (font_string_width(note, &font_small) > LCD_WIDTH - x)
-            note = (have1 || have2) ? "--=no tb/cal" : "DEMO trace";
-        font_draw_string(x, y2 + 1, note, na, th->background, &font_small);
-    }
+void scope_ui_mask_slot_refresh(void)
+{
+    if (!scope_bars_shown()) return;
+    if (scope_mask_state() == MASK_PF_EMPTY)
+        draw_strip(scope_state_get(), theme_get());   /* mask just cleared: the CH2 row's cells come back */
+    else
+        draw_mask_slot(theme_get());
 }
 
 /* ═══════════════════════════════════════════════════════════════════
  * Quick-change popup overlay
  * ═══════════════════════════════════════════════════════════════════ */
+
+void draw_fpga_design_notice(void)
+{
+    const theme_t *th = theme_get();
+    const uint16_t x = 20, w = LCD_WIDTH - 40, y = (uint16_t)(SCOPE_TOP + 30), h = 74;
+    lcd_fill_rect(x, y, w, h, th->warning);
+    lcd_fill_rect(x + 1, y + 1, w - 2, h - 2, th->background);
+    font_draw_string_center(LCD_WIDTH / 2, (uint16_t)(y + 8), "Old FPGA design running",
+                            th->warning, th->background, &font_medium);
+    font_draw_string_center(LCD_WIDTH / 2, (uint16_t)(y + 34), "Switch off and unplug USB.",
+                            th->text_primary, th->background, &font_small);
+    font_draw_string_center(LCD_WIDTH / 2, (uint16_t)(y + 52), "When the screen is dark, switch on again.",
+                            th->text_primary, th->background, &font_small);
+}
 
 static void draw_popup_box(const theme_t *th)
 {
@@ -729,22 +672,35 @@ void scope_popup_overlay_tick(void)
 typedef struct {
     bool    on;
     int16_t y_top, y_bot;
-    int     h, span;
-    uint8_t mn;
+    int     h, span, mn;      /* span and mn in 1/256 counts (dsp/avg_sample.h) */
+    const volatile int8_t *fr; /* the drawn samples' fractions, or NULL */
 } autofit_t;
 
+/* mask_ch: the channel this band draws (0/1), or -1. When a finished mask
+ * covers it, the fit also spans the mask's extent, so the bounds drawn over
+ * the trace stay on the glass instead of clamping to the band edge. Every
+ * caller passes the channel it draws -- trace, compositor, trigger marker --
+ * so all three keep agreeing on the scale. */
 static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
-                         int16_t y_top, int16_t y_bot)
+                         int16_t y_top, int16_t y_bot, int8_t mask_ch)
 {
     uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
-    uint8_t mn = 255, mx = 0;
+    const volatile int8_t *fr = fpga_acq_frac(buf);
+    int mn = 255 * 256, mx = 0;
     for (uint16_t x = 0; x < n; x++) {
-        uint8_t sv = buf[x];
+        int sv = avg_fine(buf, fr, x);
         if (sv < mn) mn = sv;
         if (sv > mx) mx = sv;
     }
-    int span = (int)mx - (int)mn;
-    if (span < 8) span = 8;                 /* don't zoom pure noise to full band */
+    uint8_t elo, ehi;
+    if (mask_ch >= 0 && scope_mask_extent((uint8_t)mask_ch, &elo, &ehi)) {
+        if (elo * 256 < mn) mn = elo * 256;
+        if (ehi * 256 > mx) mx = ehi * 256;
+    }
+    /* Don't zoom pure noise to full band; averaging leaves far less of it. */
+    const int span_min = fr ? 2 * 256 : 8 * 256;
+    int span = mx - mn;
+    if (span < span_min) span = span_min;
     int h = (int)(y_bot - y_top) - 3;       /* usable height, small margin */
     if (h < 4) h = 4;
 
@@ -754,14 +710,20 @@ static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
     a->h     = h;
     a->span  = span;
     a->mn    = mn;
+    a->fr    = fr;
+}
+
+static inline int16_t autofit_y_fine(const autofit_t *a, int v)
+{
+    int yy = (int)(a->y_bot - 2) - ((v - a->mn) * a->h) / a->span;
+    if (yy < a->y_top) yy = a->y_top;
+    if (yy >= a->y_bot) yy = a->y_bot - 1;
+    return (int16_t)yy;
 }
 
 static inline int16_t autofit_y(const autofit_t *a, uint8_t v)
 {
-    int yy = (int)(a->y_bot - 2) - ((int)((int)v - a->mn) * a->h) / a->span;
-    if (yy < a->y_top) yy = a->y_top;
-    if (yy >= a->y_bot) yy = a->y_bot - 1;
-    return (int16_t)yy;
+    return autofit_y_fine(a, (int)v * 256);
 }
 
 /*
@@ -812,7 +774,7 @@ static void vband_note(uint8_t slot, uint8_t channel, uint8_t range_idx,
 static float autofit_counts_per_pixel(const autofit_t *a)
 {
     if (!a->on || a->h <= 0) return 0.0f;
-    return (float)a->span / (float)a->h;
+    return (float)a->span / (256.0f * (float)a->h);
 }
 
 /*
@@ -839,7 +801,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
 static int16_t trigger_marker_y(const scope_state_t *ss, const autofit_t *a)
 {
     if (a == NULL || !a->on)
-        return (int16_t)(SCOPE_MID_Y - ss->trigger.level);
+        return (int16_t)(SCOPE_MID_Y - ss->trigger.level * SCOPE_H / SCOPE_LEVEL_SPAN);
     int rec = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
     if (rec < 0)   rec = 0;
     if (rec > 255) rec = 255;
@@ -858,34 +820,137 @@ static int16_t trigger_marker_y_full(const scope_state_t *ss)
     const bool c1 = ss->ch1.enabled, c2 = ss->ch2.enabled;
     const volatile uint8_t *src = src2 ? b2 : b1;
     uint16_t toff = scope_soft_trigger_offset(ss, src);
-    autofit_t a = { false, 0, 0, 0, 8, 0 };
+    autofit_t a = { false, 0, 0, 0, 8 * 256, 0, NULL };
     if (c1 && c2)
         autofit_prep(&a, src + toff, src2 ? (int16_t)(SCOPE_MID_Y + 1) : (int16_t)SCOPE_TOP,
-                                     src2 ? (int16_t)SCOPE_BOT : (int16_t)(SCOPE_MID_Y - 1));
+                                     src2 ? (int16_t)SCOPE_BOT : (int16_t)(SCOPE_MID_Y - 1),
+                     src2 ? 1 : 0);
     else if (src2 ? c2 : c1)
-        autofit_prep(&a, src + toff, SCOPE_TOP, SCOPE_BOT);
+        autofit_prep(&a, src + toff, SCOPE_TOP, SCOPE_BOT, src2 ? 1 : 0);
     return trigger_marker_y(ss, &a);
+}
+
+/*
+ * Mask pass/fail overlay (docs/specs/scope/mask-pass-fail.md).
+ *
+ * The verdict is computed in the acquisition task (scope_mask.c); this only
+ * PAINTS it, per column, from the result already recorded -- no analysis on
+ * the display path. Painted only when the window is on the HARDWARE anchor
+ * (g_trig_anchor == 2: the alignment the mask was taught on) and only for the
+ * frame generation that was actually judged; anything else draws as if there
+ * were no mask, rather than colouring a frame the verdict does not describe.
+ *
+ *   trace   CH1/CH2 trace pixels turn th->warning on columns that were
+ *           outside the mask in that record.
+ *   strip   3 px at the bottom of the live band over the masked span:
+ *           green = passed, red = this column failed, dotted red = the record
+ *           failed elsewhere, dotted amber = refused (SKIP), amber = teaching.
+ */
+static uint8_t  g_trig_anchor = 0;        /* see scope_soft_trigger_offset() */
+static int16_t  g_trig_x_actual = -1;     /* on the glass, or -1 */
+static int32_t  g_trig_x_true = -1;       /* the same without the limits of the glass */
+static int8_t   g_trig_side = 0;          /* trigger off the screen: -1 left, +1 right */
+
+/* Rows [*lo, *hi) below SCOPE_TOP the trigger-position marker takes in column
+ * x: a triangle pointing at the trigger, or at the screen edge it is beyond. */
+static void trig_marker_rows(int x, int *lo, int *hi)
+{
+    *lo = *hi = 0;
+    if (g_trig_side) {
+        const int e = g_trig_side < 0 ? x : LCD_WIDTH - 1 - x;
+        if (e < 4) { *lo = 3 - e; *hi = 4 + e; }
+    } else if (g_trig_x_actual >= 0) {
+        int dx = x - g_trig_x_actual; if (dx < 0) dx = -dx;
+        if (dx < 4) *hi = 4 - dx;
+    }
+}
+static bool     g_mask_ov_on;
+static bool     g_mask_bounds_on;
+static uint32_t g_mask_ov_gen;
+
+static void mask_overlay_begin(void)
+{
+    g_mask_ov_on = (g_trig_anchor == 2u) && g_trig_x_actual >= 0 &&
+                   scope_mask_state() != MASK_PF_EMPTY;
+    /* The bounds depend on the alignment, not on which record was judged,
+     * so they are not gated on the generation: gating them would blink them
+     * off for the frame between a commit and its verdict. */
+    g_mask_bounds_on = g_mask_ov_on && scope_mask_state() == MASK_PF_READY;
+    g_mask_ov_gen = fpga_acq_frame_generation();
+}
+
+/* Mask bounds for screen column x of channel ch, as two y values through the
+ * band's own transform (yfn). Dotted: every other column. */
+#define MASK_BOUND_DOT(x) (((x) & 1u) == 0u)
+
+static inline bool mask_px_fail(int8_t ch, int x)
+{
+    return g_mask_ov_on && ch >= 0 &&
+           scope_mask_column((uint8_t)ch, x, g_trig_x_actual, g_mask_ov_gen) == SCOPE_MASK_COL_FAIL;
+}
+
+/* Strip colour for column x, or 0 for none; *dotted = paint every other px. */
+static uint16_t mask_strip_color(int x, const theme_t *th, bool *dotted)
+{
+    *dotted = false;
+    if (!g_mask_ov_on) return 0;
+    scope_mask_col_t a = scope_mask_column(0, x, g_trig_x_actual, g_mask_ov_gen);
+    scope_mask_col_t b = scope_mask_column(1, x, g_trig_x_actual, g_mask_ov_gen);
+    scope_mask_col_t k = (a > b) ? a : b;        /* enum order = severity */
+    switch (k) {
+    case SCOPE_MASK_COL_PASS:       return th->success;
+    case SCOPE_MASK_COL_FAIL:       return th->warning;
+    case SCOPE_MASK_COL_FAIL_FRAME: *dotted = true; return th->warning;
+    case SCOPE_MASK_COL_SKIP:       *dotted = true; return th->highlight;
+    case SCOPE_MASK_COL_TEACH:      return th->highlight;
+    default:                        return 0;
+    }
+}
+
+#define MASK_STRIP_H 3u
+
+/* Full-path strip (the compositor paints the same rows per pixel). */
+static void draw_mask_strip(const theme_t *th, uint16_t band_bot)
+{
+    if (!g_mask_ov_on) return;
+    for (int x = 0; x < LCD_WIDTH; x++) {
+        bool dotted;
+        uint16_t c = mask_strip_color(x, th, &dotted);
+        if (!c) continue;
+        for (uint16_t y = band_bot - MASK_STRIP_H; y < band_bot; y++)
+            if (!dotted || ((x + y) & 1u) == 0u)
+                lcd_set_pixel((uint16_t)x, y, c);
+    }
 }
 
 /* Returns the ADC counts one screen row was worth in the frame it just drew,
  * for the cursor readout. */
 static float draw_channel_autofit(const volatile uint8_t *buf, uint16_t color,
-                                  int16_t y_top, int16_t y_bot)
+                                  int16_t y_top, int16_t y_bot, int8_t mask_ch)
 {
     uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
     autofit_t a;
-    autofit_prep(&a, buf, y_top, y_bot);
+    autofit_prep(&a, buf, y_top, y_bot, mask_ch);
 
+    const uint16_t fail_c = theme_get()->warning;
+    const uint16_t bnd_c  = theme_get()->text_secondary;
     int16_t prev_y = -1;
     for (uint16_t x = 0; x < n; x++) {
-        int16_t y = autofit_y(&a, buf[x]);
+        int16_t y = autofit_y_fine(&a, avg_fine(buf, a.fr, x));
+        uint16_t cc = mask_px_fail(mask_ch, x) ? fail_c : color;
+        uint8_t blo, bhi;
+        if (g_mask_bounds_on && mask_ch >= 0 && MASK_BOUND_DOT(x) &&
+            scope_mask_bound_at((uint8_t)mask_ch, x, g_trig_x_actual, &blo, &bhi)) {
+            lcd_set_pixel(x, (uint16_t)autofit_y(&a, blo), bnd_c);
+            lcd_set_pixel(x, (uint16_t)autofit_y(&a, bhi), bnd_c);
+        }
         if (prev_y >= 0) {                  /* connect prev..cur vertically */
             int16_t a = prev_y < y ? prev_y : y;
             int16_t b = prev_y < y ? y : prev_y;
             for (int16_t v = a; v <= b; v++)
-                lcd_set_pixel(x, (uint16_t)v, color);
+                lcd_set_pixel(x, (uint16_t)v, cc);
         } else {
-            lcd_set_pixel(x, (uint16_t)y, color);
+            lcd_set_pixel(x, (uint16_t)y, cc);
         }
         prev_y = y;
     }
@@ -897,7 +962,7 @@ static float draw_channel_autofit(const volatile uint8_t *buf, uint16_t color,
  *
  * Maps sample -> y at a CONSTANT 256/SCOPE_H counts per pixel, the exact
  * inverse of the geometry the grid and the status bar already assume:
- * SCOPE_CAL_COUNTS_PER_DIV counts per 26 px division (the _Static_assert below
+ * SCOPE_CAL_COUNTS_PER_DIV counts per SCOPE_GRID_PX division (the _Static_assert below
  * ties the two together, so they cannot drift). Unlike autofit this does NOT
  * rescale to the band height, so one division on the glass is worth exactly the
  * volts/div scope_cal_volts_per_div() prints — that equality is the entire
@@ -912,10 +977,12 @@ static float draw_channel_autofit(const volatile uint8_t *buf, uint16_t color,
  * volts/div is identical to single-channel mode and a large signal clips at the
  * half-band edge exactly as it should. */
 static float draw_channel_fixed(const volatile uint8_t *buf, uint16_t color,
-                                int16_t y_top, int16_t y_bot, uint8_t center)
+                                int16_t y_top, int16_t y_bot, uint8_t center,
+                                int8_t mask_ch)
 {
     uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
     int16_t  y_mid = (int16_t)((y_top + y_bot) / 2);
+    const uint16_t fail_c = theme_get()->warning;
 
     int16_t prev_y = -1;
     for (uint16_t x = 0; x < n; x++) {
@@ -923,13 +990,24 @@ static float draw_channel_fixed(const volatile uint8_t *buf, uint16_t color,
         if (yy < y_top)   yy = y_top;
         if (yy >= y_bot)  yy = y_bot - 1;
         int16_t y = (int16_t)yy;
+        uint16_t cc = mask_px_fail(mask_ch, x) ? fail_c : color;
+        uint8_t blo, bhi;
+        if (g_mask_bounds_on && mask_ch >= 0 && MASK_BOUND_DOT(x) &&
+            scope_mask_bound_at((uint8_t)mask_ch, x, g_trig_x_actual, &blo, &bhi)) {
+            for (int k = 0; k < 2; k++) {          /* same transform as the trace */
+                int by = (int)y_mid - ((int)(k ? bhi : blo) - (int)center) * SCOPE_H / 256;
+                if (by < y_top)  by = y_top;
+                if (by >= y_bot) by = y_bot - 1;
+                lcd_set_pixel(x, (uint16_t)by, theme_get()->text_secondary);
+            }
+        }
         if (prev_y >= 0) {
             int16_t a = prev_y < y ? prev_y : y;
             int16_t b = prev_y < y ? y : prev_y;
             for (int16_t v = a; v <= b; v++)
-                lcd_set_pixel(x, (uint16_t)v, color);
+                lcd_set_pixel(x, (uint16_t)v, cc);
         } else {
-            lcd_set_pixel(x, (uint16_t)y, color);
+            lcd_set_pixel(x, (uint16_t)y, cc);
         }
         prev_y = y;
     }
@@ -958,41 +1036,42 @@ static float draw_channel_fixed(const volatile uint8_t *buf, uint16_t color,
  * column 0..319, or -1 when free-running. g_trig_anchor: 0 none, 1 soft
  * (midline crossing), 2 hardware (the level crossing nearest index 512 of a
  * time-ordered record). Read by the position marker and by `spi3 frame`. */
-static int16_t g_trig_x_actual = -1;
-static uint8_t g_trig_anchor = 0;
+/* g_trig_x_actual / g_trig_anchor are declared with the mask overlay above
+ * (it reads them); they start at -1 / 0 via scope_soft_trigger_offset(). */
 
 /* The hardware trigger point of a time-ordered record: the crossing of the
  * level (code - 28, EXP-55/56) in the chosen direction nearest index 512,
  * within +/-48 (EXP-53: 501..520). Schmitt-armed like the soft trigger.
  * Returns the index or -1. */
-static int hw_trigger_anchor(const scope_state_t *ss, const volatile uint8_t *buf)
+static bool hw_trigger_anchor(const scope_state_t *ss, const volatile uint8_t *buf, int32_t *idx)
 {
-    int c = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
-    if (c < 4 || c > 251) return -1;
-    const bool rising = (ss->trigger.edge == TRIG_RISING);
-    const int hyst = 3;
-    int best = -1;
-    bool armed = false;
-    for (int i = 512 - 64; i <= 512 + 48; i++) {
-        int s = (int)buf[i];
-        if (!armed) {
-            if (rising ? (s <= c - hyst) : (s >= c + hyst)) armed = true;
-        } else if (rising ? (s >= c) : (s <= c)) {
-            if (i >= 512 - 48) {
-                int d = i - 512; if (d < 0) d = -d;
-                int db = best - 512; if (db < 0) db = -db;
-                if (best < 0 || d < db) best = i;
-            }
-            armed = false;                        /* re-arm for the next one */
-        }
-    }
-    return best;
+    /* Moved to trig_edge_anchor() 2026-10-03 so the mask test aligns on the
+     * same crossing the glass does; behaviour unchanged. */
+    return fpga_acq_trig_index(buf, ss->trigger.edge == TRIG_RISING, idx);
+}
+
+int32_t scope_trig_x(void)
+{
+    const scope_state_t *ss = scope_state_get();
+    return trig_pos_at_rate(ss->trig_x, scope_timebase_sample_rate(ss->trig_x_tb),
+                            scope_timebase_sample_rate(ss->timebase_idx));
+}
+
+void scope_trig_x_set(int32_t tx)
+{
+    scope_state_t *ss = scope_state_get();
+    taskENTER_CRITICAL();                        /* the acquisition task reads the pair */
+    ss->trig_x = trig_pos_clamp(tx, fpga_acq_pos_supported());
+    ss->trig_x_tb = ss->timebase_idx;
+    taskEXIT_CRITICAL();
 }
 
 static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
                                           const volatile uint8_t *src_buf)
 {
     g_trig_x_actual = -1;
+    g_trig_x_true = -1;
+    g_trig_side = 0;
     g_trig_anchor = 0;
     if (!ss->soft_trigger || src_buf == NULL)
         return 0;
@@ -1003,27 +1082,38 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
     uint16_t max_start = (uint16_t)(FPGA_ADC_BUF_SIZE - draw_n);
 
     /* Horizontal position: the column the trigger point should land on. */
-    int tx = ss->trig_x;
+    const int32_t asked = scope_trig_x();
+    int tx = (int)asked;
     if (tx < 8) tx = 8;
     if (tx > (int)draw_n - 8) tx = (int)draw_n - 8;
 
     /* 1. Hardware anchor (2026-09-22): a time-ordered record carries the
      *    hardware trigger at index 512, and the crossing nearest it IS the
-     *    event that fired. CH1 only -- the level register was measured there.
-     *    Tested on the trigger SOURCE, not the buffer address: `spi3 frame`
-     *    passes a snapshot copy, and an address test made the bench check
-     *    exercise the fallback while the screen used the anchor (v17). */
-    if (ss->trigger.source != TRIG_SRC_CH2 && fpga_acq_record_time_ordered()) {
-        int a = hw_trigger_anchor(ss, src_buf);
-        if (a >= 0) {
-            int start = a - tx;
+     *    event that fired. Tested on the trigger SOURCE, not the buffer
+     *    address: `spi3 frame` passes a snapshot copy, and an address test
+     *    made the bench check exercise the fallback while the screen used the
+     *    anchor (v17). Since 2026-12-16 reg 0x06 follows the source, so the
+     *    anchor holds on CH2 too -- but only while the register in force
+     *    agrees with the setting (a write that failed to park leaves CH1). */
+    const uint8_t src_ui = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    if (src_ui == fpga_acq_trig_source_get() && fpga_acq_record_time_ordered()) {
+        int32_t a;
+        if (hw_trigger_anchor(ss, src_buf, &a)) {
+            int32_t start = a - asked;
             if (start < 0) start = 0;
-            if (start > (int)max_start) start = (int)max_start;
-            g_trig_x_actual = (int16_t)(a - start);
+            if (start > (int32_t)max_start) start = (int32_t)max_start;
+            g_trig_x_true = a - start;
+            if (g_trig_x_true < 0)               g_trig_side = -1;
+            else if (g_trig_x_true >= LCD_WIDTH) g_trig_side = 1;
+            else                                 g_trig_x_actual = (int16_t)g_trig_x_true;
             g_trig_anchor = 2;
             return (uint16_t)start;
         }
     }
+    /* The trigger was asked off the screen and this record has none: there is
+     * no crossing to line up, so draw it as it came. */
+    if (asked != (int32_t)tx)
+        return 0;
 
     /* SEAM GUARD (EXP-22, 2026-09-03): the acquisition record is NOT always
      * time-contiguous at its edges. Saved-frame analysis found ~9-14-sample
@@ -1039,7 +1129,12 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
      * late seams for any signal above ~35 Hz at the slow timebases. The
      * underlying acquisition defect is filed, not fixed, by this.
      * The number itself lives in scope_record.h so the spectrum views skip
-     * the same head (2026-09-15). */
+     * the same head (2026-09-15).
+     * UPDATE 2026-12-16 (EXP-94): this path only runs for records that are
+     * NOT time-ordered (the hardware anchor above takes the rest), and in
+     * those the seam falls anywhere (index 67..1010 measured), not at the
+     * head. Strobed records showed no head defect beyond sample 0, so the
+     * guard is now 1 (scope_record.h); it never kept a free-run seam out. */
     const uint16_t SEAM_GUARD = SCOPE_RECORD_HEAD_SKIP;
     if (max_start <= SEAM_GUARD)
         return 0;
@@ -1062,7 +1157,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
     if ((int)mx - (int)mn < 8)
         return 0;                                 /* ~flat: nothing to lock to */
 
-    int thr = ((int)mn + (int)mx) / 2 + ((int)ss->trigger.level * 256) / SCOPE_H;
+    int thr = ((int)mn + (int)mx) / 2 + ((int)ss->trigger.level * 256) / SCOPE_LEVEL_SPAN;
     if (thr < (int)mn + 1) thr = (int)mn + 1;     /* keep it inside the signal */
     if (thr > (int)mx - 1) thr = (int)mx - 1;
 
@@ -1077,11 +1172,12 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
         return 0u;
     int a = idx + SEAM_GUARD + tx;
     g_trig_x_actual = (int16_t)tx;
+    g_trig_x_true = tx;
     g_trig_anchor = 1;
     return (uint16_t)(a - tx);
 }
 
-int16_t scope_ui_trig_x_actual(void) { return g_trig_x_actual; }
+int32_t scope_ui_trig_x_actual(void) { return g_trig_x_true; }
 uint8_t scope_ui_trig_anchor(void)   { return g_trig_anchor; }
 
 /* Exported for bench validation (`spi3 frame`): the offset the renderer would
@@ -1105,6 +1201,7 @@ void draw_demo_waveform(uint32_t frame)
      * with NO transform, so it reports pixels instead of converting through a
      * scale that belongs to a trace no longer on the screen. */
     vband_clear();
+    g_mask_ov_on = false;          /* re-armed by mask_overlay_begin() on live data */
 
     /* Freeze waveform when stopped — hold the last running frame */
     static uint32_t frozen_frame = 0;
@@ -1143,6 +1240,7 @@ void draw_demo_waveform(uint32_t frame)
             (ss->trigger.source == TRIG_SRC_CH2 && ch2_buf) ? ch2_buf :
             (ch1_buf ? ch1_buf : ch2_buf);
         uint16_t toff = scope_soft_trigger_offset(ss, trig_src);
+        mask_overlay_begin();
         const volatile uint8_t *b1 = (ch1_buf != NULL) ? ch1_buf + toff : NULL;
         const volatile uint8_t *b2 = (ch2_buf != NULL) ? ch2_buf + toff : NULL;
 
@@ -1157,19 +1255,19 @@ void draw_demo_waveform(uint32_t frame)
          * cursor readout — see vband_note(). */
         if (c1 && c2) {
             vband_note(0u, 1u, ss->ch1.vdiv_idx, SCOPE_TOP, SCOPE_MID_Y - 1,
-                       fx1 ? draw_channel_fixed(b1, th->ch1, SCOPE_TOP, SCOPE_MID_Y - 1, 128u)
-                           : draw_channel_autofit(b1, th->ch1, SCOPE_TOP, SCOPE_MID_Y - 1));
+                       fx1 ? draw_channel_fixed(b1, th->ch1, SCOPE_TOP, SCOPE_MID_Y - 1, 128u, 0)
+                           : draw_channel_autofit(b1, th->ch1, SCOPE_TOP, SCOPE_MID_Y - 1, 0));
             vband_note(1u, 2u, ss->ch2.vdiv_idx, SCOPE_MID_Y + 1, SCOPE_BOT,
-                       fx2 ? draw_channel_fixed(b2, th->ch2, SCOPE_MID_Y + 1, SCOPE_BOT, 128u)
-                           : draw_channel_autofit(b2, th->ch2, SCOPE_MID_Y + 1, SCOPE_BOT));
+                       fx2 ? draw_channel_fixed(b2, th->ch2, SCOPE_MID_Y + 1, SCOPE_BOT, 128u, 1)
+                           : draw_channel_autofit(b2, th->ch2, SCOPE_MID_Y + 1, SCOPE_BOT, 1));
         } else if (c1) {
             vband_note(0u, 1u, ss->ch1.vdiv_idx, SCOPE_TOP, SCOPE_BOT,
-                       fx1 ? draw_channel_fixed(b1, th->ch1, SCOPE_TOP, SCOPE_BOT, 128u)
-                           : draw_channel_autofit(b1, th->ch1, SCOPE_TOP, SCOPE_BOT));
+                       fx1 ? draw_channel_fixed(b1, th->ch1, SCOPE_TOP, SCOPE_BOT, 128u, 0)
+                           : draw_channel_autofit(b1, th->ch1, SCOPE_TOP, SCOPE_BOT, 0));
         } else if (c2) {
             vband_note(0u, 2u, ss->ch2.vdiv_idx, SCOPE_TOP, SCOPE_BOT,
-                       fx2 ? draw_channel_fixed(b2, th->ch2, SCOPE_TOP, SCOPE_BOT, 128u)
-                           : draw_channel_autofit(b2, th->ch2, SCOPE_TOP, SCOPE_BOT));
+                       fx2 ? draw_channel_fixed(b2, th->ch2, SCOPE_TOP, SCOPE_BOT, 128u, 1)
+                           : draw_channel_autofit(b2, th->ch2, SCOPE_TOP, SCOPE_BOT, 1));
         }
         return;
     }
@@ -1180,7 +1278,7 @@ void draw_demo_waveform(uint32_t frame)
      * the latch flips, we leave the grid empty instead — otherwise a
      * transient FPGA stall would flash fake waveforms on top of a
      * stopped trace, which is worse than an empty screen. */
-    if (scope_acquisition_ready()) {
+    if (scope_acquisition_ready() || !SCOPE_DEMO_REACHABLE) {
         return;
     }
 
@@ -1342,7 +1440,7 @@ static void draw_cursors(void)
      * but left it disconnected from the tables that had just been measured.
      * The floats are gone; there is no second copy of either constant now.
      */
-    uint16_t badge_y = SCOPE_BOT - 28;
+    uint16_t badge_y = SCOPE_VIS_BOT - 28;
     uint16_t badge_x = 4;
     char buf[24];
     char label[40];
@@ -1418,7 +1516,7 @@ static void draw_cursors(void)
         case CURSOR_BOTH:        mode_str = "CUR:TV"; break;
         default:                 mode_str = ""; break;
         }
-        font_draw_string_right(LCD_WIDTH - 4, SCOPE_BOT - 13,
+        font_draw_string_right(LCD_WIDTH - 4, SCOPE_VIS_BOT - 13,
                                mode_str, th->highlight, th->highlight, &font_small);
     }
 }
@@ -1858,21 +1956,60 @@ static void xy_line_persist(int x0, int y0, int x1, int y1)
     }
 }
 
+/* The X-Y view borrows the two vertical-offset references for its centring
+ * servo below. Until 2026-11-27 it set both to 2048 on its first visit and
+ * left them wherever its servo got them on the way out: on s00500's unit
+ * DAC1 2048 -> 2723 and TMR13 2114 -> 2623 after one visit (that build armed
+ * TMR13 at 2114; main arms 2544), moving each channel's 0 V by 60-80 counts
+ * in the time view until a reboot. Now the display task notes
+ * every scope frame's view (scope_xy_note_view, from main.c's scope_render):
+ * entering X-Y saves the codes in force and starts the servo from them,
+ * leaving restores them. The display task also calls it with false when the
+ * mode key leaves the scope, since scope_view survives the mode change. The
+ * servo runs in the same task, so nothing races the restore. A code of 0
+ * (never armed: the emulator) is not restored.
+ *
+ * A `fpga scope center` or `trig raw` / `trig2 raw` done while in X-Y is
+ * overwritten by the restore on exit. That is deliberate: the servo fights
+ * those codes while X-Y is up, and the codes worth keeping are the ones the
+ * time view had. */
+static bool     xy_on;          /* the last scope frame was X-Y */
+static bool     xy_reseed;      /* entered: start the servo from the saved codes */
+static uint16_t xy_saved1, xy_saved2;
+
+void scope_xy_note_view(bool xy)
+{
+    if (xy && !xy_on) {
+        xy_saved1 = scope_trigger_dac_last();
+        xy_saved2 = scope_trigger_ch2_last();
+        xy_reseed = true;
+    } else if (!xy && xy_on) {
+        if (xy_saved1 != 0u) scope_trigger_dac_raw(xy_saved1);
+        if (xy_saved2 != 0u) scope_trigger_ch2_raw(xy_saved2);
+    }
+    xy_on = xy;
+}
+
 void draw_xy_screen(void)
 {
     const theme_t *th = theme_get();
-    const uint16_t side = SCOPE_H;                 /* square side, 206 px */
-    const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 57 */
+    const uint16_t side = SCOPE_H;                 /* square side, 168 or 216 px */
+    const uint16_t x0   = (LCD_WIDTH - side) / 2;  /* centred: 76 */
     const uint16_t y0   = SCOPE_TOP;               /* 18 */
     const uint16_t cx   = x0 + side / 2;
     const uint16_t cy   = y0 + side / 2;
 
-    /* One-time bring-up: offset DACs (CH1 DAC1 + CH2 TMR13/PA6) and the shared
-     * persistence buffer, borrowed here for the phosphor trail (X-Y and the
-     * time-domain persistence overlay never run at once). */
-    static bool xy_init = false;
+    /* On each entry: the offset DACs (CH1 DAC1 + CH2 TMR13/PA6) start from
+     * the codes the time view had (saved by scope_xy_note_view, restored on
+     * the way out), and the shared persistence buffer, borrowed here for the
+     * phosphor trail (X-Y and the time-domain persistence overlay never run
+     * at once), starts clean. */
     static int  xy_dac1 = 2048, xy_dac2 = 2048;
-    if (!xy_init) {
+    static bool xy_seeded = false;               /* the auto-scale below */
+    if (xy_reseed) {
+        xy_reseed = false;
+        xy_dac1 = xy_saved1 ? (int)xy_saved1 : 2048;
+        xy_dac2 = xy_saved2 ? (int)xy_saved2 : 2048;
         scope_trigger_dac_init();
         scope_trigger_ch2_init();
         scope_trigger_dac_raw((uint16_t)xy_dac1);
@@ -1880,7 +2017,7 @@ void draw_xy_screen(void)
         if (!persist_is_initialized()) persist_init();
         persist_set_mode(PERSIST_LOW);             /* short phosphor tail */
         persist_clear();
-        xy_init = true;
+        xy_seeded = false;
     }
 
     /* Margins + title: background repaint of the strips either side of the
@@ -1895,6 +2032,7 @@ void draw_xy_screen(void)
     const volatile uint8_t *xb = fpga_get_ch1_buf();
     const volatile uint8_t *yb = fpga_get_ch2_buf();
     bool have = fpga_data_ready() && xb != NULL && yb != NULL
+                && !fpga_acq_record_peak()      /* min against min is not X against Y */
                 && persist_is_initialized();
 
     /* Snapshot buffers live on the FreeRTOS heap, not in .bss: these 2 KB
@@ -1938,8 +2076,7 @@ void draw_xy_screen(void)
 
         /* Smoothed auto-scale: rounded EMA (alpha 1/8) of centre and span. */
         static int xmid = 128, ymid = 128, rng = 64;
-        static bool seeded = false;
-        if (!seeded) { xmid = xmid_raw; ymid = ymid_raw; rng = rng_raw; seeded = true; }
+        if (!xy_seeded) { xmid = xmid_raw; ymid = ymid_raw; rng = rng_raw; xy_seeded = true; }
         else {
             xmid += ((xmid_raw - xmid) + (xmid_raw >= xmid ? 4 : -4)) / 8;
             ymid += ((ymid_raw - ymid) + (ymid_raw >= ymid ? 4 : -4)) / 8;
@@ -1991,7 +2128,7 @@ void draw_xy_screen(void)
      * axes. Empty pixels -> background, so faded points erase cleanly and the
      * square is repainted with no blank phase (no flash). */
     const uint8_t *pb = persist_get_buffer();
-    uint16_t xy_row[SCOPE_H];            /* stack, not BSS — one row of the square */
+    uint16_t xy_row[SCOPE_PLOT_H_MAX];            /* stack, not BSS — one row of the square */
     const int cxr = (int)cx - (int)x0;      /* centre col within the square */
     const int cyr = (int)cy - (int)y0;      /* centre row within the square */
     for (int ry = 0; ry < (int)side; ry++) {
@@ -2020,6 +2157,10 @@ void draw_scope_screen(uint32_t frame)
     const theme_t *th = theme_get();
     const scope_state_t *ss = scope_state_get();
 
+    /* Everything below draws in the plot; with the bar over it, the covered
+     * rows are left alone so the bar never blinks. */
+    lcd_clip_bottom = (uint16_t)SCOPE_VIS_BOT;
+
     /* Clear waveform area */
     lcd_fill_rect(0, SCOPE_TOP, LCD_WIDTH, SCOPE_H, th->background);
 
@@ -2038,16 +2179,19 @@ void draw_scope_screen(uint32_t frame)
     /* Layer 5: Waveform */
     draw_demo_waveform(frame);
 
+    /* Mask strip at the bottom of the live band (the compositor paints the
+     * same rows), only when draw_demo_waveform() armed the overlay. */
+    draw_mask_strip(th, LIVE_BAND_BOT);
+
     /* Trigger-position marker: a small down-pointing triangle at the top of
      * the scope area over the column where the trigger point actually landed
-     * (not where it was asked to land -- the fallback may not honour it). */
-    if (g_trig_x_actual >= 0) {
-        for (int r = 0; r < 4; r++)
-            for (int dx = -(3 - r); dx <= 3 - r; dx++) {
-                int x = g_trig_x_actual + dx;
-                if (x >= 0 && x < LCD_WIDTH)
-                    lcd_set_pixel((uint16_t)x, (uint16_t)(SCOPE_TOP + r), th->trigger);
-            }
+     * (not where it was asked to land -- the fallback may not honour it).
+     * Off the screen, it points at the edge the trigger is beyond. */
+    for (int x = 0; x < LCD_WIDTH; x++) {
+        int lo, hi;
+        trig_marker_rows(x, &lo, &hi);
+        for (int r = lo; r < hi; r++)
+            lcd_set_pixel((uint16_t)x, (uint16_t)(SCOPE_TOP + r), th->trigger);
     }
 
     /* Layer 6: Math channel overlay */
@@ -2056,24 +2200,24 @@ void draw_scope_screen(uint32_t frame)
     /* Layer 7: Cursor lines */
     draw_cursors();
 
-    /* Layer 8: Trigger status badge */
-    draw_trigger_status(ss, th);
+    /* (Layer 8, the trigger status badge, moved to the top bar with the
+     * real trigger state: status_bar.c, 2026-12-16, F05/F17.) */
 
     /* Layer 9: Run/Stop */
     draw_run_stop(ss, th);
+    lcd_clip_bottom = LCD_HEIGHT;
 
-    /* Layer 10: Measurement badges */
-    draw_measurement_badges(ss, th);
+    /* Layer 10: Measurement strip, below or over the plot (U03) */
+    draw_strip(ss, th);
 
     /* Layer 11: Quick-change popup (on top of everything) */
     draw_popup(th);
 
-    /* Active channel indicator (top-left) */
-    const char *ch_label = (active_channel == 0) ? "CH1" : "CH2";
-    uint16_t ch_color = (active_channel == 0) ? th->ch1 : th->ch2;
-    font_draw_string(4, SCOPE_TOP + 2, ch_label, ch_color, ch_color, &font_small);
-
-#ifndef EMULATOR_BUILD
+    /* The active channel ("CH1" top-left) is underlined in the top bar since
+     * the softkey UI, and the SPI3 counter is a bench readout (U02): debug
+     * builds only. Both sat inside the live band, where the next live frame
+     * painted over them (F17). */
+#if !defined(EMULATOR_BUILD) && defined(SCOPE_DEBUG_OVERLAY)
     /* SPI3 acquisition diagnostic — small text overlay top-center.
      * Shows probing status so we can see FPGA data flow without serial. */
     {
@@ -2125,6 +2269,9 @@ void draw_scope_screen(uint32_t frame)
  * is active or cursors are on, and button DCMDs still force full redraws,
  * so those layers refresh exactly when they can change.
  * ═══════════════════════════════════════════════════════════════════ */
+/* One column of the live band, composed before it is sent (EXP-97). */
+static uint16_t live_col[LCD_HEIGHT];
+
 void draw_scope_live_frame(void)
 {
     const theme_t *th = theme_get();
@@ -2146,21 +2293,18 @@ void draw_scope_live_frame(void)
         b1 += toff;
         b2 += toff;
     }
+    mask_overlay_begin();          /* per-column mask colours, see draw_mask_strip */
 
-    /* The live band stops where fixed furniture begins: the debug strip
-     * (debug builds) or the measurement badge rows. Those regions repaint
-     * themselves; streaming over them would z-fight at frame rate. */
-    /* Always the badge rows: they are the topmost fixed furniture in BOTH
-     * configurations. In overlay builds the badges now sit ABOVE the debug
-     * strip (see BADGE_ROW_Y), so stopping at SCOPE_DBG_Y — as this did until
-     * 2026-08-14 — streamed the waveform straight over them at frame rate.
-     * That was the second occlusion bug in a row here: first the debug strip
-     * painted over the badges, then moving the badges up put them inside the
-     * live band. Anchor to the badges and both cases are covered. */
-    const uint16_t band_bot = BADGE_ROW2_Y;
-    const uint16_t band_h = band_bot - SCOPE_TOP;
-    (void)band_h;
-
+    /* The live band stops where fixed furniture begins (LIVE_BAND_BOT): the
+     * plot's bottom edge, or the debug lines in overlay builds. Until
+     * 2026-12-16 the measurement badges sat inside the plot and the band had
+     * to stop above them -- two occlusion bugs in a row came from getting
+     * that wrong (2026-08-14). The strip below the plot removes the case. */
+    const uint16_t band_bot = LIVE_BAND_BOT;
+    /* Read once: a runtime geometry in the pixel loop costs a load and a
+     * divide for every pixel (the height was a constant until 2026-12-18). */
+    const uint16_t mid_y   = (uint16_t)SCOPE_MID_Y;
+    const uint16_t grid_px = (uint16_t)SCOPE_GRID_PX;
 
     /* Autofit exactly as the full path does, including its band split, so a
      * change of renderer never moves the trace. The transform runs against
@@ -2175,15 +2319,15 @@ void draw_scope_live_frame(void)
     const bool en1 = ss->ch1.enabled;
     const bool en2 = ss->ch2.enabled;
 
-    autofit_t a1 = { false, 0, 0, 0, 8, 0 };
-    autofit_t a2 = { false, 0, 0, 0, 8, 0 };
+    autofit_t a1 = { false, 0, 0, 0, 8 * 256, 0, NULL };
+    autofit_t a2 = { false, 0, 0, 0, 8 * 256, 0, NULL };
     if (en1 && en2) {
-        autofit_prep(&a1, b1, SCOPE_TOP, SCOPE_MID_Y - 1);
-        autofit_prep(&a2, b2, SCOPE_MID_Y + 1, SCOPE_BOT);
+        autofit_prep(&a1, b1, SCOPE_TOP, SCOPE_MID_Y - 1, 0);
+        autofit_prep(&a2, b2, SCOPE_MID_Y + 1, SCOPE_BOT, 1);
     } else if (en1) {
-        autofit_prep(&a1, b1, SCOPE_TOP, SCOPE_BOT);
+        autofit_prep(&a1, b1, SCOPE_TOP, SCOPE_BOT, 0);
     } else if (en2) {
-        autofit_prep(&a2, b2, SCOPE_TOP, SCOPE_BOT);
+        autofit_prep(&a2, b2, SCOPE_TOP, SCOPE_BOT, 1);
     }
 
     /* Trigger dotted line, placed exactly as the full path places it: on the
@@ -2206,8 +2350,8 @@ void draw_scope_live_frame(void)
 
     for (uint16_t x = 0; x < LCD_WIDTH; x++) {
         /* One transform, shared with the full path — see autofit_prep. */
-        int16_t y1 = a1.on ? autofit_y(&a1, b1[x]) : (int16_t)SCOPE_MID_Y;
-        int16_t y2 = a2.on ? autofit_y(&a2, b2[x]) : (int16_t)SCOPE_MID_Y;
+        int16_t y1 = a1.on ? autofit_y_fine(&a1, avg_fine(b1, a1.fr, x)) : (int16_t)SCOPE_MID_Y;
+        int16_t y2 = a2.on ? autofit_y_fine(&a2, avg_fine(b2, a2.fr, x)) : (int16_t)SCOPE_MID_Y;
 
         /* 2-px dot plus a span to the previous sample, so steep edges draw
          * as connected verticals instead of the full path's dotted gaps. */
@@ -2221,12 +2365,34 @@ void draw_scope_live_frame(void)
         p1 = y1;
         p2 = y2;
 
+        /* Mask overlay for this column: the strip colour and whether either
+         * trace is painted as outside the mask. */
+        bool     mdot = false;
+        uint16_t mstrip = mask_strip_color((int)x, th, &mdot);
+        uint16_t tc1 = mask_px_fail(0, (int)x) ? th->warning : th->ch1;
+        uint16_t tc2 = mask_px_fail(1, (int)x) ? th->warning : th->ch2;
+        /* Mask bounds (dotted, every other column), through each band's own
+         * autofit -- the one transform, as everywhere else. -1 = none. */
+        int16_t bl1 = -1, bh1 = -1, bl2 = -1, bh2 = -1;
+        if (g_mask_bounds_on && MASK_BOUND_DOT(x)) {
+            uint8_t lo, hi;
+            if (a1.on && scope_mask_bound_at(0, (int)x, g_trig_x_actual, &lo, &hi)) {
+                bl1 = autofit_y(&a1, lo); bh1 = autofit_y(&a1, hi);
+            }
+            if (a2.on && scope_mask_bound_at(1, (int)x, g_trig_x_actual, &lo, &hi)) {
+                bl2 = autofit_y(&a2, lo); bh2 = autofit_y(&a2, hi);
+            }
+        }
+
         /* The popup is a HOLE in the live band, not a layer: its glyphs are
          * the one thing this compositor cannot recompute per pixel, so the
          * column is emitted as up to two segments that step around the box.
          * When the countdown ends the hole closes and the very next live
          * frame paints the band back over it — no full repaint at either
          * end, which is the whole point of the change. */
+        int mk_lo, mk_hi;                              /* trigger-position marker */
+        trig_marker_rows((int)x, &mk_lo, &mk_hi);
+
         uint16_t seg_top[2], seg_bot[2];
         uint8_t  nseg = 1;
         seg_top[0] = SCOPE_TOP;
@@ -2240,30 +2406,44 @@ void draw_scope_live_frame(void)
 
         for (uint8_t sg = 0; sg < nseg; sg++) {
         if (seg_bot[sg] <= seg_top[sg]) continue;
-        lcd_set_window(x, seg_top[sg], 1, (uint16_t)(seg_bot[sg] - seg_top[sg]));
+        /* Compose the segment, then send it in one blit (EXP-97). Through
+         * lcd_write_data() each pixel was a call plus a palette lookup for
+         * the screenshot shadow: 285 cycles a pixel, 64 ms a frame, with
+         * other tasks taking under 1 ms of it. lcd_blit_rect does the
+         * shadow a run at a time, as the FFT columns already do. */
+        uint16_t *cp = live_col;
+        uint16_t gr = (uint16_t)((seg_top[sg] - SCOPE_TOP) % grid_px);   /* rows past a grid line */
         for (uint16_t y = seg_top[sg]; y < seg_bot[sg]; y++) {
             uint16_t c;
+            const bool grid_row = (gr == 0);
+            if (++gr == grid_px) gr = 0;
             /* Z-order matches the full path: CH2 painted after CH1 there,
              * so CH2 wins here; trace over trigger line over grid. */
-            int mr = (int)y - (int)SCOPE_TOP;          /* trigger-position marker */
-            int mdx = (int)x - (int)g_trig_x_actual; if (mdx < 0) mdx = -mdx;
-            if (g_trig_x_actual >= 0 && mr >= 0 && mr < 4 && mdx <= 3 - mr)
+            const int mr = (int)y - (int)SCOPE_TOP;
+            if (mr >= mk_lo && mr < mk_hi)
                 c = th->trigger;
+            else if (mstrip && y >= band_bot - MASK_STRIP_H &&
+                     (!mdot || ((x + y) & 1u) == 0u))
+                c = mstrip;
             else if (a2.on && (int16_t)y >= lo2 && (int16_t)y <= hi2)
-                c = th->ch2;
+                c = tc2;
             else if (a1.on && (int16_t)y >= lo1 && (int16_t)y <= hi1)
-                c = th->ch1;
+                c = tc1;
+            else if ((int16_t)y == bl1 || (int16_t)y == bh1 ||
+                     (int16_t)y == bl2 || (int16_t)y == bh2)
+                c = th->text_secondary;
             else if ((int16_t)y == trig_y && (x & trig_step) == 0 && x < LCD_WIDTH - 6)
                 c = th->trigger;
-            else if (y == SCOPE_MID_Y || x == LCD_WIDTH / 2)
+            else if (y == mid_y || x == LCD_WIDTH / 2)
                 c = th->grid_center;
             else if (((x & 31u) == 0 && (y & 1u) == 0) ||
-                     (((y - SCOPE_TOP) % 26u) == 0 && (x & 1u) == 0))
+                     (grid_row && (x & 1u) == 0))
                 c = th->grid;
             else
                 c = th->background;
-            lcd_write_data(c);
+            *cp++ = c;
         }
+        lcd_blit_rect(x, seg_top[sg], 1, (uint16_t)(seg_bot[sg] - seg_top[sg]), live_col);
         }
     }
 
@@ -2349,8 +2529,9 @@ static bool  fft_ref_primed  = false;
  * tear-check as the measurement badges (frame generation counter).
  *
  * 2026-09-15 (FFT-live S1):
- *  - The record's invalid head is skipped (SCOPE_RECORD_HEAD_SKIP, the
- *    trace's SEAM_GUARD): 896 samples of static body go into the transform,
+ *  - Sample 0 is skipped (SCOPE_RECORD_HEAD_SKIP, the
+ *    trace's SEAM_GUARD): 1023 samples go into the transform (896 until
+ *    EXP-94, 2026-12-16, which also raised every bin by 1.15 dB),
  *    windowed over the record rather than over the transform length
  *    (fft.c FFT_WINDOW_AT).
  *  - The frequency axis is REAL on measured timebase codes: the rate comes
@@ -2372,11 +2553,7 @@ typedef enum {
 
 #define FFT_DEMO_SAMPLE_RATE_HZ  44100.0f
 
-#if defined(FPGA_WARM_HANDOFF_TEST) && FPGA_WARM_HANDOFF_TEST
-#define FFT_DEMO_REACHABLE 0
-#else
-#define FFT_DEMO_REACHABLE 1
-#endif
+#define FFT_DEMO_REACHABLE SCOPE_DEMO_REACHABLE   /* ui.h */
 
 /* Sample rate the live spectrum may claim, 0 when it may not. */
 static float fft_live_rate_in_force(void)
@@ -2394,12 +2571,17 @@ static fft_src_t fft_prepare_input(int16_t *sbuf, uint16_t *n_out,
     *n_out = 0;
     *fs_out = 0.0f;
 
+    /* A peak-detect record still in the buffer (the view changed while paused,
+     * or a moment ago) is not evenly spaced: no spectrum from it. */
+    if (fpga_data_ready() && fpga_acq_record_peak())
+        return FFT_SRC_NONE;
     if (fpga_data_ready() && b != NULL) {
         uint16_t n = 0;
         for (int attempt = 0; attempt < 3; attempt++) {
             uint32_t g0 = fpga_acq_frame_generation();
             n = fft_live_prepare((const uint8_t *)b, FPGA_ADC_BUF_SIZE,
                                  sbuf, FFT_SIZE);
+            fft_live_add_frac(sbuf, (const int8_t *)fpga_acq_frac(b), n);
             if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
                 break;
         }
@@ -2463,23 +2645,104 @@ static float fft_display_ref(const fft_config_t *cfg, const float *data,
     return fft_ref_tracked + cfg->ref_level_db;
 }
 
+/*
+ * Flicker-free repaint. There is no frame buffer: every pixel the LCD shows
+ * was last written directly, so anything erased and redrawn is visibly
+ * missing for the time in between.
+ *
+ * 2026-11-09 (#74, marcnnn): the old version blanked the whole region every
+ * frame and drew bars, grid, labels and tags on top. Now nothing is blanked
+ * ahead of time and each column is repainted in one pass, header first.
+ *
+ * 2026-12-16: each column is COMPOSED in RAM (fft_col) -- black, the bar,
+ * grid dots, max-hold, and the pixels of every label, marker and tag that
+ * covers it (font_string_column()) -- and then sent in ONE address window.
+ * Every pixel is written once per frame with its final value, so nothing on
+ * screen is ever erased: the dB scale, the peak tags and the axis labels no
+ * longer blink as the columns under them are repainted (seen on unit #1).
+ * It is also cheaper: one window per column instead of about five, and
+ * labels no longer cost a window per foreground pixel.
+ *
+ * Writing a pixel with the value it already has is invisible; that is the
+ * whole trick.
+ */
+#define FFT_OVL_MAX 14
+typedef struct {
+    uint16_t x0, x1;         /* columns it covers, [x0, x1) */
+    uint16_t x, y;           /* text origin; for a marker, the peak point */
+    uint16_t fg;
+    uint8_t  kind;           /* FFT_OVL_* */
+    char     text[12];
+} fft_overlay_t;
+
+enum {
+    FFT_OVL_TEXT_OPAQUE = 0, /* fg on black: dB scale, axis end labels */
+    FFT_OVL_TEXT,            /* fg only: harmonic tags */
+    FFT_OVL_MARKER,          /* the red caret over a peak */
+};
+
+/* One composed column, top to bottom. Static: the display task draws one
+ * column at a time and nothing else uses it. */
+static uint16_t fft_col[LCD_HEIGHT];
+
+static void fft_ovl_text(fft_overlay_t *o, uint8_t kind, uint16_t x, uint16_t y,
+                         uint16_t fg, const char *text)
+{
+    o->kind = kind; o->x = x; o->y = y; o->fg = fg;
+    strncpy(o->text, text, sizeof(o->text) - 1);
+    o->text[sizeof(o->text) - 1] = '\0';
+    o->x0 = x;
+    uint32_t x1 = (uint32_t)x + font_string_width(o->text, &font_small);
+    o->x1 = (uint16_t)(x1 > LCD_WIDTH ? LCD_WIDTH : x1);
+}
+
+/* Paint the overlay's pixels in column x into col[], whose row 0 is screen
+ * row col_top and which holds rows [col_top, col_bot). */
+static void fft_ovl_column(const fft_overlay_t *o, uint16_t x, uint16_t *col,
+                           uint16_t col_top, uint16_t col_bot)
+{
+    if (o->kind == FFT_OVL_MARKER) {
+        /* same four pixels as before: a caret two and three rows up */
+        if (x == o->x && o->y >= col_top + 3u && o->y - 3u < col_bot)
+            col[o->y - 3u - col_top] = COLOR_RED;
+        if (o->y >= col_top + 2u && o->y - 2u < col_bot)
+            col[o->y - 2u - col_top] = COLOR_RED;
+        return;
+    }
+    const uint32_t bits = font_string_column(o->text, (uint16_t)(x - o->x), &font_small);
+    for (uint8_t r = 0; r < font_small.height; r++) {
+        const uint16_t row = (uint16_t)(o->y + r);
+        if (row < col_top || row >= col_bot) continue;
+        if (bits & (1u << r))                       col[row - col_top] = o->fg;
+        else if (o->kind == FFT_OVL_TEXT_OPAQUE)    col[row - col_top] = COLOR_BLACK;
+    }
+}
+
 static void draw_fft_region(uint16_t y_top, uint16_t height)
 {
     const fft_config_t *cfg = fft_get_config();
     uint16_t y_bot = y_top + height;
+    const uint16_t hdr_bot = (uint16_t)(y_top + 2 + font_small.height + 1);
 
     int16_t *sbuf = fft_get_sample_buf();
-    if (!sbuf) return;  /* FFT not initialized */
+    if (!sbuf) {            /* FFT not initialized: do not leave old pixels */
+        lcd_fill_rect(0, y_top, LCD_WIDTH, height, COLOR_BLACK);
+        return;
+    }
     uint16_t nsamp = 0;
     float fs = 0.0f;
+    drawstat_mark_t dm;
+    drawstat_begin(&dm);
     fft_src_t src = fft_prepare_input(sbuf, &nsamp, &fs);
     if (src == FFT_SRC_NONE || nsamp == 0) {
+        lcd_fill_rect(0, y_top, LCD_WIDTH, height, COLOR_BLACK);
         font_draw_string(4, y_top + 2, "FFT: waiting for capture",
                          COLOR_GRAY, COLOR_GRAY, &font_small);
         return;
     }
     bool live = (src == FFT_SRC_LIVE);
     fft_process(sbuf, nsamp, &fft_result);
+    drawstat_end(DS_FFT_MATH, &dm);
 
     const float *draw_data = (fft_result.avg_db != NULL)
                              ? fft_result.avg_db : fft_result.level_db;
@@ -2491,106 +2754,20 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
 
     /* Same auto-ranged reference the waterfall uses: with the configured
      * ref_level_db = 0 every bar pinned to full height, because the dB scale
-     * is relative to one count, not to full scale. See fft_display_ref(). */
-    float ref_db = fft_display_ref(cfg, draw_data, zoom_start, zoom_end);
+     * is relative to one count, not to full scale. See fft_display_ref().
+     * Rounded up to a whole dB so the scale labels, which are integers, sit
+     * exactly on their grid lines instead of up to 1 dB off. */
+    float ref_db = ceilf(fft_display_ref(cfg, draw_data, zoom_start, zoom_end));
     float range_db = cfg->db_range;
 
-    for (x = 0; x < LCD_WIDTH; x++) {
-        uint16_t bin = zoom_start + (uint16_t)((uint32_t)x * zoom_span / LCD_WIDTH);
-        if (bin >= FFT_BINS) bin = FFT_BINS - 1;
+    /* dB maps onto the rows BELOW the header, [hdr_bot, y_bot). Mapping it
+     * from y_top while clamping bars at hdr_bot flattened the top few dB
+     * against the header in the split view and hid the main peak's marker
+     * (#74 review, 2026-11-27). */
+    const uint16_t plot_top = hdr_bot;
+    const float plot_h = (float)(y_bot - hdr_bot);
 
-        float db = draw_data[bin];
-        float normalized = (ref_db - db) / range_db;
-        if (normalized < 0.0f) normalized = 0.0f;
-        if (normalized > 1.0f) normalized = 1.0f;
-
-        uint16_t bar_top = y_top + (uint16_t)(normalized * (float)height);
-        if (bar_top < y_bot) {
-            uint16_t color;
-            if (normalized < 0.25f) color = COLOR_CH1;
-            else if (normalized < 0.5f) color = COLOR_GREEN;
-            else if (normalized < 0.75f) color = COLOR_CYAN;
-            else color = COLOR_GRID;
-            lcd_fill_rect(x, bar_top, 1, y_bot - bar_top, color);
-        }
-
-        if (fft_result.max_hold_db != NULL) {
-            float mh_norm = (ref_db - fft_result.max_hold_db[bin]) / range_db;
-            if (mh_norm >= 0.0f && mh_norm <= 1.0f) {
-                uint16_t mh_y = y_top + (uint16_t)(mh_norm * (float)height);
-                if (mh_y >= y_top && mh_y < y_bot && (x & 1) == 0)
-                    lcd_set_pixel(x, mh_y, COLOR_RED);
-            }
-        }
-    }
-
-    /* Horizontal grid lines (every 10dB) */
-    float db;
-    for (db = ref_db; db > ref_db - range_db; db -= 10.0f) {
-        float normalized = (ref_db - db) / range_db;
-        uint16_t y = y_top + (uint16_t)(normalized * (float)height);
-        if (y > y_top && y < y_bot)
-            for (x = 0; x < LCD_WIDTH; x += 4)
-                lcd_set_pixel(x, y, COLOR_GRID);
-    }
-
-    if (height > 80) {
-        for (db = ref_db; db > ref_db - range_db; db -= 20.0f) {
-            float normalized = (ref_db - db) / range_db;
-            uint16_t y = y_top + (uint16_t)(normalized * (float)height);
-            if (y > y_top + 8 && y < y_bot - 8) {
-                int db_int = (int)db;
-                char label[8];
-                int pos = 0;
-                if (db_int < 0) { label[pos++] = '-'; db_int = -db_int; }
-                if (db_int >= 100) label[pos++] = (char)('0' + db_int / 100);
-                if (db_int >= 10)  label[pos++] = (char)('0' + (db_int / 10) % 10);
-                label[pos++] = (char)('0' + db_int % 10);
-                label[pos] = '\0';
-                font_draw_string(2, y - 5, label, COLOR_GRAY, COLOR_BLACK, &font_small);  /* opaque: see draw_fft_axis_labels */
-            }
-        }
-    }
-
-    uint8_t p;
-    for (p = 0; p < fft_result.num_peaks && p < 3; p++) {
-        uint16_t peak_bin = fft_result.peaks[p].bin;
-        if (peak_bin < zoom_start || peak_bin > zoom_end) continue;
-
-        uint16_t peak_x = (uint16_t)((uint32_t)(peak_bin - zoom_start)
-                          * LCD_WIDTH / zoom_span);
-        float norm = (ref_db - fft_result.peaks[p].level_db) / range_db;
-        if (norm < 0.0f) norm = 0.0f;
-        uint16_t peak_y = y_top + (uint16_t)(norm * (float)height);
-
-        if (peak_y >= y_top + 4 && peak_x > 2 && peak_x < LCD_WIDTH - 2) {
-            lcd_set_pixel(peak_x, peak_y - 3, COLOR_RED);
-            lcd_set_pixel(peak_x - 1, peak_y - 2, COLOR_RED);
-            lcd_set_pixel(peak_x, peak_y - 2, COLOR_RED);
-            lcd_set_pixel(peak_x + 1, peak_y - 2, COLOR_RED);
-        }
-
-        /* The per-peak harmonic tags ("Fund", "H2", ...) are RATIOS between
-         * bins, so they stay true whatever the sample rate turns out to be —
-         * unlike an absolute Hz figure, which is why one is drawn here and
-         * the other is not. */
-        if (fft_result.peaks[p].label[0] != '\0' && peak_x > 8 && peak_x < LCD_WIDTH - 30) {
-            /* Keep the tag below the source/peak header, which occupies
-             * y_top + 2 .. y_top + 2 + font height. The tallest peak reaches
-             * the headroom line just under the header, so its tag sat on top
-             * of "LIVE CH1 pk ..." on the bench (2026-09-22). */
-            int16_t tag_y = (int16_t)peak_y - 12;
-            int16_t tag_min = (int16_t)y_top + 2 + (int16_t)font_small.height + 1;
-            if (tag_y < tag_min) tag_y = tag_min;
-            font_draw_string(peak_x - 8, (uint16_t)tag_y,
-                             fft_result.peaks[p].label, COLOR_ORANGE, COLOR_ORANGE, &font_small);
-        }
-    }
-
-    /* Source + peak header. The peak is quoted in Hz only when the sample
-     * rate is known — the demo signal's by construction, the live record's
-     * when the timebase code in force is a measured one (fft_live_axis_known).
-     * Otherwise it is quoted as a bin index, which needs no rate to be true. */
+    /* ── Header strip: opaque text on black, never touched below ── */
     {
         char hdr[40];
         char freq_str[16];
@@ -2606,39 +2783,165 @@ static void draw_fft_region(uint16_t y_top, uint16_t height)
             snprintf(hdr, sizeof(hdr), "%s  pk bin %u  --", tag,
                      (unsigned)fft_result.peaks[0].bin);
         }
-        font_draw_string(4, y_top + 2, hdr, color, color, &font_small);
+        const char *win_names[] = { "Rect", "Hann", "Hamm", "BHar", "Flat" };
+        const char *win_name = (cfg->window < FFT_WINDOW_COUNT)
+                               ? win_names[cfg->window] : "?";
+        const uint16_t hw = font_string_width(hdr, &font_small);
+        const uint16_t ww = font_string_width(win_name, &font_small);
+        const uint16_t wx = (uint16_t)(LCD_WIDTH - 4 - ww);
+
+        lcd_fill_rect(0, y_top, LCD_WIDTH, 2, COLOR_BLACK);
+        lcd_fill_rect(0, y_top + 2, 4, font_small.height, COLOR_BLACK);
+        font_draw_string(4, y_top + 2, hdr, color, COLOR_BLACK, &font_small);
+        if (4 + hw < wx)
+            lcd_fill_rect(4 + hw, y_top + 2, wx - 4 - hw, font_small.height, COLOR_BLACK);
+        font_draw_string(wx, y_top + 2, win_name, COLOR_GRAY, COLOR_BLACK, &font_small);
+        lcd_fill_rect(wx + ww, y_top + 2, LCD_WIDTH - wx - ww, font_small.height, COLOR_BLACK);
+        lcd_fill_rect(0, y_top + 2 + font_small.height, LCD_WIDTH, 1, COLOR_BLACK);
     }
 
-    if (height > 80)
-        draw_fft_axis_labels(y_bot, fs, zoom_start, zoom_end);
+    /* ── Grid rows (every 10 dB), and the overlays, laid out up front ── */
+    uint16_t grid_y[16];
+    uint8_t n_grid = 0;
+    fft_overlay_t ovl[FFT_OVL_MAX];
+    uint8_t n_ovl = 0;
+    float db;
+    for (db = ref_db; db > ref_db - range_db && n_grid < 16; db -= 10.0f) {
+        float normalized = (ref_db - db) / range_db;
+        uint16_t y = plot_top + (uint16_t)(normalized * plot_h);
+        if (y >= hdr_bot && y < y_bot)
+            grid_y[n_grid++] = y;
+    }
 
-    const char *win_names[] = { "Rect", "Hann", "Hamm", "BHar", "Flat" };
-    const char *win_name = (cfg->window < FFT_WINDOW_COUNT)
-                           ? win_names[cfg->window] : "?";
-    font_draw_string_right(LCD_WIDTH - 4, y_top + 2, win_name,
-                           COLOR_GRAY, COLOR_GRAY, &font_small);
+    if (height > 80) {
+        for (db = ref_db; db > ref_db - range_db; db -= 20.0f) {
+            float normalized = (ref_db - db) / range_db;
+            uint16_t y = plot_top + (uint16_t)(normalized * plot_h);
+            if (y > hdr_bot + 5 && y < y_bot - 8 && n_ovl < FFT_OVL_MAX) {
+                char lbl[8];
+                snprintf(lbl, sizeof(lbl), "%d", (int)db);
+                fft_ovl_text(&ovl[n_ovl++], FFT_OVL_TEXT_OPAQUE, 2, (uint16_t)(y - 5),
+                             COLOR_GRAY, lbl);
+            }
+        }
+    }
+
+    uint8_t p;
+    for (p = 0; p < fft_result.num_peaks && p < 3; p++) {
+        uint16_t peak_bin = fft_result.peaks[p].bin;
+        if (peak_bin < zoom_start || peak_bin > zoom_end) continue;
+
+        uint16_t peak_x = (uint16_t)((uint32_t)(peak_bin - zoom_start)
+                          * LCD_WIDTH / zoom_span);
+        float norm = (ref_db - fft_result.peaks[p].level_db) / range_db;
+        if (norm < 0.0f) norm = 0.0f;
+        uint16_t peak_y = plot_top + (uint16_t)(norm * plot_h);
+
+        if (peak_y >= hdr_bot + 3 && peak_x > 2 && peak_x < LCD_WIDTH - 2 &&
+            n_ovl < FFT_OVL_MAX) {
+            fft_overlay_t *o = &ovl[n_ovl++];
+            o->kind = FFT_OVL_MARKER; o->x = peak_x; o->y = peak_y;
+            o->fg = COLOR_RED; o->text[0] = '\0';
+            o->x0 = (uint16_t)(peak_x - 1); o->x1 = (uint16_t)(peak_x + 2);
+        }
+
+        /* The per-peak harmonic tags ("Fund", "H2", ...) are RATIOS between
+         * bins, so they stay true whatever the sample rate turns out to be --
+         * unlike an absolute Hz figure, which is why one is drawn here and
+         * the other is not. Kept below the header strip. */
+        if (fft_result.peaks[p].label[0] != '\0' && peak_x > 8 &&
+            peak_x < LCD_WIDTH - 30 && n_ovl < FFT_OVL_MAX) {
+            int16_t tag_y = (int16_t)peak_y - 12;
+            if (tag_y < (int16_t)hdr_bot) tag_y = (int16_t)hdr_bot;
+            fft_ovl_text(&ovl[n_ovl++], FFT_OVL_TEXT, (uint16_t)(peak_x - 8),
+                         (uint16_t)tag_y, COLOR_ORANGE, fft_result.peaks[p].label);
+        }
+    }
+
+    if (height > 80) {
+        /* Frequency-axis end labels (same text as draw_fft_axis_labels):
+         * opaque, because grey on amber bars was invisible (FFT-live S2). */
+        for (uint8_t side = 0; side < 2 && n_ovl < FFT_OVL_MAX; side++) {
+            char lbl[12];
+            fft_live_axis_label(fs, FFT_SIZE, side ? zoom_end : zoom_start,
+                                lbl, sizeof(lbl));
+            uint16_t w = font_string_width(lbl, &font_small);
+            fft_ovl_text(&ovl[n_ovl++], FFT_OVL_TEXT_OPAQUE,
+                         side ? (uint16_t)(LCD_WIDTH - 2 - w) : 2u,
+                         (uint16_t)(y_bot - 10), COLOR_WHITE, lbl);
+        }
+    }
+
+    /* ── One composed column at a time, one window each ── */
+    drawstat_begin(&dm);
+    const uint16_t col_top = hdr_bot;
+    const uint16_t col_h = (uint16_t)(y_bot - col_top);
+    for (x = 0; x < LCD_WIDTH; x++) {
+        uint16_t bin = zoom_start + (uint16_t)((uint32_t)x * zoom_span / LCD_WIDTH);
+        if (bin >= FFT_BINS) bin = FFT_BINS - 1;
+
+        float dbv = draw_data[bin];
+        float normalized = (ref_db - dbv) / range_db;
+        if (normalized < 0.0f) normalized = 0.0f;
+        if (normalized > 1.0f) normalized = 1.0f;
+
+        uint16_t bar_top = plot_top + (uint16_t)(normalized * plot_h);
+        if (bar_top < col_top) bar_top = col_top;
+        if (bar_top > y_bot) bar_top = y_bot;
+        uint16_t color;
+        if (normalized < 0.25f) color = COLOR_CH1;
+        else if (normalized < 0.5f) color = COLOR_GREEN;
+        else if (normalized < 0.75f) color = COLOR_CYAN;
+        else color = COLOR_GRID;
+        uint16_t r = 0;
+        for (; r < bar_top - col_top; r++) fft_col[r] = COLOR_BLACK;
+        for (; r < col_h; r++)             fft_col[r] = color;
+
+        if ((x & 3u) == 0u)
+            for (uint8_t g = 0; g < n_grid; g++)
+                fft_col[grid_y[g] - col_top] = COLOR_GRID;
+
+        if (fft_result.max_hold_db != NULL && (x & 1u) == 0u) {
+            float mh_norm = (ref_db - fft_result.max_hold_db[bin]) / range_db;
+            if (mh_norm >= 0.0f && mh_norm <= 1.0f) {
+                uint16_t mh_y = plot_top + (uint16_t)(mh_norm * plot_h);
+                if (mh_y >= col_top && mh_y < y_bot)
+                    fft_col[mh_y - col_top] = COLOR_RED;
+            }
+        }
+
+        for (uint8_t i = 0; i < n_ovl; i++)
+            if (x >= ovl[i].x0 && x < ovl[i].x1)
+                fft_ovl_column(&ovl[i], x, fft_col, col_top, y_bot);
+
+        lcd_blit_rect(x, col_top, 1, col_h, fft_col);
+    }
+    drawstat_end(DS_FFT_COLS, &dm);
 }
 
 void draw_fft_screen(void)
 {
-    lcd_fill_rect(0, SCOPE_TOP, LCD_WIDTH, SCOPE_H, COLOR_BLACK);
+    /* Only the 2-px margins are blanked here; draw_fft_region() repaints
+     * every column of its own area in one pass (no full-area clear, which
+     * flickered at the redraw rate). */
+    lcd_fill_rect(0, SCOPE_TOP, LCD_WIDTH, 2, COLOR_BLACK);
+    lcd_fill_rect(0, SCOPE_TOP + SCOPE_H - 2, LCD_WIDTH, 2, COLOR_BLACK);
     draw_fft_region(SCOPE_TOP + 2, SCOPE_H - 4);
 }
 
 void draw_split_screen(uint32_t frame)
 {
-    lcd_fill_rect(0, SCOPE_TOP, LCD_WIDTH, SCOPE_H, COLOR_BLACK);
-
+    /* Flicker-free like draw_fft_region(): nothing is blanked ahead of time.
+     * Each column of the top band is composed in RAM -- black, its grid
+     * dots, the centre line, the trace pixel, the DEMO label -- and sent in
+     * one window, so every pixel is written once with its final value. The
+     * old version cleared the whole split area every frame and flickered
+     * hard on the bench (2026-11-09). */
     uint16_t scope_top = SCOPE_TOP;
     uint16_t scope_bot = SCOPE_TOP + SCOPE_H / 2 - 1;
     uint16_t scope_mid = (scope_top + scope_bot) / 2;
+    uint16_t band_h = (uint16_t)(scope_bot - scope_top);
     uint16_t x;
-
-    for (x = 0; x < LCD_WIDTH; x += 32)
-        for (uint16_t y = scope_top; y < scope_bot; y += 2)
-            lcd_set_pixel(x, y, COLOR_GRID);
-    for (x = 0; x < LCD_WIDTH; x++)
-        lcd_set_pixel(x, scope_mid, COLOR_GRID_CENTER);
 
     /* Top half: the real CH1 record when there is one. Half-height, so the
      * same y-transform as the full trace with SCOPE_H replaced by the band
@@ -2646,38 +2949,58 @@ void draw_split_screen(uint32_t frame)
     const volatile uint8_t *b1 = fpga_get_ch1_buf();
     bool trace_live = fpga_data_ready() && b1 != NULL;
 
-    if (trace_live) {
-        uint16_t band_h = (uint16_t)(scope_bot - scope_top);
-        /* Start past the invalid head (scope_record.h), like the trace. */
-        for (x = 0; x < LCD_WIDTH && x + SCOPE_RECORD_HEAD_SKIP < FPGA_ADC_BUF_SIZE; x++) {
-            int16_t wy = (int16_t)scope_mid -
-                         (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);
-            if (wy >= (int16_t)scope_top && wy < (int16_t)scope_bot)
-                lcd_set_pixel(x, (uint16_t)wy, COLOR_CH1);
-        }
-    } else {
-        static const int8_t sin_lut[64] = {
-             0, 10, 19, 29, 38, 47, 56, 63, 71, 77, 83, 88, 92, 96, 98, 99,
-            100, 99, 98, 96, 92, 88, 83, 77, 71, 63, 56, 47, 38, 29, 19, 10,
-             0,-10,-19,-29,-38,-47,-56,-63,-71,-77,-83,-88,-92,-96,-98,-99,
-           -100,-99,-98,-96,-92,-88,-83,-77,-71,-63,-56,-47,-38,-29,-19,-10,
-        };
-        for (x = 0; x < LCD_WIDTH; x++) {
+    static const int8_t sin_lut[64] = {
+         0, 10, 19, 29, 38, 47, 56, 63, 71, 77, 83, 88, 92, 96, 98, 99,
+        100, 99, 98, 96, 92, 88, 83, 77, 71, 63, 56, 47, 38, 29, 19, 10,
+         0,-10,-19,-29,-38,-47,-56,-63,-71,-77,-83,-88,-92,-96,-98,-99,
+       -100,-99,-98,-96,-92,-88,-83,-77,-71,-63,-56,-47,-38,-29,-19,-10,
+    };
+
+    /* The DEMO label is composited into the columns like the FFT's labels,
+     * so it does not blink as they are repainted. */
+    fft_overlay_t demo;
+    fft_ovl_text(&demo, FFT_OVL_TEXT, 4, (uint16_t)(scope_top + 2), COLOR_ORANGE,
+                 "DEMO TRACE");
+    const uint16_t col_h = (uint16_t)(band_h + 1);   /* scope_top..scope_bot */
+
+    for (x = 0; x < LCD_WIDTH; x++) {
+        uint16_t r;
+        for (r = 0; r < col_h; r++) fft_col[r] = COLOR_BLACK;
+        if ((x & 31u) == 0u)
+            for (r = 0; r < (uint16_t)(scope_bot - scope_top); r += 2)
+                fft_col[r] = COLOR_GRID;
+        fft_col[scope_mid - scope_top] = COLOR_GRID_CENTER;
+
+        int16_t wy = -1;
+        if (trace_live) {
+            /* Start past sample 0 (scope_record.h), like the trace. */
+            if (x + SCOPE_RECORD_HEAD_SKIP < FPGA_ADC_BUF_SIZE)
+                wy = (int16_t)scope_mid -
+                     (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);
+        } else if (SCOPE_DEMO_REACHABLE) {
             uint8_t idx = (uint8_t)((x * 4 + frame) & 0x3F);
-            int16_t wy = scope_mid - (sin_lut[idx] * 25 / 100);
-            if (wy >= (int16_t)scope_top && wy < (int16_t)scope_bot)
-                lcd_set_pixel(x, (uint16_t)wy, COLOR_CH1);
+            wy = (int16_t)(scope_mid - (sin_lut[idx] * 25 / 100));
         }
-        /* An animated sine that no probe produced. Say so. */
-        font_draw_string(4, scope_top + 2, "DEMO TRACE",
-                         COLOR_ORANGE, COLOR_ORANGE, &font_small);
+        if (wy >= (int16_t)scope_top && wy < (int16_t)scope_bot)
+            fft_col[wy - scope_top] = COLOR_CH1;
+
+        if (SCOPE_DEMO_REACHABLE && !trace_live && x >= demo.x0 && x < demo.x1)
+            fft_ovl_column(&demo, x, fft_col, scope_top, (uint16_t)(scope_top + col_h));
+
+        lcd_blit_rect(x, scope_top, 1, col_h, fft_col);
     }
 
     uint16_t divider_y = SCOPE_TOP + SCOPE_H / 2;
-    for (x = 0; x < LCD_WIDTH; x++)
-        lcd_set_pixel(x, divider_y, COLOR_GRID_CENTER);
+    lcd_fill_rect(0, divider_y, LCD_WIDTH, 1, COLOR_GRID_CENTER);
 
-    draw_fft_region(divider_y + 1, SCOPE_H / 2 - 2);
+    /* draw_fft_region() repaints its own rows; blank only what lies below
+     * it (the old full clear covered these too). */
+    const uint16_t fft_top = (uint16_t)(divider_y + 1);
+    const uint16_t fft_h = (uint16_t)(SCOPE_H / 2 - 2);
+    draw_fft_region(fft_top, fft_h);
+    if (fft_top + fft_h < SCOPE_TOP + SCOPE_H)
+        lcd_fill_rect(0, (uint16_t)(fft_top + fft_h), LCD_WIDTH,
+                      (uint16_t)(SCOPE_TOP + SCOPE_H - fft_top - fft_h), COLOR_BLACK);
 }
 
 /* Waterfall
@@ -2814,7 +3137,7 @@ void draw_waterfall_screen(void)
      * visibly rastered left-to-right, top-to-bottom over seconds.
      *
      * Now: one window per history row, and each row is converted once into
-     * waterfall_line and streamed row_height times. 65 set_windows and 192
+     * waterfall_line and streamed row_height times. 57 set_windows and 168
      * lcd_write_pixels() calls per frame, with the same pixels at the same
      * coordinates.
      *
@@ -2828,8 +3151,8 @@ void draw_waterfall_screen(void)
      *
      * The clear is gone too: the block covers every pixel it draws over, so
      * the only part of the plot that still needs clearing is the residual
-     * strip left when SCOPE_H is not a multiple of WATERFALL_ROWS (14 rows
-     * at the current 206/64). That halves the pixel writes as well.
+     * strip left when SCOPE_H is not a multiple of WATERFALL_ROWS (0 px
+     * at the current 168/56 and slice 1's 192/64; 14 at the old 206/64). That halves the pixel writes as well.
      *
      * Why not scroll-and-append, which would be O(1 row)? The history
      * scrolls by exactly one row per frame, so 63 of 64 rows are unchanged
@@ -2846,7 +3169,7 @@ void draw_waterfall_screen(void)
     if (row_height < 1) row_height = 1;
 
     uint16_t rows_drawn = WATERFALL_ROWS;
-    if ((uint32_t)rows_drawn * row_height > SCOPE_H)
+    if ((uint32_t)rows_drawn * row_height > (uint32_t)SCOPE_H)
         rows_drawn = (uint16_t)(SCOPE_H / row_height);
     uint16_t block_h = (uint16_t)(rows_drawn * row_height);
 
@@ -2881,3 +3204,15 @@ void draw_waterfall_screen(void)
 }
 
 #endif /* FEATURE_FFT */
+
+/*
+ * Throttled badge refresh, called from the display task (main.c) at a low
+ * fixed rate -- NOT from the capture-rate compositor (see the 2026-08-14
+ * warning in scope_ui_draw_waveform_area). Same code a full repaint runs, so
+ * the badges show what a repaint would; the caller gates on a new committed
+ * frame so a settled screen is not re-measured.
+ */
+void scope_ui_strip_refresh(void)
+{
+    draw_strip(scope_state_get(), theme_get());
+}

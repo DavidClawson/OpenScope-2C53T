@@ -10,7 +10,7 @@ bitstream, so an alternate image (e.g. a diagnostic design) can be built in via
 Input formats
 -------------
   *.fs   Gowin ASCII bitstream — the format apicula writes and
-         `~/gw1n2-apicula/tools/bin2fs.py` produces.  Each significant line is a
+         `~/projects/fpga-support/gw1n2-apicula/tools/bin2fs.py` produces.  Each significant line is a
          run of '0'/'1' characters, MSB first, one command or frame per line;
          '//' comment lines and blank lines are ignored.  All bit lines are
          concatenated and packed MSB-first into bytes (total bits must be a

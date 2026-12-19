@@ -22,14 +22,18 @@
  */
 
 #include "fpga.h"
+#include "acq_gate.h"
+#include "avg_sample.h"
 #include "fpga_cal_table.h"
 #include "fpga_meter_plan.h"
 #include "meter_data.h"
 #include "scope_trigger.h"
 #include "../dsp/trig_edge.h"
+#include "../dsp/trig_pos.h"
 #include "../ui/ui.h"
 #include "../ui/scope_state.h"
 #include "../ui/scope_timebase.h"
+#include "../ui/scope_mask.h"
 #include "../ui/meter_voltage_wave.h"
 #include "at32f403a_407.h"
 #include "FreeRTOS.h"
@@ -2589,6 +2593,10 @@ static void fpga_usart_rx_task(void *pv)
          * frame family/range rules, and keep H2/MISO counts in status/trace for
          * the still-unresolved calibration/frontend investigation.
          */
+        /* The SoC woke for this transition and echoed the selector word:
+         * its frames belong to the commanded function. */
+        meter_data_set_function_confirmed(fpga.meter_soc_wake_ms != 0xFFFFu &&
+                                          fpga.meter_selector_confirmed != 0U);
         meter_data_process_frame(event.frame, parse_submode);
 
         /*
@@ -2664,6 +2672,28 @@ static void fpga_send_meter_poll_sequence(uint8_t submode)
                                   (uint8_t)(plan.start_word & 0x00FFU));
 }
 
+/* Function changes run HERE, not in the button task (softkey UI, 2026-10-06).
+ * fpga_set_meter_mode() waits for the meter chip to restart: ~1.4 s, up to
+ * ~4.5 s (F35), and called from the input task it froze every button for that
+ * long. The UI now changes function at once and shows dashes; this task
+ * applies the newest request, so a run of presses costs one transition. */
+static TaskHandle_t       meter_poll_handle;
+static volatile int16_t   meter_mode_request = -1;
+
+void fpga_request_meter_mode(uint8_t submode)
+{
+#if FPGA_WARM_HANDOFF_TEST && !FPGA_METER_SUBMODES
+    (void)submode;
+    return;
+#endif
+    if (!meter_poll_handle) {            /* no poll task in this build */
+        fpga_set_meter_mode(submode);
+        return;
+    }
+    meter_mode_request = submode;
+    xTaskNotifyGive(meter_poll_handle);
+}
+
 static void fpga_meter_poll_task(void *pv)
 {
     (void)pv;
@@ -2671,7 +2701,20 @@ static void fpga_meter_poll_task(void *pv)
     extern volatile uint8_t meter_submode;
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(250));  /* ~4 Hz */
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));  /* ~4 Hz, or a request */
+        int16_t req = meter_mode_request;
+        if (req >= 0 && fpga.initialized) {
+            meter_mode_request = -1;
+            if (current_mode == MODE_MULTIMETER) {
+                fpga_set_meter_mode((uint8_t)req);
+                /* Left the meter while the chip was switching? The display
+                 * task already put the scope's front end back, and this
+                 * transition just re-postured it for the meter. */
+                if (current_mode != MODE_MULTIMETER)
+                    fpga_set_meter_mux(false);
+            }
+            continue;
+        }
         if (fpga.initialized && current_mode == MODE_MULTIMETER &&
             !meter_transition_busy) {
             if (fpga_meter_needs_activation) {
@@ -3017,6 +3060,32 @@ static volatile uint8_t *acq_write_ch2(void)
  * the newest commit against a frame one commit older (2026-09-23). */
 static volatile bool acq_stage_ordered = false;
 static volatile bool acq_pub_ordered = false;
+/* The same for peak detect (M67): the record holds min/max pairs. */
+static volatile bool acq_stage_peak = false;
+static volatile bool acq_pub_peak = false;
+bool fpga_acq_record_peak(void) { return acq_pub_peak; }
+/* And averaging (M69): the fractions, staged and published like the samples. */
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+static int8_t acq_stage_frac[2][FPGA_ADC_BUF_SIZE];
+static int8_t acq_pub_frac[2][FPGA_ADC_BUF_SIZE];
+static volatile bool acq_stage_avg = false;
+static volatile bool acq_pub_avg = false;
+#endif
+const volatile int8_t *fpga_acq_frac(const volatile uint8_t *p)
+{
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+    if (acq_pub_avg && p >= fpga.ch1_buf && p < fpga.ch1_buf + FPGA_ADC_BUF_SIZE)
+        return acq_pub_frac[0] + (p - fpga.ch1_buf);
+    if (acq_pub_avg && p >= fpga.ch2_buf && p < fpga.ch2_buf + FPGA_ADC_BUF_SIZE)
+        return acq_pub_frac[1] + (p - fpga.ch2_buf);
+#else
+    (void)p;
+#endif
+    return NULL;
+}
+/* And where its trigger is (M68): 512 unless our own FPGA was told otherwise. */
+static volatile int32_t acq_stage_trig_idx = 512;
+static volatile int32_t acq_pub_trig_idx = 512;
 
 static void fpga_acq_frames_commit(void)
 {
@@ -3026,6 +3095,12 @@ static void fpga_acq_frames_commit(void)
     memcpy((void *)fpga.ch1_buf, acq_stage_ch1, FPGA_ADC_BUF_SIZE);
     memcpy((void *)fpga.ch2_buf, acq_stage_ch2, FPGA_ADC_BUF_SIZE);
     acq_pub_ordered = acq_stage_ordered;
+    acq_pub_peak = acq_stage_peak;
+#if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
+    if (acq_stage_avg) memcpy(acq_pub_frac, acq_stage_frac, sizeof acq_pub_frac);
+    acq_pub_avg = acq_stage_avg;
+#endif
+    acq_pub_trig_idx = acq_stage_trig_idx;
     acq_frame_gen++;                                   /* even: stable */
 }
 
@@ -3458,6 +3533,11 @@ static volatile uint16_t acq_auto_wait_ms = 0;
  * fpga_reconcile_trigger_after_arm() hands the register to the UI level
  * right after the arm; fpga_apply_trigger_level() is the ONLY runtime path. */
 static volatile uint8_t acq_trig_code = 0xAD;
+/* Poll start after a handover = one fill + this. Stock's bitstream holds
+ * ~200 ms first, so 100 is early enough there; ours refills at once. */
+#ifndef FPGA_ACQ_POLL_MARGIN_MS
+#define FPGA_ACQ_POLL_MARGIN_MS 100
+#endif
 /* EXP-47: a reg-0x08 or reg-0x01 write drops the capture in flight (NORMAL
  * stayed frozen after level +100 -> 0). The apply entry points raise this;
  * the acq task clears capture_in_flight on it and re-primes. */
@@ -3478,6 +3558,42 @@ static volatile uint16_t acq_poll_gap_ms = 30;   /* EXP-54: poll cadence after t
 static volatile bool     acq_unrotate = true;    /* 2026-09-22: seam-based (dev plan 2.3); `fpga unrotate off` for the raw record */
 static volatile int16_t  acq_unrotate_offset = 0;
 static volatile uint8_t  acq_read_br = 0xFF;
+/* EXP-72 (2026-10-05): handover log. One entry per PC0-strobed read: ms
+ * since the previous handover, roll reads polled in between, strobes on this
+ * pair. Heap block taken on the first `fpga holdlog on` (coldtrace static RAM
+ * is full); recorded in the task, so the measured window carries no shell
+ * traffic. */
+static fpga_holdlog_ent_t *acq_holdlog;
+static volatile uint16_t   acq_holdlog_n;
+static volatile bool       acq_holdlog_on;
+/* EXP-72: AUTO budget measured from the last HANDOVER instead of the last
+ * commit. ON (default since EXP-72): once no handover has come for a whole
+ * budget, every roll read is shown (33/s at 0x10) -- what stock does with a
+ * quiet input. OFF (v0.4.1 behaviour, `fpga autolive off`): AUTO commits one
+ * roll read per budget (2.1/s) and discards the rest. Either way a triggering
+ * input shows only handed-over records (3.4/s at 0x10, the FPGA's hold). */
+static volatile bool       acq_auto_live = true;
+void fpga_acq_auto_live_set(bool on) { acq_auto_live = on; }
+bool fpga_acq_auto_live_get(void)    { return acq_auto_live; }
+bool fpga_holdlog_start(void)
+{
+    if (!acq_holdlog)
+        acq_holdlog = (fpga_holdlog_ent_t *)pvPortMalloc(FPGA_HOLDLOG_N * sizeof(fpga_holdlog_ent_t));
+    if (!acq_holdlog) return false;
+    acq_holdlog_on = false;
+    acq_holdlog_n = 0;
+    acq_holdlog_on = true;
+    return true;
+}
+void fpga_holdlog_stop(void) { acq_holdlog_on = false; }
+bool fpga_holdlog_active(void) { return acq_holdlog_on; }
+uint16_t fpga_holdlog_count(void) { return acq_holdlog_n; }
+bool fpga_holdlog_get(uint16_t i, fpga_holdlog_ent_t *out)
+{
+    if (!acq_holdlog || i >= acq_holdlog_n) return false;
+    *out = acq_holdlog[i];
+    return true;
+}
 static volatile uint32_t acq_gate_skips = 0;   /* reads the gate prevented */
 /* Reg 0x01 value currently in force -- the ONE variable that mirrors the
  * hardware register. 0x08 is what the arm block writes at config time; the
@@ -3558,9 +3674,42 @@ uint16_t fpga_acq_auto_wait_get(void)
     float ms = 3.0f * 1024.0f / fs * 1000.0f + 230.0f;
     if (ms < (float)FPGA_AUTO_TRIG_WAIT_MS) ms = (float)FPGA_AUTO_TRIG_WAIT_MS;
     if (ms > 1000.0f) ms = 1000.0f;
+    /* A record that starts after the trigger (M68) takes that much longer. */
+    if (fpga_acq_pos_samples_after() > 1024)
+        ms += (float)(fpga_acq_pos_samples_after() - 1024) / fs * 1000.0f;
+    if (ms > 60000.0f) ms = 60000.0f;
     return (uint16_t)ms;
 }
 bool fpga_acq_auto_wait_is_override(void) { return acq_auto_wait_ms != 0; }
+
+/* ── Trigger state for the UI (F05, softkey UI P2 slice 2, 2026-12-16) ──
+ * The badge used to be fixed text per mode: "Trig'd" in NORMAL whether or
+ * not anything had triggered. The acquisition task publishes what it saw;
+ * this turns it into the state a scope shows. "Recent" is two of the
+ * FPGA's own cycles (a 1024-sample fill plus the ~200 ms hold, EXP-72) plus
+ * slack, at least a second, so the badge does not flicker between records. */
+static volatile uint32_t acq_trig_last_tick;   /* last committed TRIGGERED record */
+static volatile bool     acq_trig_any;         /* one has been committed at all */
+static volatile bool     acq_single_done_pub;  /* SINGLE has its record */
+static volatile bool     acq_single_rearm_req; /* the UI asked for another */
+
+void fpga_acq_single_rearm(void) { acq_single_rearm_req = true; }
+
+fpga_trig_state_t fpga_acq_trigger_state(void)
+{
+    const scope_state_t *ss = scope_state_get();
+    const trigger_mode_t mode = ss ? ss->trigger.mode : TRIG_AUTO;
+    if (mode == TRIG_SINGLE)
+        return acq_single_done_pub ? FPGA_TRIG_ST_DONE : FPGA_TRIG_ST_ARMED;
+    const float fs = scope_timebase_sample_rate(acq_rate_idx);
+    uint32_t window_ms = (fs > 0.0f) ? (uint32_t)(2.0f * (1024.0f / fs * 1000.0f + 250.0f)) + 500u
+                                     : 1500u;
+    if (window_ms < 1000u) window_ms = 1000u;
+    const bool recent = acq_trig_any &&
+        (xTaskGetTickCount() - acq_trig_last_tick) <= pdMS_TO_TICKS(window_ms);
+    if (recent) return FPGA_TRIG_ST_TRIGD;
+    return (mode == TRIG_NORMAL) ? FPGA_TRIG_ST_WAIT : FPGA_TRIG_ST_AUTO;
+}
 void fpga_acq_pair_gap_set(uint16_t ms)   { acq_pair_gap_ms = ms; }
 void fpga_acq_post_edge_set(uint16_t ms)  { acq_post_edge_ms = ms; }
 /* Post-edge delay in force. Override if set; else DERIVED (EXP-46, 2026-09-14,
@@ -3578,7 +3727,7 @@ uint16_t fpga_acq_post_edge_get(void)
     /* EXP-54: poll START after a handover. The FPGA holds ~189 ms then needs
      * one fill before the next record can be complete (EXP-46's bracket);
      * start polling a little early -- a read before completion is harmless. */
-    float ms = 1024.0f / fs * 1000.0f + 100.0f;
+    float ms = 1024.0f / fs * 1000.0f + (float)FPGA_ACQ_POLL_MARGIN_MS;
     if (ms > 5000.0f) ms = 5000.0f;
     return (uint16_t)ms;
 }
@@ -3594,6 +3743,72 @@ void     fpga_acq_poll_gap_set(uint16_t ms)  { acq_poll_gap_ms = ms ? ms : 30u; 
  * setting means what it says in NORMAL/SINGLE; `fpga edgefilter off` restores
  * the either-edge behaviour for comparison. */
 static bool acq_edge_filter = true;
+/* M66 (2026-12-18): our own bitstream selects the edge itself, reg 0x09:
+ * bits 1..0 = 0 either / 1 rising / 2 falling, bits 7..4 = hysteresis in ADC
+ * counts (unit #1's noise peaks at 2.5). Only builds that carry that bitstream
+ * define FPGA_HW_EDGE_SELECT; stock's has no such register. The MCU filter
+ * stays on behind it, for the one record begun before a change. `fpga
+ * edgefilter off` asks for either edge here too, so it still means "both". */
+#ifndef FPGA_HW_EDGE_SELECT
+#define FPGA_HW_EDGE_SELECT 0
+#endif
+#define FPGA_HW_EDGE_HYST 4u
+/* Peak detect compares every ADC sample, thousands of times more of them, so
+ * rarer noise extremes count. */
+#define FPGA_HW_EDGE_HYST_PEAK 6u
+/* Averaging takes the noise well below a count, so small signals can trigger. */
+#define FPGA_HW_EDGE_HYST_AVG 1u
+/* Record format, reg 0x0A (M67): bit 1 = time-ordered by the FPGA (`fpga
+ * unrotate`), bit 0 = peak detect. 0 / -1 = stock's rotated format. */
+static volatile fpga_acquire_t acq_mode = FPGA_ACQ_PLAIN;
+static volatile int16_t acq_hw_fmt = -1;
+bool fpga_acq_peak_set(bool on)
+{
+    return fpga_acq_mode_set(on ? FPGA_ACQ_PEAK : FPGA_ACQ_PLAIN);
+}
+bool fpga_acq_mode_set(fpga_acquire_t m)
+{
+    if (!FPGA_HW_EDGE_SELECT || (unsigned)m >= FPGA_ACQ_MODES) return false;
+    acq_mode = m;
+    return true;
+}
+fpga_acquire_t fpga_acq_mode_requested(void) { return acq_mode; }
+fpga_acquire_t fpga_acq_mode_active(void)
+{
+    return acq_hw_fmt <= 0 ? FPGA_ACQ_PLAIN : (acq_hw_fmt & 1) ? FPGA_ACQ_PEAK :
+           (acq_hw_fmt & 4) ? FPGA_ACQ_AVERAGE : FPGA_ACQ_PLAIN;
+}
+bool fpga_acq_peak_supported(void) { return FPGA_HW_EDGE_SELECT != 0; }
+bool fpga_acq_peak_requested(void) { return acq_mode == FPGA_ACQ_PEAK; }
+bool fpga_acq_peak_active(void)  { return acq_hw_fmt > 0 && (acq_hw_fmt & 1); }
+static inline bool acq_hw_ordered(void) { return acq_hw_fmt > 0 && (acq_hw_fmt & 2); }
+/* Trigger position, reg 0x0B (M68): the samples from the trigger to the end of
+ * the record. -1 = never written, and the FPGA boots at 512. */
+static volatile int32_t acq_hw_pos = -1;
+bool    fpga_acq_pos_supported(void)     { return FPGA_HW_EDGE_SELECT != 0; }
+int32_t fpga_acq_pos_samples_after(void) { return acq_hw_pos; }
+static volatile uint8_t acq_foreign = 0;
+bool fpga_wrong_design(void) { return acq_foreign >= ACQ_FOREIGN_LIMIT; }
+bool fpga_acq_trig_index(const volatile uint8_t *rec, bool rising, int32_t *idx)
+{
+    /* Exact by construction in peak detect and at any moved position: our FPGA
+     * counts from the sample that fired. In an averaged record the crossing
+     * can look one sample early, because its counts are rounded. */
+    if (fpga_acq_record_peak() || acq_pub_trig_idx != 512 ||
+        (acq_pub_ordered && fpga_acq_frac(fpga.ch1_buf) != NULL)) {
+        *idx = acq_pub_trig_idx;
+        return true;
+    }
+    *idx = trig_edge_anchor(rec, (int)acq_trig_code + (int)FPGA_ADC_OFFSET, rising);
+    return *idx >= 0;
+}
+int fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising)
+{
+    int32_t i;
+    return (fpga_acq_trig_index(rec, rising, &i) && i >= 0 && i < (int32_t)FPGA_ADC_BUF_SIZE) ? (int)i : -1;
+}
+static volatile int16_t acq_hw_edge_reg = -1;    /* reg 0x09 in force; -1 = not written */
+int16_t  fpga_acq_hw_edge_get(void)          { return acq_hw_edge_reg; }
 void     fpga_acq_edge_filter_set(bool on)   { acq_edge_filter = on; }
 bool     fpga_acq_edge_filter_get(void)      { return acq_edge_filter; }
 uint16_t fpga_acq_poll_gap_get(void)         { return acq_poll_gap_ms; }
@@ -3637,6 +3852,8 @@ static int32_t fpga_acq_unrotate_staging(bool triggered)
 {
     static uint8_t tmp[FPGA_ADC_BUF_SIZE];
     if (!triggered) return -1;
+    if (acq_hw_ordered()) return 0;              /* M67: arrived in time order */
+    if (fpga_acq_peak_active()) return -1;       /* min/max pairs: no seam to find */
     volatile uint8_t *bufs[2] = { acq_write_ch1(), acq_write_ch2() };
     uint32_t k = 0;
     /* Value step first, then linear prediction (fast periodic records whose
@@ -3661,13 +3878,15 @@ uint16_t fpga_acq_pair_gap_get(void)    { return acq_pair_gap_ms; }
 uint8_t fpga_acq_trig_code_get(void)      { return acq_trig_code; }
 
 /* UI trigger level (-100..100, screen pixels about mid-scale, the renderer's
- * own convention: SCOPE_H px == 256 counts, SCOPE_H = LCD_HEIGHT-16-18 = 206
- * in scope_ui.c) -> reg 0x08 code. Keep the 206 in step with scope_ui.c. */
+ * own convention: SCOPE_LEVEL_SPAN rows == 256 counts) -> reg 0x08 code. The height
+ * comes from scope_geom.h, the renderer's own definition: until 2026-12-15 it
+ * was a literal 206 here that had to be kept in step by hand; the softkey
+ * bar changed it to 192 and the measurement strip to 168. */
 uint8_t fpga_trigger_code_from_level(int level)
 {
     if (level < -100) level = -100;
     if (level >  100) level =  100;
-    int code = 128 + (level * 256) / 206;
+    int code = 128 + (level * 256) / SCOPE_LEVEL_SPAN;
     if (code < 1)   code = 1;
     if (code > 254) code = 254;
     return (uint8_t)code;
@@ -3731,6 +3950,27 @@ bool fpga_apply_trigger_level(int level)
         return false;
     fpga_scope_write_reg(0x08, code);
     acq_trig_code = code;
+    acq_reprime_req = true;
+    fpga_acq_resume();
+    return true;
+}
+
+/* Trigger SOURCE: reg 0x06, 0x00 = CH1, 0x01 = CH2 (desk sweep 2026-08-15;
+ * EXP-72: 0x01 with CH2 undriven gave zero handovers, 0x00 restored them).
+ * Until 2026-12-16 nothing wrote it after the arm burst's 0x00, so the
+ * "CH2" source in Settings moved the display's soft trigger and the mask's
+ * refusal while the hardware kept triggering on CH1. */
+static volatile uint8_t acq_trig_src;          /* 0 CH1, 1 CH2: what is in force */
+uint8_t fpga_acq_trig_source_get(void) { return acq_trig_src; }
+
+bool fpga_apply_trigger_source(uint8_t src)
+{
+    if (src > 1u)
+        return false;
+    if (!fpga_acq_pause())
+        return false;
+    fpga_scope_write_reg(0x06, src);
+    acq_trig_src = src;
     acq_reprime_req = true;
     fpga_acq_resume();
     return true;
@@ -3844,6 +4084,19 @@ static uint8_t fpga_warmtest_read_channel(uint8_t opcode, volatile uint8_t *buf)
     return s0;
 }
 
+#if FPGA_HW_EDGE_SELECT
+static void fpga_read_fractions(uint8_t opcode, int8_t *out)
+{
+    SPI3_CS_ASSERT();
+    spi3_xfer(opcode);
+    spi3_xfer(0xFF);
+    spi3_xfer(0xFF);
+    for (int i = 0; i < FPGA_ADC_BUF_SIZE; i++)
+        out[i] = (int8_t)spi3_xfer(0xFF);
+    SPI3_CS_DEASSERT();
+}
+#endif
+
 static void fpga_warmtest_acq_task(void *pv)
 {
     (void)pv;
@@ -3858,11 +4111,20 @@ static void fpga_warmtest_acq_task(void *pv)
      * hold until the mode is re-selected. */
     bool capture_in_flight = false;
     bool single_done = false;
+    /* SINGLE arm (OK, RUN, or selecting the mode): the FPGA holds a completed
+     * record until it is read (EXP-53), so the first read after an arm can
+     * return one captured BEFORE it -- on the bench (2026-12-16) OK with the
+     * signal already removed went straight to "Done" with the old signal.
+     * That read is consumed unpublished; it also starts the fresh capture. */
+    bool single_discard = false;
     uint32_t last_handover_tick = 0;   /* EXP-54: tick of the last PC0-strobed read */
     uint32_t last_read_tick = 0;
     uint32_t last_commit_tick = 0;
     uint32_t polls_since_handover = 0;
     trigger_mode_t last_mode = TRIG_AUTO;
+    /* Set while a hold below reads nothing (STOP, SINGLE done, a mask
+     * failure held); the first read after it drops a handover as stale. */
+    bool held = false;
     for (;;) {
         if (!fpga.initialized || fpga.bus_released) {
             vTaskDelay(pdMS_TO_TICKS(100));
@@ -3873,6 +4135,17 @@ static void fpga_warmtest_acq_task(void *pv)
          * shell-side bus user never interleaves with a half-read window. */
         if (acq_pause_req) {
             acq_pause_ack = true;
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
+        /* Mask pass/fail (docs/specs/scope/mask-pass-fail.md): apply posted
+         * requests here, in the one task that mutates the mask; and while a
+         * failed record is held (stop-on-fail) read nothing, so the failing
+         * record stays in the buffers -- the same hold SINGLE uses. */
+        scope_mask_service();
+        if (scope_mask_hold_active()) {
+            held = true;
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
@@ -3919,14 +4192,38 @@ static void fpga_warmtest_acq_task(void *pv)
         trigger_mode_t mode_now = (ss_acq == NULL) ? TRIG_AUTO : ss_acq->trigger.mode;
         if (mode_now != last_mode) {           /* re-selecting SINGLE re-arms it */
             single_done = false;
+            single_discard = (mode_now == TRIG_SINGLE);
             last_mode = mode_now;
         }
+        if (acq_single_rearm_req) {            /* OK in SINGLE (F32, 2026-12-16) */
+            acq_single_rearm_req = false;
+            single_done = false;
+            single_discard = true;
+        }
+        acq_single_done_pub = single_done;
         if (acq_reprime_req) {                 /* a register write dropped the capture */
             acq_reprime_req = false;
             capture_in_flight = false;
         }
         if (mode_now == TRIG_SINGLE && single_done) {
+            held = true;
             vTaskDelay(pdMS_TO_TICKS(10));     /* hold the one record */
+            continue;
+        }
+        /* STOP holds the published record (closes trigger-modes.md D7). This
+         * task never tested `running`: AUTO kept committing free-run reads
+         * and NORMAL every handover, so with STOP on the LCD a repaint (a
+         * Position or range key) drew a newer record, and the frame
+         * generation moved on (`spi3 frame` gen=, the remote protocol's
+         * capture.gen; my unit: +20 in 2 s, stopped). Read
+         * nothing, like the SINGLE hold above; stock does the same (ms[0x2E]
+         * = 0 at 0x0800BE5E, docs/re/parity2_static.md section 3). The same
+         * hold as deOliveira-R's 0d57241 (parity C14 review). Autoset sets
+         * `running` before it waits for records; `fpga scope center`
+         * refuses while stopped. */
+        if (ss_acq != NULL && !ss_acq->running) {
+            held = true;
+            vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
         /* EXP-53/54 (2026-09-20..22) — PC0 is a HANDOVER strobe, not a
@@ -3956,6 +4253,58 @@ static void fpga_warmtest_acq_task(void *pv)
             if ((int32_t)(next_poll - now) > 0)
                 vTaskDelay(pdMS_TO_TICKS(next_poll - now));
         }
+#if FPGA_HW_EDGE_SELECT
+        {   /* this task owns SPI3 here; also rewritten after any re-prime */
+            uint8_t want = 0;
+            /* A re-prime means the level, source or timebase changed. */
+            bool refill = !capture_in_flight;
+            /* Time view only: FFT and X-Y need evenly spaced samples. */
+            const bool peak = acq_mode == FPGA_ACQ_PEAK && scope_view == SCOPE_VIEW_TIME;
+            const bool avg = acq_mode == FPGA_ACQ_AVERAGE;
+            if (acq_edge_filter)
+                want = (uint8_t)(((peak ? FPGA_HW_EDGE_HYST_PEAK : avg ? FPGA_HW_EDGE_HYST_AVG : FPGA_HW_EDGE_HYST) << 4) |
+                       (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING ? 1u : 2u));
+            if (!capture_in_flight || acq_hw_edge_reg != (int16_t)want) {
+                fpga_scope_write_reg(0x09, want);
+                /* Away from 512 nothing after this checks the crossing, so
+                 * drop a record the old settings may have triggered (below). */
+                refill = true;
+                acq_hw_edge_reg = (int16_t)want;
+            }
+            /* The FPGA restarts its fill when bit 0 or 2 changes, so no record
+             * read after this mixes the two formats. */
+            want = (uint8_t)((avg ? 4u : 0u) | (acq_unrotate ? 2u : 0u) | (peak ? 1u : 0u));
+            if (!capture_in_flight || acq_hw_fmt != (int16_t)want) {
+                fpga_scope_write_reg(0x0A, want);
+                if (acq_hw_fmt >= 0 && ((acq_hw_fmt ^ (int16_t)want) & 5)) {
+                    /* Until that fill completes the buffer is part old format.
+                     * AUTO's free-run fallback showed it once (bench,
+                     * 2026-12-18: first record after the switch, 202 of 512
+                     * pairs old). Count its budget from the switch. */
+                    last_handover_tick = last_commit_tick = xTaskGetTickCount();
+                    capture_in_flight = true;
+                }
+                acq_hw_fmt = (int16_t)want;
+            }
+            /* Trigger position, last: writing it restarts the fill, so no
+             * record mixes two positions. Only a time-ordered record says
+             * where its trigger is. */
+            const int32_t n = acq_unrotate ? (int32_t)trig_pos_samples_after(scope_trig_x())
+                                           : (int32_t)TRIG_POS_N_STOCK;
+            if (n != acq_hw_pos || (refill && n != (int32_t)TRIG_POS_N_STOCK)) {
+                SPI3_CS_ASSERT();
+                spi3_xfer(0x0B);
+                spi3_xfer((uint8_t)(n >> 8));
+                spi3_xfer((uint8_t)n);
+                SPI3_CS_DEASSERT();
+                if (acq_hw_pos >= 0) {           /* as for the format switch above */
+                    last_handover_tick = last_commit_tick = xTaskGetTickCount();
+                    capture_in_flight = true;
+                }
+                acq_hw_pos = n;
+            }
+        }
+#endif
         if (acq_read_br != 0xFF)
             spi3_set_br(acq_read_br);                       /* EXP-46 (b) */
         uint32_t edges_before = fpga.pc0_edges;
@@ -3968,17 +4317,69 @@ static void fpga_warmtest_acq_task(void *pv)
         fpga.arm_read_cyc = DWT->CYCCNT;
         uint8_t s1 = fpga_warmtest_read_channel(0x04, w1);
         if (acq_pair_gap_ms) vTaskDelay(pdMS_TO_TICKS(acq_pair_gap_ms));
+#if FPGA_HW_EDGE_SELECT
+        /* The fractions, before the 05: that read ends the handover. CH2's
+         * samples are not here yet, so its fractions are applied after it. */
+        const bool avg_rec = fpga_acq_mode_active() == FPGA_ACQ_AVERAGE;
+        if (avg_rec) {
+            fpga_read_fractions(0x14, acq_stage_frac[0]);
+            fpga_read_fractions(0x15, acq_stage_frac[1]);
+        }
+#endif
         uint8_t s2 = fpga_warmtest_read_channel(0x05, w2);
+#if FPGA_HW_EDGE_SELECT
+        for (int i = 0; avg_rec && i < FPGA_ADC_BUF_SIZE; i++) {
+            avg_apply(&w1[i], &acq_stage_frac[0][i], (uint8_t)acq_stage_frac[0][i]);
+            avg_apply(&w2[i], &acq_stage_frac[1][i], (uint8_t)acq_stage_frac[1][i]);
+        }
+        acq_stage_avg = avg_rec;
+#endif
         last_read_tick = xTaskGetTickCount();
+#if FPGA_HW_EDGE_SELECT
+        acq_foreign = acq_foreign_step(acq_foreign, fpga.acq_hdr_ch1, fpga.acq_hdr_ch2);
+        if (acq_foreign) {                      /* not our design's record: never show it */
+            if (fpga_wrong_design()) data_ready = false;
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+#endif
         bool triggered = (fpga.pc0_edges != edges_before);
         if (!triggered) {                       /* the strobe is µs after the read; give the ISR a tick */
             vTaskDelay(pdMS_TO_TICKS(1));
             triggered = (fpga.pc0_edges != edges_before);
         }
         edges_consumed = fpga.pc0_edges;
+        /* The FPGA does not stop with us. A record it completed during a
+         * hold is HELD until a read (EXP-53/54), so the first read after
+         * RUN, a SINGLE re-arm or a mask resume hands over a record from
+         * inside the hold, however long ago. Unit #1, review of #118
+         * (2026-12-15): NORMAL, sine triggering -> STOP -> unplug CH1 ->
+         * 30 s -> RUN showed the sine, with one PC0 strobe, then held. Drop
+         * that handover: it restarts the FPGA's cycle, and the next one is
+         * captured after the hold. A first read that finds no completed
+         * record proves nothing was held, and the loop goes on as usual. */
+        if (held) {
+            held = false;
+            if (triggered) {
+                fpga.acq_held_dropped++;
+                last_handover_tick = last_read_tick;
+                polls_since_handover = 0;
+                capture_in_flight = true;
+                continue;
+            }
+        }
         bool first_read = !capture_in_flight;
         capture_in_flight = true;
         if (triggered || first_read) {
+            if (triggered && !first_read && acq_holdlog_on && acq_holdlog_n < FPGA_HOLDLOG_N) {
+                uint32_t dt = last_read_tick - last_handover_tick;
+                uint32_t ne = fpga.pc0_edges - edges_before;
+                fpga_holdlog_ent_t *e = &acq_holdlog[acq_holdlog_n];
+                e->dt_ms = (uint16_t)(dt > 0xFFFFu ? 0xFFFFu : dt);
+                e->polls = (uint8_t)(polls_since_handover > 255u ? 255u : polls_since_handover);
+                e->edges = (uint8_t)(ne > 255u ? 255u : ne);
+                acq_holdlog_n++;
+            }
             last_handover_tick = last_read_tick;
             fpga.acq_polls_last = polls_since_handover;
             polls_since_handover = 0;
@@ -3986,12 +4387,19 @@ static void fpga_warmtest_acq_task(void *pv)
             polls_since_handover++;
             fpga.acq_poll_reads++;
         }
+        if (single_discard) {
+            single_discard = false;            /* a pre-arm record: not this shot */
+            fpga.acq_single_discards++;
+            continue;
+        }
         if (!triggered) {
             if (auto_mode && acq_gate_enable) {
                 acq_gate_skips++;                /* GATE ON: never show the roll */
                 continue;
             }
-            bool budget_up = (int32_t)(last_read_tick - last_commit_tick) >= (int32_t)fpga_acq_auto_wait_get();
+            uint32_t since = acq_auto_live ? (last_read_tick - last_handover_tick)
+                                           : (last_read_tick - last_commit_tick);
+            bool budget_up = (int32_t)since >= (int32_t)fpga_acq_auto_wait_get();
             if (!(auto_mode && (budget_up || first_read))) {
                 /* NORMAL/SINGLE (or AUTO inside its budget): the rolling
                  * buffer is not a record. Hold the last trace, poll again. */
@@ -4001,20 +4409,42 @@ static void fpga_warmtest_acq_task(void *pv)
              * free-running buffer so a quiet or off-level input still moves. */
         }
         /* Edge filter (2026-09-22). A strobed record whose trigger crossing
-         * runs the wrong way is handled exactly like a read that found the
-         * roll: NORMAL/SINGLE keep holding (SINGLE is not consumed), AUTO
-         * keeps its fallback budget. Classified on CH1, where reg 0x08's
-         * level was measured. UNKNOWN (seam not recoverable -- typically a
+         * runs the wrong way is handled like a read that found the roll:
+         * NORMAL/SINGLE keep holding (SINGLE is not consumed). AUTO shows it,
+         * as free-run, once nothing has been committed for a whole budget
+         * (trig_edge_show_wrong_edge, 2026-11-27: AUTO froze when every
+         * record was the other edge). Classified on the SOURCE channel's
+         * record (reg 0x06; CH1 until 2026-12-16). UNKNOWN (seam not recoverable -- typically a
          * fast periodic signal, whose display the soft trigger already
          * aligns to the chosen edge) is committed unfiltered and counted. */
-        if (triggered && acq_edge_filter) {
-            trig_edge_class_t ec = trig_edge_classify(w1, (int)acq_trig_code + (int)FPGA_ADC_OFFSET);
+        if (triggered && acq_edge_filter &&
+            (fpga_acq_mode_active() != FPGA_ACQ_PLAIN || (acq_hw_pos >= 0 && acq_hw_pos != (int32_t)TRIG_POS_N_STOCK))) {
+            /* Chosen in the FPGA. A min/max record has no slope to check, an
+             * averaged one may be smaller than the check needs, and
+             * a moved trigger may not be in the record at all. */
+            fpga.acq_edge_kept++;
+        } else if (triggered && acq_edge_filter) {
+            const volatile uint8_t *wt = acq_trig_src ? w2 : w1;
+            const int cross = (int)acq_trig_code + (int)FPGA_ADC_OFFSET;
+            trig_edge_class_t ec = acq_hw_ordered() ? trig_edge_classify_at(wt, 0, cross)
+                                                    : trig_edge_classify(wt, cross);
             bool want_rising = (fpga_stock_trigger_edge_byte() == (uint8_t)TRIG_RISING);
             if (ec == TRIG_EDGE_CLASS_UNKNOWN) {
                 fpga.acq_edge_unknown++;
             } else if ((ec == TRIG_EDGE_CLASS_RISING) != want_rising) {
-                fpga.acq_edge_dropped++;
-                continue;
+                if (!trig_edge_show_wrong_edge(auto_mode,
+                                               (int32_t)(last_read_tick - last_commit_tick),
+                                               fpga_acq_auto_wait_get())) {
+                    fpga.acq_edge_dropped++;
+                    continue;
+                }
+                /* Shown, and committed as free-run like the budget's own
+                 * fallback above: it is not a record of the chosen edge, so
+                 * no un-rotation (no hardware anchor), the mask does not
+                 * judge it as triggered, and the latency stays the last
+                 * real handover's. Counted here only, not in dropped. */
+                fpga.acq_edge_starved++;
+                triggered = false;
             } else {
                 fpga.acq_edge_kept++;
             }
@@ -4024,15 +4454,19 @@ static void fpga_warmtest_acq_task(void *pv)
          * after the -28 offset is a plausible flat 227, and one spurious
          * PC0 glitch would otherwise latch the scope UI's demo-kill flag on
          * garbage (the same unanchored-measurement trap as the /2 reads).
-         * Accept if either window carried the 0x80 data-ready marker, or the
-         * CH1 buffer is non-constant (the marker appears only in the FIRST
-         * window after data-ready per Stlkv, so a marker-only gate could
-         * false-negative; varying data is accepted on its own merits). */
-        bool marker = (s1 == 0x80) || (s2 == 0x80);
-        bool varies = false;
-        for (int i = 1; i < 1024; i++) {
-            if (w1[i] != w1[0]) { varies = true; break; }
-        }
+         * Accepted until 2026-11-26: the 0x80 data-ready marker in either
+         * window, or a non-constant CH1 buffer (the marker appears only in
+         * the FIRST window after data-ready per Stlkv, so a marker-only gate
+         * could false-negative; varying data is accepted on its own merits).
+         * Now acq_gate.h (EXP-82): the marker, either channel varying, or both
+         * opcode-phase status bytes driven (not the pull-up's 0xFF). The last
+         * term is what lets a RAILED input through: its samples are a flat
+         * 227 exactly like a dead bus, and until 2026-11-26 such a frame was
+         * never committed, so a clipped input froze the last trace. It is
+         * trusted only when this boot's config either left the port closed
+         * or set DONE_FINAL: a failed config drives MISO too (EXP-31), see
+         * acq_gate.h. */
+        bool live = acq_frame_live(s1, s2, w1, w2, 1024, fpga_opphase_trusted());
         /* The old third gate term tested acq_hdr_ch1[2]==0x01 as a stock
          * "buffer-valid" flag. Refuted 2026-08-15 by stock's own dispatch:
          * stock discards only two bytes, so that byte is sample[0], and on
@@ -4043,18 +4477,30 @@ static void fpga_warmtest_acq_task(void *pv)
          * read yields a frame that is half real data, half fabricated 0xFF —
          * which "varies" and would pass. If spi3_hw_timeouts moved during the
          * two reads, at least one byte is fabricated: reject. */
-        if ((marker || varies) && fpga.spi3_hw_timeouts == hw_to_before) {
+        if (live && fpga.spi3_hw_timeouts == hw_to_before) {
             fpga.acq_last_rot = fpga_acq_unrotate_staging(triggered);   /* dev plan 2.3: seam-based */
             acq_stage_ordered = acq_unrotate && fpga.acq_last_rot >= 0;
+            acq_stage_peak = fpga_acq_peak_active();
+            acq_stage_trig_idx = acq_hw_pos < 0 ? 512 : 1024 - acq_hw_pos;
             fpga_acq_frames_commit();
+            /* Judge (or teach from) the record just committed: exactly once,
+             * from the published buffers, in the only task that writes them. */
+            scope_mask_on_commit(fpga.ch1_buf, fpga.ch2_buf, triggered,
+                                 acq_stage_ordered, fpga_acq_frame_generation());
             last_commit_tick = last_read_tick;
             fpga.spi3_ok_count++;
             fpga.spi3_timeout_count = 0;
             data_ready = true;
             if (triggered)
                 fpga.acq_last_latency_ms = xTaskGetTickCount() - fpga.pc0_last_tick;
-            if (mode_now == TRIG_SINGLE && triggered)
+            if (triggered) {
+                acq_trig_last_tick = xTaskGetTickCount();
+                acq_trig_any = true;
+            }
+            if (mode_now == TRIG_SINGLE && triggered) {
                 single_done = true;            /* one triggered record, then hold */
+                acq_single_done_pub = true;
+            }
         } else {
             fpga.spi3_total_timeouts++;    /* rejected frame — shows in TO: */
             /* Dry-spell recovery only: after a run of rejected reads (a dead
@@ -4466,9 +4912,9 @@ static uint8_t bb_xfer(uint8_t value)
     return result;
 }
 
-/* 32-bit register read: dummy byte (CS high), CS low, opcode + 3 pad, read 4,
- * CS high. Stores the 4 bytes MSB-first into out4 (out4[0] = first byte). */
-static void bb_read_reg32(uint8_t opcode, uint8_t *out4)
+/* Register read: dummy byte (CS high), CS low, opcode + 3 pad, read n, CS
+ * high. Stores the bytes in wire order (out[0] = first byte). */
+static void bb_read_reg(uint8_t opcode, uint8_t *out, uint8_t n)
 {
     (void)bb_xfer(0);
     GPIOB->clr = BB_CS;
@@ -4476,8 +4922,14 @@ static void bb_read_reg32(uint8_t opcode, uint8_t *out4)
     (void)bb_xfer(0);
     (void)bb_xfer(0);
     (void)bb_xfer(0);
-    for (uint8_t i = 0; i < 4u; ++i) out4[i] = bb_xfer(0);
+    for (uint8_t i = 0; i < n; ++i) out[i] = bb_xfer(0);
     GPIOB->scr = BB_CS;
+}
+
+/* 32-bit register read, MSB first (out4[0] = first byte). */
+static void bb_read_reg32(uint8_t opcode, uint8_t *out4)
+{
+    bb_read_reg(opcode, out4, 4u);
 }
 
 /* 2-byte command: dummy byte (CS high), CS low, 2 bytes, CS high. */
@@ -4497,6 +4949,7 @@ uint8_t fpga_bitbang_config_sequence(void)
 
     fpga.probe_id_bit       = -1;
     fpga.probe_id_bit_close = -1;
+    fpga.probe_close_read   = false;
     fpga.diag_spi_ctrl1     = 0xBBBBu;   /* S1 marker: this was the bit-bang build */
 
     int sched_running = (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING);
@@ -4567,10 +5020,12 @@ uint8_t fpga_bitbang_config_sequence(void)
     bb_read_reg32(0x41, (uint8_t *)fpga.cfg_status_reg);
     /* Post-config IDCODE anchor (Exp L: a configured part stops answering, so
      * an all-zero / mismatched read here is the SUCCESS signature). */
-    bb_read_reg32(0x11, (uint8_t *)fpga.probe_idcode_close);
-    if (fpga.probe_idcode_close[0] == 0x01 && fpga.probe_idcode_close[1] == 0x20 &&
-        fpga.probe_idcode_close[2] == 0x68 && fpga.probe_idcode_close[3] == 0x1B)
-        fpga.probe_id_bit_close = 0;
+    /* Eight bytes and every alignment, as the hardware path does (review of
+     * #109): a failed config answering a bit out of phase must not read as
+     * a closed port. */
+    bb_read_reg(0x11, (uint8_t *)fpga.probe_idcode_close, 8u);
+    fpga.probe_id_bit_close = spi3_find_idcode(fpga.probe_idcode_close);
+    fpga.probe_close_read = true;   /* acq_opphase_trusted(): the read ran */
 
     bb_cmd16(0x3A, 0x00);   /* CONFIG_DISABLE */
     fpga_scope_delay_ms(100);
@@ -4583,10 +5038,16 @@ uint8_t fpga_bitbang_config_sequence(void)
     gpio_cfg.gpio_out_type = GPIO_OUTPUT_PUSH_PULL;
     gpio_cfg.gpio_drive_strength = GPIO_DRIVE_STRENGTH_STRONGER;
     gpio_init(GPIOB, &gpio_cfg);
+    /* MISO: input PULL-UP, stock's idle level (Exp E), the same as
+     * fpga_init() sets before this sequence. Until 2026-11-27 this left it
+     * floating (CRL nibble 4, read back on my unit), so an undriven MISO had no
+     * defined level for the rest of the boot and the acquisition gate's
+     * "a dead bus reads 0xFF" (dsp/acq_gate.h) did not hold. */
     gpio_cfg.gpio_pins = BB_MISO;
     gpio_cfg.gpio_mode = GPIO_MODE_INPUT;
-    gpio_cfg.gpio_pull = GPIO_PULL_NONE;
+    gpio_cfg.gpio_pull = GPIO_PULL_UP;
     gpio_init(GPIOB, &gpio_cfg);
+    gpio_cfg.gpio_pull = GPIO_PULL_NONE;   /* restore shared struct default */
     SPI3_CS_DEASSERT();
 
 #if FPGA_CONFIG_B_ARM
@@ -4724,6 +5185,13 @@ void fpga_reconcile_trigger_after_arm(void)
     SPI3_CS_DEASSERT();
     acq_trig_code = code;
     fpga_trig_reconcile_code = code;
+    /* And the source, which the arm burst leaves at 0x00 (CH1). */
+    const uint8_t src = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    SPI3_CS_ASSERT();
+    spi3_xfer(0x06);
+    spi3_xfer(src);
+    SPI3_CS_DEASSERT();
+    acq_trig_src = src;
 }
 
 /* Vertical sibling of the reconcile above: fpga_init() applies the frontend
@@ -4733,7 +5201,44 @@ void fpga_reconcile_trigger_after_arm(void)
  * restored state closes the gap (EXP-19, 2026-08-20). */
 void fpga_reconcile_frontend_after_arm(void)
 {
-    fpga_set_scope_frontend_ranges(scope_state_get());
+    scope_state_t *ss = scope_state_get();
+    fpga_set_scope_frontend_ranges(ss);
+    /* Coupling too (2026-10-03): init drives PD12/PD13 HIGH (DC) regardless,
+     * so a restored AC would otherwise label a DC relay. A restored GND has
+     * no hardware path (see fpga_apply_coupling) and falls back to DC, so the
+     * label never claims a state the relay is not in. */
+    for (uint8_t ch = 0; ch < 2; ch++) {
+        channel_state_t *c = ch ? &ss->ch2 : &ss->ch1;
+        if (c->coupling == COUPLING_GND) c->coupling = COUPLING_DC;
+        (void)fpga_apply_coupling(ch, c->coupling);
+    }
+}
+
+/* AC/DC coupling relays: PD12 = CH1, PD13 = CH2, HIGH = DC (desk sweep
+ * 2026-08-15 from stock; CH1 bench-confirmed the same week -- PD12 LOW is the
+ * ~9 Hz high-pass we spent a morning characterising, PD12 HIGH passed a DC
+ * step). The one writer of those pins after init.
+ *
+ * Until 2026-10-03 nothing drove them after init: CH1/CH2 cycled a DC/AC/GND
+ * LABEL, the popup and info bar said "AC", and the relay stayed DC -- an
+ * inert control that looked correct (the timebase button's shape, EXP-17).
+ *
+ * Returns true only when the pin is a GPIO push-pull output AND reads back at
+ * the level asked for. In builds that leave PD12/PD13 to EXMC (alternate
+ * function, ODR ignored) that is false, and so is GND: no ground path for the
+ * input is known on this board, so it is refused rather than labelled. */
+bool fpga_apply_coupling(uint8_t ch, uint8_t coupling)
+{
+    const coupling_t c = (coupling_t)coupling;
+    if (ch > 1u || (c != COUPLING_DC && c != COUPLING_AC)) return false;
+    const uint32_t pin = ch ? 13u : 12u;
+    const uint32_t mode = (GPIOD->cfghr >> ((pin - 8u) * 4u)) & 0xFu;
+    if (mode != 0x1u && mode != 0x2u && mode != 0x3u)
+        return false;                       /* not a push-pull GPIO output */
+    if (c == COUPLING_DC) GPIOD->scr = (1u << pin);
+    else                  GPIOD->clr = (1u << pin);
+    const bool high = (GPIOD->odt >> pin) & 1u;
+    return high == (c == COUPLING_DC);
 }
 
 uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
@@ -4747,6 +5252,7 @@ uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
     fpga.probe_id_bit       = -1;
     fpga.probe_id_bit_post  = -1;
     fpga.probe_id_bit_close = -1;
+    fpga.probe_close_read   = false;
     for (unsigned i = 0; i < FPGA_CFG_TRACE_N; i++) {
         fpga.cfg_trace[i]        = 0xFFFFFFFFu;  /* "not measured", same as anchor-fail */
         fpga.cfg_trace_anchor[i] = -1;
@@ -5117,6 +5623,7 @@ uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
      * definitively not configured. */
     spi3_read_reg8(0x11, fpga.probe_idcode_close);
     fpga.probe_id_bit_close = spi3_find_idcode(fpga.probe_idcode_close);
+    fpga.probe_close_read = true;   /* acq_opphase_trusted(): the read ran */
 
     spi3_xfer(0x00);                          /* bare clock, CS HIGH (frame) */
     SPI3_CS_ASSERT();
@@ -5169,8 +5676,8 @@ void fpga_init(void)
     /* ---------------------------------------------------------------
      * Step 1: AFIO remap — disable JTAG-DP, keep SW-DP
      * This frees PB3/PB4/PB5 for SPI3 use.
-     * Stock firmware: AFIO_PCF0 = (AFIO_PCF0 & ~0xF000) | 0x2000
-     * AT32 equivalent: IOMUX_REMAP6 SWJ_JTAG remap
+     * Stock's (reg & ~0xF000) | 0x2000 at AFIO+0x08 is EXTICR1, not this.
+     * Here: SWJ_CFG in IOMUX->remap plus the remap7 GMUX field (below).
      * --------------------------------------------------------------- */
     /* Enable IOMUX clock (should already be enabled from main.c) */
     crm_periph_clock_enable(CRM_IOMUX_PERIPH_CLOCK, TRUE);
@@ -5190,8 +5697,8 @@ void fpga_init(void)
     /* Read-modify-write the compatible remap register:
      * - Set bits [26:24] = 010 (JTAG off, SWD on)
      * - Clear bit [28] = 0 (SPI3 on PB3/PB4/PB5)
-     * Stock firmware: (reg & ~0xF000) | 0x2000 at AFIO+0x08 per CLAUDE.md,
-     * but the actual SWJ_CFG is at bits [26:24] of offset 0x04. */
+     * Stock's (reg & ~0xF000) | 0x2000 at AFIO+0x08 is EXTICR1 (EXTI3 to
+     * PC3, the continuity buzzer line; EXP-93), not SWJ_CFG. */
     /* AT32F403A pin remapping: keep legacy SWJ_CFG and SWJTAG_GMUX aligned.
      *
      * The legacy SWJ_CFG in IOMUX->remap (offset 0x04) defaults to 000
@@ -6097,7 +6604,8 @@ QueueHandle_t fpga_create_tasks(void)
      * DMM screen: nothing polls, nothing decodes. */
     xTaskCreate(fpga_usart_tx_task,    "dvom_TX",   64,  NULL, 2, &tx_task_handle);
     xTaskCreate(fpga_usart_rx_task,    "dvom_RX",   128, NULL, 3, &rx_task_handle);
-    xTaskCreate(fpga_meter_poll_task,  "meter_poll", 64, NULL, 2, NULL);
+    /* 192, not 64: function changes (fpga_set_meter_mode) now run here. */
+    xTaskCreate(fpga_meter_poll_task,  "meter_poll", 192, NULL, 2, &meter_poll_handle);
 #elif FPGA_USART_SILENT_SCOPE
     /* USART-silent scope test: create NO USART/meter tasks (dvom_TX/dvom_RX/
      * meter_poll) — they are the ongoing PA2/PA3 traffic we're eliminating — and
@@ -6109,7 +6617,7 @@ QueueHandle_t fpga_create_tasks(void)
     xTaskCreate(fpga_usart_tx_task,    "dvom_TX",   64,  NULL, 2, &tx_task_handle);
     xTaskCreate(fpga_usart_rx_task,    "dvom_RX",   128, NULL, 3, &rx_task_handle);
     xTaskCreate(fpga_acquisition_task, "fpga",      256, NULL, 3, &acq_task_handle);
-    xTaskCreate(fpga_meter_poll_task,  "meter_poll", 64, NULL, 2, NULL);
+    xTaskCreate(fpga_meter_poll_task,  "meter_poll", 192, NULL, 2, &meter_poll_handle);
     xTaskCreate(fpga_meter_adc_sampler_task, "mtr_wave", 64, NULL, 2, NULL);
 #endif
 
@@ -6769,4 +7277,18 @@ void fpga_send_raw_frame(const uint8_t *frame)
 {
     fpga_record_tx_frame(frame);
     usart2_send_frame(frame);
+}
+
+uint32_t fpga_cfg_status_word(void)
+{
+    return ((uint32_t)fpga.cfg_status_reg[0] << 24) |
+           ((uint32_t)fpga.cfg_status_reg[1] << 16) |
+           ((uint32_t)fpga.cfg_status_reg[2] << 8)  |
+            (uint32_t)fpga.cfg_status_reg[3];
+}
+
+bool fpga_opphase_trusted(void)
+{
+    return acq_opphase_trusted(fpga.probe_close_read, fpga.probe_id_bit_close,
+                               fpga_cfg_status_word());
 }

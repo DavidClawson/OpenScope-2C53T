@@ -9,6 +9,8 @@
  */
 
 #include "scope_measure.h"
+#include "adc_rail.h"
+#include "avg_sample.h"
 
 #include <math.h>
 #include <string.h>
@@ -50,6 +52,7 @@ void scope_measure_record(const uint8_t *samples, uint16_t n,
     out->min   = smin;
     out->max   = smax;
     out->pp    = (uint8_t)(smax - smin);
+    out->clipped = adc_on_rail(smin) || adc_on_rail(smax);
     out->mean  = (float)sum / (float)n;
 
     /* Trimmed extremes, filled by the robust-pp walk below and reused by the
@@ -75,6 +78,8 @@ void scope_measure_record(const uint8_t *samples, uint16_t n,
         rob_lo = (uint8_t)lo;
         rob_hi = (uint8_t)hi;
     }
+    out->lo_robust = rob_lo;
+    out->hi_robust = rob_hi;
 
     /* Variance about the mean, computed as E[x^2] - E[x]^2 in integer form
      * (n*sum_sq - sum^2) / n^2 so the subtraction happens before any
@@ -86,7 +91,12 @@ void scope_measure_record(const uint8_t *samples, uint16_t n,
         out->ac_rms = sqrtf((float)var);
     }
 
-    out->level_valid = (out->pp >= SCOPE_MEASURE_MIN_PP);
+    /* The gate uses the ROBUST span. Raw max-min lets one stray sample open
+     * it: an idle CH2 (noise +-1 count) reached pp 6 in 2 records of 40 on a
+     * single spike, and the strip then printed Duty 0.1% and 88%. Its
+     * pp_robust stayed 2 in all 40, and no real signal in the fixtures has
+     * pp_robust below 10. */
+    out->level_valid = (out->pp_robust >= SCOPE_MEASURE_MIN_PP);
     if (!out->level_valid)
         return;                     /* duty/cycles would be counting noise */
 
@@ -286,6 +296,30 @@ void scope_measure_record(const uint8_t *samples, uint16_t n,
             }
         }
     }
+}
+
+void scope_measure_refine(const uint8_t *samples, const int8_t *frac, uint16_t n,
+                          scope_measure_t *out)
+{
+    if (samples == NULL || frac == NULL || out == NULL || !out->valid || n < 2)
+        return;
+    int64_t sum = 0;
+    uint64_t sum_sq = 0;
+    int32_t lo = INT32_MAX, hi = INT32_MIN;
+    for (uint16_t i = 0; i < n; i++) {
+        const int32_t v = avg_fine(samples, frac, i);       /* below 2^16 */
+        sum    += v;
+        sum_sq += (uint64_t)((int64_t)v * v);
+        if (samples[i] >= out->lo_robust && v < lo) lo = v;
+        if (samples[i] <= out->hi_robust && v > hi) hi = v;
+    }
+    out->mean = (float)sum / ((float)n * 256.0f);
+    double var = ((double)n * (double)sum_sq - (double)sum * (double)sum) / ((double)n * (double)n);
+    if (var < 0.0) var = 0.0;
+    out->ac_rms  = sqrtf((float)var) / 256.0f;
+    out->lo_fine = (float)lo / 256.0f;
+    out->hi_fine = (float)hi / 256.0f;
+    out->fine    = true;
 }
 
 /* ── Software display trigger ──────────────────────────────────────────

@@ -30,7 +30,8 @@
  * something to do from the timer task.
  *
  * KNOWN GAP, stated rather than hidden: a change followed by no further button
- * press and no orderly power-off (battery pulled, auto power-off) is lost. The
+ * press and no orderly power-off (battery pulled, the critical-battery
+ * shutdown) is lost. The POWER hold and the idle auto power-off both flush. The
  * settings are only ever as durable as the last press or the last flush point.
  */
 

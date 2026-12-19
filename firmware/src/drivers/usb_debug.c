@@ -21,6 +21,10 @@
 #include "cal_backup.h"
 #include "rtt.h"
 #include "continuity_buzzer.h"
+#include "buzzer_pwm.h"
+#include "esp_comm.h"
+#include "battery.h"
+#include "button_scan.h"
 
 /* On the bench unit USB CDC never enumerates (error -71, unsolved), yet
  * usbd_connect_state_get() still reports CONFIGURED — so usb_send_bytes()
@@ -39,17 +43,26 @@
 #endif
 #include "scope_trigger.h"
 #include "fpga.h"
+#include "acq_gate.h"
 #include "lcd.h"
 #include "meter_auto.h"
 #include "meter_autoselect.h"
 #include "meter_data.h"
 #include "ui.h"
+#include "scope_softkey.h"
+#include "scope_strip.h"
+#include "drawstat.h"
+#include "scope_geom.h"
+#include "scope_layout.h"
 #include "../ui/scope_state.h"
 #include "../util/settings_store.h"
 #include "../ui/scope_cal.h"
 #include "../ui/scope_freq.h"
 #include "../ui/scope_measure.h"
 #include "../ui/scope_timebase.h"
+#include "../dsp/trig_pos.h"
+#include "../ui/scope_mask.h"
+#include "../ui/scope_record.h"
 #include "../ui/meter_voltage_wave.h"
 
 #include "fpga_cal_table.h"
@@ -66,6 +79,10 @@
  * ═══════════════════════════════════════════════════════════════════ */
 
 static usbd_core_type usb_core_dev;
+
+/* Lost CDC OUT completions the shell task recovered (usb_rx_recover_lost_completion).
+ * Stays 0 while the flag-clear fix in usb_conf.h holds; printed by `status`. */
+static uint32_t usb_rx_lost_completions;
 
 /* ═══════════════════════════════════════════════════════════════════
  * USB Delay Helpers (required by USB middleware via usb_conf.h)
@@ -105,6 +122,107 @@ void USBFS_L_CAN1_RX0_IRQHandler(void)
  * USB CDC Initialization
  * ═══════════════════════════════════════════════════════════════════ */
 
+/* ═══════════════════════════════════════════════════════════════════
+ * CDC transport health (issue #39)
+ *
+ * Observed: during long `flash dump` runs the shell went silent for good
+ * while the UI kept running; only replug + reset recovered it. From the code:
+ * usb_send_bytes() waits up to 1000 ticks for g_tx_completed, then returns
+ * silently, and nothing ever re-arms the IN endpoint — so one lost IN-complete
+ * turns every later write into a 1 s timeout, i.e. permanent silence.
+ *
+ * Two different situations produce the same timeout:
+ *   - the host has the port CLOSED: nobody issues IN tokens, the packet sits
+ *     in the endpoint. That is normal and must not trigger anything;
+ *   - the host has it OPEN (DTR set) and still nothing completes: wedged.
+ * The Artery CDC class ignores SET_CONTROL_LINE_STATE, so cdc_setup_spy()
+ * records DTR on the way through. With DTR known-open, USB_HEAL_AFTER_STALLS
+ * consecutive stalls do a soft disconnect/reconnect: the host sees a replug
+ * (the host tool reconnects) and SET_CONFIGURATION re-inits the class, which
+ * resets g_tx_completed. `usbstat` shows the counters and the endpoint
+ * register captured at the last stall, which tells a lost completion
+ * (EPT TX = NAK, flag 0) from a host that stopped reading (EPT TX = VALID).
+ * ═══════════════════════════════════════════════════════════════════ */
+
+#ifndef USB_TX_SELF_HEAL
+#define USB_TX_SELF_HEAL 1
+#endif
+#define USB_HEAL_AFTER_STALLS   2
+#define USB_HEAL_OFF_MS         200
+#define CDC_SET_CONTROL_LINE_STATE 0x22
+
+typedef struct {
+    uint32_t tx_stalls;          /* waits for g_tx_completed that timed out */
+    uint32_t tx_send_errors;     /* usb_vcp_send_data() refused */
+    uint32_t tx_dropped_closed;  /* writes dropped: host closed the port (DTR 1 -> 0) */
+    uint32_t tx_host_slow;       /* stalls with the packet still VALID: host not reading */
+    uint16_t heals;              /* soft reconnects performed */
+    uint8_t  consecutive;        /* stalls since the last completed send */
+    uint8_t  heal_enabled;
+    volatile uint8_t dtr;        /* last DTR from the host */
+    volatile uint8_t dtr_seen;   /* a SET_CONTROL_LINE_STATE arrived since enumeration */
+    volatile uint8_t dtr_opened; /* DTR was 1 at some point since enumeration */
+    uint8_t  stall_flag;         /* g_tx_completed at the last stall */
+    uint32_t stall_ept;          /* USB->ept[1] at the last stall */
+    uint32_t stall_tick;
+} usb_health_t;
+
+static usb_health_t s_usb = { .heal_enabled = USB_TX_SELF_HEAL };
+
+#ifndef EMULATOR_BUILD
+static usbd_class_handler s_cdc_handler;
+
+static usb_sts_type cdc_setup_spy(void *udev, usb_setup_type *setup)
+{
+    if ((setup->bmRequestType & USB_REQ_TYPE_RESERVED) == USB_REQ_TYPE_CLASS &&
+        setup->bRequest == CDC_SET_CONTROL_LINE_STATE) {
+        s_usb.dtr = (uint8_t)(setup->wValue & 0x0001u);
+        s_usb.dtr_seen = 1;
+        if (s_usb.dtr) s_usb.dtr_opened = 1;
+    }
+    return cdc_class_handler.setup_handler(udev, setup);
+}
+
+static void usb_tx_stalled(cdc_struct_type *pcdc)
+{
+    s_usb.tx_stalls++;
+    s_usb.stall_flag = pcdc->g_tx_completed;
+    s_usb.stall_ept  = USB->ept[USBD_CDC_BULK_IN_EPT & 0x0F];
+    s_usb.stall_tick = xTaskGetTickCount();
+
+    /* TX status still VALID = the packet is armed and waiting for IN tokens:
+     * the host has simply stopped reading (paused terminal, full OS buffer).
+     * That is not a wedge and must not cost the host its port. Only a stall
+     * with the endpoint NAK/disabled — packet gone, completion never seen —
+     * is the lost-completion case #39 is about. */
+    if ((s_usb.stall_ept & USB_TXSTS) == USB_TX_VALID) {
+        s_usb.tx_host_slow++;
+        s_usb.consecutive = 0;              /* a slow reader never counts toward a heal */
+        return;
+    }
+    /* The task can be preempted between the timeout and this capture; if the
+     * completion landed meanwhile the endpoint is free, not wedged. */
+    if (s_usb.stall_flag) {
+        s_usb.consecutive = 0;
+        return;
+    }
+    if (s_usb.consecutive < 0xFF) s_usb.consecutive++;
+
+    if (s_usb.heal_enabled && s_usb.dtr_seen && s_usb.dtr &&
+        s_usb.consecutive >= USB_HEAL_AFTER_STALLS &&
+        xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        usbd_disconnect(&usb_core_dev);
+        vTaskDelay(pdMS_TO_TICKS(USB_HEAL_OFF_MS));
+        s_usb.dtr = 0;
+        s_usb.dtr_seen = 0;
+        s_usb.dtr_opened = 0;
+        s_usb.consecutive = 0;
+        s_usb.heals++;
+        usbd_connect(&usb_core_dev);
+    }
+}
+#endif
+
 void usb_debug_init(void)
 {
 #ifdef EMULATOR_BUILD
@@ -128,11 +246,18 @@ void usb_debug_init(void)
     /* Enable USB interrupt (low priority, below FreeRTOS syscall ceiling) */
     nvic_irq_enable(USBFS_L_CAN1_RX0_IRQn, 6, 0);
 
-    /* Initialize USB device core with CDC class */
-    usbd_core_init(&usb_core_dev, USB, &cdc_class_handler, &cdc_desc_handler, 0);
+    /* Initialize USB device core with CDC class. The class handler is a copy
+     * whose setup hook also records the host's DTR (see cdc_setup_spy). */
+    s_cdc_handler = cdc_class_handler;
+    s_cdc_handler.setup_handler = cdc_setup_spy;
+    usbd_core_init(&usb_core_dev, USB, &s_cdc_handler, &cdc_desc_handler, 0);
 
-    /* Enable USB pull-up — device becomes visible to host */
-    usbd_connect(&usb_core_dev);
+    /* The pull-up (usbd_connect) waits for vUsbDebugTask. From the first
+     * FreeRTOS call in main() until the scheduler starts, BASEPRI masks this
+     * IRQ (priority 6), and a host that sees the pull-up then gets no answer
+     * to SET_ADDRESS and gives up on the port. That is why plain builds,
+     * which talk to the meter and the scope before the scheduler, lost CDC
+     * on every boot while coldtrace builds kept it (EXP-100). */
 #endif
 }
 
@@ -149,21 +274,22 @@ bool usb_debug_connected(void)
 #endif
 }
 
-/* Send raw bytes to the console.
- *
- * Two transports, both optional: RTT over the SWD wires and USB CDC. Output
- * goes to whichever is live. On the bench unit USB CDC has never enumerated
- * (CLAUDE.local.md), so in practice this is the RTT path — but the CDC path is
- * left intact so a unit with working USB behaves as before. */
-static void usb_send_bytes(const uint8_t *data, uint16_t len)
+/* USB CDC half of the console output (also the remote protocol's writer). */
+static void cdc_send_bytes(const uint8_t *data, uint16_t len)
 {
-    rtt_write(data, len);
-
-#if DEBUG_SHELL_RTT_ONLY
+#if DEBUG_SHELL_RTT_ONLY || defined(EMULATOR_BUILD)
     (void)data; (void)len;
     return;
 #else
     if (!usb_debug_connected()) return;
+    if (s_usb.dtr_opened && !s_usb.dtr) {
+        /* Host raised DTR earlier and has now dropped it: it closed the port,
+         * nothing will read this, and waiting costs the shell task a 1 s stall
+         * per write. A host that never raises DTR (CDC does not require it;
+         * .NET SerialPort defaults it off) is still answered. */
+        s_usb.tx_dropped_closed++;
+        return;
+    }
 
     cdc_struct_type *pcdc = (cdc_struct_type *)usb_core_dev.class_handler->pdata;
 
@@ -178,13 +304,32 @@ static void usb_send_bytes(const uint8_t *data, uint16_t len)
             if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING)
                 vTaskDelay(1);
         }
-        if (!timeout) return;
+        if (!timeout) {
+            usb_tx_stalled(pcdc);
+            return;
+        }
+        s_usb.consecutive = 0;
 
-        usb_vcp_send_data(&usb_core_dev, (uint8_t *)data, chunk);
+        if (usb_vcp_send_data(&usb_core_dev, (uint8_t *)data, chunk) != SUCCESS) {
+            s_usb.tx_send_errors++;
+            return;
+        }
         data += chunk;
         len -= chunk;
     }
 #endif
+}
+
+/* Send raw bytes to the console.
+ *
+ * Two transports, both optional: RTT over the SWD wires and USB CDC. Output
+ * goes to whichever is live. On the bench unit USB CDC has never enumerated
+ * (CLAUDE.local.md), so in practice this is the RTT path — but the CDC path is
+ * left intact so a unit with working USB behaves as before. */
+static void usb_send_bytes(const uint8_t *data, uint16_t len)
+{
+    rtt_write(data, len);
+    cdc_send_bytes(data, len);
 }
 
 static void usb_send_str(const char *str)
@@ -605,9 +750,12 @@ static uint16_t count_post_h2_non_ff_snapshot(
 
 static void cmd_version(void)
 {
+    /* The compiler rides on the Build line: whether the RAM installer called
+     * flash-resident memset (issue #42) depended on the toolchain, and every
+     * bench script already logs the line that starts with "Build:". */
     usb_debug_printf(
         "OpenScope 2C53T\r\n"
-        "Build: " __DATE__ " " __TIME__ "\r\n"
+        "Build: " __DATE__ " " __TIME__ ", gcc " __VERSION__ "\r\n"
 #ifdef FPGA_ALT_BITSTREAM
         "FPGA payload: " FPGA_BITSTREAM_NAME " (ALT — not the stock scope design)\r\n"
 #endif
@@ -615,6 +763,35 @@ static void cmd_version(void)
         "SRAM: 224KB (EOPB0=0xFE)\r\n",
         system_core_clock / 1000000
     );
+}
+
+/* usbstat — CDC transport health (issue #39) and remote protocol RX stats. */
+static void cmd_usbstat(void)
+{
+    esp_rx_stats_t rx;
+    esp_comm_get_rx_stats(&rx);
+    usb_debug_printf(
+        "usb: dtr=%u (seen=%u) heal=%s\r\n"
+        "tx: stalls=%lu (host_slow=%lu) consecutive=%u send_err=%lu dropped_closed=%lu heals=%u\r\n"
+        "last stall: tick=%lu tx_completed=%u ept1=0x%08lX\r\n"
+        "proto rx: ok=%lu bad_chk=%lu bad_len=%lu gap_timeouts=%lu\r\n",
+        (unsigned)s_usb.dtr, (unsigned)s_usb.dtr_seen,
+        s_usb.heal_enabled ? "on" : "off",
+        (unsigned long)s_usb.tx_stalls, (unsigned long)s_usb.tx_host_slow, (unsigned)s_usb.consecutive,
+        (unsigned long)s_usb.tx_send_errors, (unsigned long)s_usb.tx_dropped_closed,
+        (unsigned)s_usb.heals,
+        (unsigned long)s_usb.stall_tick, (unsigned)s_usb.stall_flag,
+        (unsigned long)s_usb.stall_ept,
+        (unsigned long)rx.frames_ok, (unsigned long)rx.bad_checksum,
+        (unsigned long)rx.bad_length, (unsigned long)rx.gap_timeouts);
+}
+
+static void cmd_usbstat_heal(const char *args)
+{
+    if (strncmp(args, "on", 2) == 0)       s_usb.heal_enabled = 1;
+    else if (strncmp(args, "off", 3) == 0) s_usb.heal_enabled = 0;
+    else { usb_send_str("Usage: usbstat heal on|off\r\n"); return; }
+    usb_debug_printf("usb self-heal %s\r\n", s_usb.heal_enabled ? "on" : "off");
 }
 
 static void cmd_status(void)
@@ -675,13 +852,16 @@ static void cmd_status(void)
     usb_debug_printf(
         "PC0 edges: %lu\r\n"
         "acq latency: %lu ms (strobe -> commit, last cycle); poll reads before it: %lu (total %lu)\r\n"
-        "acq edge filter: %s  kept %lu  dropped %lu  unclassified %lu\r\n"
+        "acq edge filter: %s  kept %lu  dropped %lu  unclassified %lu  shown-in-AUTO %lu\r\n"
+        "acq held records dropped after RUN/SINGLE/mask resume: %lu\r\n"
         "acq rotation: %ld samples (seam of the last strobed record; -1 = none)\r\n"
         "acq hdr CH1: %02X %02X %02X  CH2: %02X %02X %02X\r\n",
         (unsigned long)fpga.pc0_edges,
         (unsigned long)fpga.acq_last_latency_ms, (unsigned long)fpga.acq_polls_last, (unsigned long)fpga.acq_poll_reads,
         fpga_acq_edge_filter_get() ? "ON" : "OFF", (unsigned long)fpga.acq_edge_kept,
         (unsigned long)fpga.acq_edge_dropped, (unsigned long)fpga.acq_edge_unknown,
+        (unsigned long)fpga.acq_edge_starved,
+        (unsigned long)fpga.acq_held_dropped,
         (long)fpga.acq_last_rot,
         fpga.acq_hdr_ch1[0], fpga.acq_hdr_ch1[1], fpga.acq_hdr_ch1[2],
         fpga.acq_hdr_ch2[0], fpga.acq_hdr_ch2[1], fpga.acq_hdr_ch2[2]
@@ -790,6 +970,7 @@ static void cmd_status(void)
             usb_send_str(
                 "STATUS(0x41):  n/a — not read\r\n"
                 "IDCODE anchor: n/a — not read\r\n"
+                "acq opcode-phase term: NOT trusted (no config sequence ran this boot)\r\n"
                 "H2 upload:     n/a — no bitstream sent this boot\r\n"
                 "0x3A close status: n/a\r\n"
                 "0x03 scope status: n/a\r\n"
@@ -803,15 +984,49 @@ static void cmd_status(void)
              * like a bare fact. Exp L: a part that configured successfully STOPS
              * answering SSPI, so id_bit_close < 0 is the success-shaped reading
              * and id_bit_close >= 0 proves the port never closed. */
+            /* Until 2026-12-16 the two lines below said "SET -- configured" /
+             * "clear -- NOT configured" and "port OPEN => NOT configured",
+             * and each was wrong on one kind of boot (review of #109): after a
+             * reset the part may already be configured and read 00000000 with
+             * the port closed, and our own config can set DONE_FINAL with the
+             * port still answering. So print what was read, then one verdict
+             * from both readings together. */
+            const bool done = ((sr >> 13) & 1u) != 0;
+            const bool answers = fpga.probe_id_bit_close >= 0;
             usb_debug_printf(
-                "STATUS(0x41): %08lX  DONE_FINAL(13): %s\r\n"
-                "IDCODE anchor after close: %s\r\n",
-                (unsigned long)sr,
-                ((sr >> 13) & 1u) ? "SET — configured" : "clear — NOT configured",
-                (fpga.probe_id_bit_close < 0)
-                    ? "silent (config port closed — consistent with configured;"
-                      " a dead bus reads the same)"
-                    : "still answering 0x0120681B => port OPEN => NOT configured");
+                "STATUS(0x41): %08lX  DONE_FINAL(13): %s\r\n",
+                (unsigned long)sr, done ? "set" : "clear");
+            if (!fpga.probe_close_read)
+                usb_debug_printf("IDCODE after close: not read this boot\r\n");
+            else if (answers)
+                usb_debug_printf("IDCODE after close: answers 0x0120681B at bit %d\r\n",
+                                 (int)fpga.probe_id_bit_close);
+            else
+                usb_debug_printf("IDCODE after close: silent\r\n");
+            usb_debug_printf("config verdict: %s\r\n",
+                !fpga.probe_close_read
+                    ? "unknown (no IDCODE read after the upload)"
+                : !answers
+                    ? "port closed: configured, usually from an earlier boot"
+                      " (a dead bus reads the same)"
+                : (done && sr != 0xFFFFFFFFu)
+                    ? "configured by this upload (DONE_FINAL set, port still answers)"
+                    : "NOT configured (port still answers, no DONE_FINAL)");
+
+            if (fpga_acq_pos_supported())     /* builds with our own bitstream */
+                usb_debug_printf("FPGA design in use: %s\r\n", fpga_wrong_design()
+                    ? "NOT ours -- power the FPGA off (switch off, unplug USB until dark)"
+                    : fpga_data_ready() ? "ours (signs every read)" : "not read yet");
+
+            /* Whether the acquisition gate's third term (dsp/acq_gate.h) is in
+             * force: the same call fpga.c makes per frame. Its own short print,
+             * so it cannot be cut off with a longer one. */
+            usb_debug_printf("acq opcode-phase term: %s\r\n",
+                fpga_opphase_trusted()
+                    ? "trusted"
+                    : !fpga.probe_close_read
+                        ? "NOT trusted (no IDCODE read after the upload this boot)"
+                        : "NOT trusted (port still answers, no DONE_FINAL)");
 
             usb_debug_printf("\r\n=== H2 Bitstream Upload ===\r\n"
                              "Bytes sent: %lu / 115638\r\n"
@@ -866,6 +1081,10 @@ static void cmd_status(void)
             usb_debug_printf(" %02X", fpga.rx_frame[i]);
         usb_send_str("\r\n");
     }
+
+    usb_debug_printf("\r\n=== USB ===\r\n"
+                     "Lost OUT completions recovered: %lu\r\n",
+                     (unsigned long)usb_rx_lost_completions);
 }
 
 /* Can a byte actually leave PA2 right now?
@@ -1423,7 +1642,7 @@ static void cmd_buzzer_test(const char *args)
     uint32_t duration = 750;
     bool started = false;
     bool active = false;
-    uint32_t toggles = 0;
+    uint32_t starts = 0;
     uint32_t create_failures = 0;
 
     if (args && *args) {
@@ -1434,13 +1653,98 @@ static void cmd_buzzer_test(const char *args)
     }
 
     continuity_buzzer_force_ms(duration);
-    continuity_buzzer_snapshot(&started, &active, &toggles, &create_failures);
-    usb_debug_printf("buzzer forced_ms=%lu task=%u active=%u toggles=%lu create_fail=%lu\r\n",
+    continuity_buzzer_snapshot(&started, &active, &starts, &create_failures);
+    usb_debug_printf("buzzer forced_ms=%lu task=%u active=%u starts=%lu create_fail=%lu\r\n",
                      duration,
                      started ? 1U : 0U,
                      active ? 1U : 0U,
-                     toggles,
+                     starts,
                      create_failures);
+}
+
+/* beep <hz> [ms] [duty]                 play one tone
+ * beep sweep <from> <to> <step> [ms]    a tone per step, a gap between
+ * beep tone [hz [duty]]                 show or set the continuity tone
+ * Tones come from TMR11 (buzzer_pwm.c). The shell task sleeps through them,
+ * so the prompt returns when they end. */
+static bool beep_parse(const char **pp, uint32_t *out)
+{
+    const char *p = *pp;
+    while (*p == ' ') p++;
+    if (*p < '0' || *p > '9') return false;
+    char *end;
+    unsigned long v = strtoul(p, &end, 10);
+    *out = (uint32_t)v;
+    *pp = end;
+    return true;
+}
+
+static void beep_play(uint32_t hz, uint32_t ms, uint32_t duty)
+{
+    uint32_t got_hz = 0, got_duty = 0;
+    buzzer_pwm_set(hz, duty);
+    buzzer_pwm_get(&got_hz, &got_duty);
+    usb_debug_printf("beep %lu Hz %lu ms duty %lu%%\r\n", got_hz, ms, got_duty);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    buzzer_pwm_off();
+}
+
+static void cmd_beep(const char *args)
+{
+    const char *p = args ? args : "";
+    while (*p == ' ') p++;
+    uint32_t a = 0, b = 0, c = 0;
+
+    if (strncmp(p, "tone", 4) == 0) {
+        p += 4;
+        if (beep_parse(&p, &a)) {
+            uint32_t duty = 40;
+            if (beep_parse(&p, &b)) duty = b;
+            if (a < BUZZER_HZ_MIN || a > BUZZER_HZ_MAX || duty > BUZZER_DUTY_MAX) {
+                usb_debug_printf("tone: %u..%u Hz, duty 0..%u%%\r\n",
+                                 BUZZER_HZ_MIN, BUZZER_HZ_MAX, BUZZER_DUTY_MAX);
+                return;
+            }
+            continuity_buzzer_tone_set(a, duty);
+        }
+        continuity_buzzer_tone_get(&a, &b);
+        usb_debug_printf("continuity tone %lu Hz duty %lu%%\r\n", a, b);
+        return;
+    }
+
+    if (strncmp(p, "sweep", 5) == 0) {
+        p += 5;
+        uint32_t ms = 300;
+        if (!beep_parse(&p, &a) || !beep_parse(&p, &b) || !beep_parse(&p, &c) ||
+            c == 0 || a < BUZZER_HZ_MIN || b > BUZZER_HZ_MAX || a > b) {
+            usb_send_str("Usage: beep sweep <from> <to> <step> [ms<=2000]\r\n");
+            return;
+        }
+        uint32_t m;
+        if (beep_parse(&p, &m)) ms = m;
+        if (ms > 2000u || (b - a) / c > 40u) {
+            usb_send_str("sweep: at most 41 steps of at most 2000 ms\r\n");
+            return;
+        }
+        for (uint32_t f = a; f <= b; f += c) {
+            beep_play(f, ms, 40);
+            vTaskDelay(pdMS_TO_TICKS(ms / 2u + 100u));
+        }
+        return;
+    }
+
+    if (!beep_parse(&p, &a)) {
+        usb_send_str("Usage: beep <hz> [ms<=3000] [duty<=50]\r\n");
+        return;
+    }
+    uint32_t ms = 300, duty = 40;
+    if (beep_parse(&p, &b)) ms = b;
+    if (beep_parse(&p, &c)) duty = c;
+    if (a < BUZZER_HZ_MIN || a > BUZZER_HZ_MAX || ms > 3000u || duty > BUZZER_DUTY_MAX) {
+        usb_send_str("Usage: beep <hz 20..20000> [ms<=3000] [duty<=50]\r\n");
+        return;
+    }
+    beep_play(a, ms, duty);
 }
 
 static void cmd_gpio_read(const char *args)
@@ -2133,6 +2437,8 @@ static void cmd_screen_dumpbin(const char *args)
     usb_debug_printf("SCREENBIN x=%lu y=%lu w=%lu h=%lu format=indexed4 len=%lu crc32=%08lX\r\n",
                      x, y, w, h, len, crc);
 
+    uint32_t crc_sent = 0;
+
     for (uint32_t row = 0; row < h; row++) {
         uint32_t sy = y + row;
         memset(out_row, 0, row_len);
@@ -2146,10 +2452,17 @@ static void cmd_screen_dumpbin(const char *args)
                 out_row[col >> 1] |= idx;
             }
         }
+        crc_sent = crc32_update(crc_sent, out_row, row_len);
         usb_send_bytes(out_row, (uint16_t)row_len);
     }
 
-    usb_send_str("\r\nSCREENBIN END\r\n");
+    /* The header CRC is of a first pass; on a live screen (moving trace) the
+     * shadow changes before the second pass sends it, so the two never match
+     * and a live capture is impossible. The trailer CRC is of exactly the
+     * bytes sent: a host can tell "transport intact, frame torn" (trailer ok,
+     * header differs) from "transport corrupt" (trailer wrong). Hosts that
+     * only read the header (scripts/screenshot.py) are unaffected. */
+    usb_debug_printf("\r\nSCREENBIN END crc32=%08lX\r\n", crc_sent);
 }
 
 static void cmd_screen_shadow(const char *args)
@@ -2443,20 +2756,60 @@ static void cmd_fpga_pollgap(const char *args)
                      (unsigned long)fpga.acq_polls_last, (unsigned long)fpga.acq_poll_reads);
 }
 
-/* `fpga scope hpos [8..312]` — the screen column for the trigger point (the
- * same field MOVE -> Position -> LEFT/RIGHT sets). */
+/* `fpga autolive [on|off]` -- EXP-72: AUTO shows every roll read once no
+ * handover has come for a whole budget (default on; off = v0.4.1's one per
+ * budget). */
+static void cmd_fpga_autolive(const char *args)
+{
+    while (*args == ' ') args++;
+    if (strncmp(args, "on", 2) == 0) fpga_acq_auto_live_set(true);
+    else if (strncmp(args, "off", 3) == 0) fpga_acq_auto_live_set(false);
+    usb_debug_printf("acq AUTO live %s\r\n", fpga_acq_auto_live_get() ? "ON (every roll read once untriggered)" : "OFF (one roll read per budget)");
+}
+
+/* `fpga holdlog [on|off]` -- EXP-72: per-handover interval log, recorded by
+ * the acq task (no shell traffic in the window). No argument dumps it. */
+static void cmd_fpga_holdlog(const char *args)
+{
+    while (*args == ' ') args++;
+    if (strncmp(args, "on", 2) == 0) {
+        usb_send_str(fpga_holdlog_start() ? "holdlog on (cleared)\r\n" : "holdlog: no heap\r\n");
+        return;
+    }
+    if (strncmp(args, "off", 3) == 0) fpga_holdlog_stop();
+    uint16_t n = fpga_holdlog_count();
+    usb_debug_printf("holdlog %s n=%u (dt_ms polls edges)\r\n", fpga_holdlog_active() ? "on" : "off", (unsigned)n);
+    fpga_holdlog_ent_t e;
+    for (uint16_t k = 0; k < n && fpga_holdlog_get(k, &e); k++)
+        usb_debug_printf("hl %u %u %u\r\n", (unsigned)e.dt_ms, (unsigned)e.polls, (unsigned)e.edges);
+}
+
+/* `fpga scope hpos [column]` — the screen column for the trigger point (the
+ * same field MOVE -> Position -> LEFT/RIGHT sets). 8..312, and with our own FPGA
+ * design also off the screen: trig_pos.h. */
 static void cmd_fpga_scope_hpos(const char *args)
 {
     while (*args == ' ') args++;
-    scope_state_t *ss = scope_state_get();
     if (*args) {
         uint32_t v = 0;
-        if (parse_int(args, &v) != 0 || v < 8u || v > 312u) { usb_send_str("usage: fpga scope hpos [8..312]\r\n"); return; }
-        ss->trig_x = (int16_t)v;
+        const bool neg = (*args == '-');
+        const bool ok = parse_int(args + (neg ? 1 : 0), &v) == 0 && v <= 100000u;
+        const int32_t tx = neg ? -(int32_t)v : (int32_t)v;
+        if (!ok || tx != trig_pos_clamp(tx, fpga_acq_pos_supported())) {
+            usb_debug_printf("usage: fpga scope hpos [%ld..%ld]\r\n",
+                             (long)trig_pos_clamp(-100000, fpga_acq_pos_supported()),
+                             (long)trig_pos_clamp(100000, fpga_acq_pos_supported()));
+            return;
+        }
+        scope_trig_x_set(tx);
     }
     usb_debug_printf("trigger position: asked column %d; last window landed at %d (anchor %s)\r\n",
-                     (int)ss->trig_x, (int)scope_ui_trig_x_actual(),
+                     (int)scope_trig_x(), (int)scope_ui_trig_x_actual(),
                      scope_ui_trig_anchor() == 2 ? "hardware" : scope_ui_trig_anchor() == 1 ? "soft" : "none");
+    char lb[24];
+    trig_pos_label(scope_trig_x(), scope_timebase_seconds_per_sample(scope_state_get()->timebase_idx), lb, sizeof lb);
+    usb_debug_printf("mid-screen: %s; FPGA records %ld samples from the trigger on\r\n", lb,
+                     (long)(fpga_acq_pos_samples_after() < 0 ? 512 : fpga_acq_pos_samples_after()));
 }
 
 /* `fpga scope edge [rising|falling]` — the same field Settings -> Trigger Edge
@@ -2472,6 +2825,84 @@ static void cmd_fpga_scope_edge(const char *args)
     }
     usb_debug_printf("trigger edge %s (edge filter %s)\r\n", trigger_edge_labels[ss->trigger.edge],
                      fpga_acq_edge_filter_get() ? "ON" : "OFF");
+    if (fpga_acq_hw_edge_get() >= 0)         /* written by the acq task at its next read */
+        usb_debug_printf("FPGA edge select: reg 09 = %02X\r\n", (unsigned)fpga_acq_hw_edge_get());
+}
+
+/* `fpga scope peak [on|off]` -- peak detect (our own bitstream, M67). */
+static void cmd_fpga_scope_peak(const char *args)
+{
+    while (*args == ' ') args++;
+    if (*args) {
+        bool on = (strncmp(args, "on", 2) == 0);
+        if (!on && strncmp(args, "off", 3) != 0) { usb_send_str("usage: fpga scope peak [on|off]\r\n"); return; }
+        if (!fpga_acq_peak_set(on)) { usb_send_str("peak detect: this build's FPGA bitstream has none\r\n"); return; }
+        for (int i = 0; i < 100 && fpga_acq_peak_active() != on; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    usb_debug_printf("peak detect %s in the FPGA%s\r\n", fpga_acq_peak_active() ? "ON" : "OFF",
+                     fpga_acq_peak_requested() && !fpga_acq_peak_active()
+                         ? " (requested; it runs in the time view, while not paused)" : "");
+}
+
+/* `fpga scope acquire [normal|peak|average]` -- the Acquire key (M69). */
+static void cmd_fpga_scope_acquire(const char *args)
+{
+    static const char *const name[FPGA_ACQ_MODES] = { "normal", "peak", "average" };
+    while (*args == ' ') args++;
+    if (*args) {
+        unsigned m = 0;
+        while (m < FPGA_ACQ_MODES && strncmp(args, name[m], strlen(name[m])) != 0) m++;
+        if (m == FPGA_ACQ_MODES) { usb_send_str("usage: fpga scope acquire [normal|peak|average]\r\n"); return; }
+        if (!fpga_acq_mode_set((fpga_acquire_t)m)) { usb_send_str("acquire: this build's FPGA bitstream has one mode\r\n"); return; }
+        for (int i = 0; i < 100 && fpga_acq_mode_active() != (fpga_acquire_t)m; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    usb_debug_printf("acquire: asked %s, FPGA %s\r\n", name[fpga_acq_mode_requested()], name[fpga_acq_mode_active()]);
+}
+
+/* `fpga scope source [1|2]` -- the trigger source, reg 0x06 (2026-12-16).
+ * Same writer as the Slope softkey: the register first, the setting only if
+ * it took. Prints the setting AND what is in force on the wire. */
+static void cmd_fpga_scope_source(const char *args)
+{
+    while (*args == ' ') args++;
+    scope_state_t *ss = scope_state_get();
+    if (*args) {
+        uint8_t src;
+        if      (*args == '1') src = 0u;
+        else if (*args == '2') src = 1u;
+        else { usb_send_str("usage: fpga scope source [1|2]\r\n"); return; }
+        if (!fpga_apply_trigger_source(src)) {
+            usb_send_str("trigger source NOT SET (acq task would not park)\r\n");
+            return;
+        }
+        ss->trigger.source = src ? TRIG_SRC_CH2 : TRIG_SRC_CH1;
+    }
+    usb_debug_printf("trigger source CH%u (reg 0x06 = 0x%02X in force)\r\n",
+                     ss->trigger.source == TRIG_SRC_CH2 ? 2u : 1u,
+                     (unsigned)fpga_acq_trig_source_get());
+}
+
+/* `fpga scope coupling` — READ-ONLY: each channel's coupling label beside the
+ * relay pin it is supposed to describe (PD12 CH1 / PD13 CH2, HIGH = DC) and
+ * the pin's GPIO mode. Change it with the buttons (`btn ch1` / `btn ch2`):
+ * that is the path under test, and a second writer here would be a second
+ * place for the label and the relay to disagree. */
+static void cmd_fpga_scope_coupling(const char *args)
+{
+    (void)args;
+    const scope_state_t *ss = scope_state_get();
+    for (int ch = 0; ch < 2; ch++) {
+        const channel_state_t *c = ch ? &ss->ch2 : &ss->ch1;
+        unsigned pin = ch ? 13u : 12u;
+        unsigned mode = (unsigned)((GPIOD->cfghr >> ((pin - 8u) * 4u)) & 0xFu);
+        unsigned odt = (unsigned)((GPIOD->odt >> pin) & 1u);
+        bool gpio_out = (mode >= 1u && mode <= 3u);
+        const char *relay = !gpio_out ? "not-gpio" : odt ? "DC" : "AC";
+        bool agree = gpio_out && ((c->coupling == COUPLING_DC) == (odt != 0u));
+        usb_debug_printf("CH%d label %s  PD%u mode 0x%X odt %u -> relay %s  %s\r\n",
+                         ch + 1, coupling_labels[c->coupling], pin, mode, odt, relay,
+                         agree ? "AGREE" : "DISAGREE");
+    }
 }
 
 /* `fpga edgefilter [on|off]` — the MCU-side trigger edge filter. */
@@ -2484,11 +2915,12 @@ static void cmd_fpga_edgefilter(const char *args)
         else { usb_send_str("usage: fpga edgefilter [on|off]\r\n"); return; }
     }
     const scope_state_t *ss = scope_state_get();
-    usb_debug_printf("edge filter %s, edge %s: kept %lu dropped %lu unclassified %lu\r\n",
+    usb_debug_printf("edge filter %s, edge %s: kept %lu dropped %lu unclassified %lu"
+                     " shown-in-AUTO %lu\r\n",
                      fpga_acq_edge_filter_get() ? "ON" : "OFF",
                      trigger_edge_labels[ss->trigger.edge],
                      (unsigned long)fpga.acq_edge_kept, (unsigned long)fpga.acq_edge_dropped,
-                     (unsigned long)fpga.acq_edge_unknown);
+                     (unsigned long)fpga.acq_edge_unknown, (unsigned long)fpga.acq_edge_starved);
 }
 
 /* `fpga holdread` — retired by EXP-54: the read that strobes PC0 is the record. */
@@ -3091,6 +3523,10 @@ static void cmd_fpga_scope_freq(const char *args)
 
     const volatile uint8_t *ch1 = fpga_get_ch1_buf();
     if (!ch1) { usb_send_str("FPGA not initialized\r\n"); return; }
+    if (fpga_acq_record_peak()) {
+        usb_send_str("peak-detect record (min/max pairs): no frequency is derivable\r\n");
+        return;
+    }
 
     uint32_t answered = 0;
     for (uint32_t i = 0; i < reps; i++) {
@@ -3101,7 +3537,10 @@ static void cmd_fpga_scope_freq(const char *args)
         usb_debug_printf("  %2lu  %-8s  %6lu.%03lu Hz  bin %4lu.%02lu  "
                          "sharp %lu.%02lu  win %u\r\n",
                          (unsigned long)i,
-                         ok ? "ANSWER" : "refuse",
+                         ok ? "ANSWER" :
+                         r.why == SCOPE_FREQ_WHY_FS_LOW  ? "fs-low" :
+                         r.why == SCOPE_FREQ_WHY_TORN    ? "torn" :
+                         r.why == SCOPE_FREQ_WHY_LOW_BIN ? "low-bin" : "refuse",
                          (unsigned long)(mhz / 1000u), (unsigned long)(mhz % 1000u),
                          (unsigned long)r.bin,
                          (unsigned long)((r.bin - (float)(uint32_t)r.bin) * 100.0f),
@@ -3125,8 +3564,9 @@ static void cmd_fpga_scope_freq(const char *args)
  *
  * Integer-only output (shell printf carries no %f): voltages in MICROVOLTS,
  * duty in permille, period in samples x100, frequency in mHz. A field the
- * instrument refuses (k = 0, no rate, estimator declined) prints "-" so a
- * refusal can never be confused with a measured zero. */
+ * instrument refuses (k = 0, no rate, estimator declined, or a record on an
+ * ADC rail) prints "-" so a refusal can never be confused with a measured
+ * zero; clip1/clip2 say when the rail was the reason. */
 static void cmd_fpga_scope_measure(const char *args)
 {
     uint32_t reps = 5;
@@ -3146,14 +3586,19 @@ static void cmd_fpga_scope_measure(const char *args)
     const float k1 = scope_cal_volts_per_count(1u, ss->ch1.vdiv_idx);
     const float k2 = scope_cal_volts_per_count(2u, ss->ch2.vdiv_idx);
 
+    /* k1/k2 are probe-TIP volts per count (scope_cal applies the probe
+     * factor); probeN says which factor, so a bench script can tell a 10x
+     * setting from a calibration change. Appended, so parsers keep working. */
     usb_debug_printf("badge sources: rng1=%u k1_uV=%lu  rng2=%u k2_uV=%lu  "
-                     "tb=0x%02X inforce=0x%02X fs=%lu\r\n",
+                     "tb=0x%02X inforce=0x%02X fs=%lu  probe1=x%u probe2=x%u\r\n",
                      (unsigned)ss->ch1.vdiv_idx,
                      (unsigned long)(k1 * 1e6f + 0.5f),
                      (unsigned)ss->ch2.vdiv_idx,
                      (unsigned long)(k2 * 1e6f + 0.5f),
                      (unsigned)ss->timebase_idx, (unsigned)in_force,
-                     (unsigned long)(fs + 0.5f));
+                     (unsigned long)(fs + 0.5f),
+                     (unsigned)(scope_cal_probe_factor(1u) + 0.5f),
+                     (unsigned)(scope_cal_probe_factor(2u) + 0.5f));
     if (in_force != ss->timebase_idx)
         usb_send_str("TB MISMATCH: frequency suppressed (see fpga scope freq)\r\n");
 
@@ -3166,28 +3611,39 @@ static void cmd_fpga_scope_measure(const char *args)
         scope_measure_record((const uint8_t *)ch1, FPGA_ADC_BUF_SIZE, &m1);
         scope_measure_record(ch2 ? (const uint8_t *)ch2 : NULL,
                              ch2 ? FPGA_ADC_BUF_SIZE : 0u, &m2);
+        const int8_t *fr1 = (const int8_t *)fpga_acq_frac(ch1);
+        scope_measure_refine((const uint8_t *)ch1, fr1, FPGA_ADC_BUF_SIZE, &m1);
+        if (ch2) scope_measure_refine((const uint8_t *)ch2, (const int8_t *)fpga_acq_frac(ch2), FPGA_ADC_BUF_SIZE, &m2);
+        const float pp1 = m1.fine ? m1.hi_fine - m1.lo_fine : (float)m1.pp_robust;
+        const float pp2 = m2.fine ? m2.hi_fine - m2.lo_fine : (float)m2.pp_robust;
 
+        /* The badges' rule for a peak-detect record: Vpp only, untrimmed. */
+        const bool pk = fpga_acq_record_peak();
+        if (pk) {
+            m1.pp_robust = m1.pp; m2.pp_robust = m2.pp;
+            m1.period_valid = m1.rise_valid = m1.fall_valid = m1.level_valid = false;
+        }
         char vpp1[12] = "-", vrms1[12] = "-", per[12] = "-", f[16] = "-";
         char vpp2[12] = "-";
-        if (k1 > 0.0f) {
+        if (k1 > 0.0f && !m1.clipped) {
             snprintf(vpp1, sizeof vpp1, "%lu",
-                     (unsigned long)((float)m1.pp_robust * k1 * 1e6f + 0.5f));
-            snprintf(vrms1, sizeof vrms1, "%lu",
+                     (unsigned long)((pk ? (float)m1.pp : pp1) * k1 * 1e6f + 0.5f));
+            if (!pk) snprintf(vrms1, sizeof vrms1, "%lu",
                      (unsigned long)(m1.ac_rms * k1 * 1e6f + 0.5f));
         }
         if (m1.period_valid)
             snprintf(per, sizeof per, "%lu",
                      (unsigned long)(m1.period_samples * 100.0f + 0.5f));
-        if (tb_ok) {
+        if (tb_ok && !pk) {
             scope_freq_t fr;
             if (scope_freq_estimate((const uint8_t *)ch1, FPGA_ADC_BUF_SIZE,
                                     fs, &fr))
                 snprintf(f, sizeof f, "%lu",
                          (unsigned long)(fr.hz * 1000.0f + 0.5f));
         }
-        if (m2.valid && k2 > 0.0f)
+        if (m2.valid && k2 > 0.0f && !m2.clipped)
             snprintf(vpp2, sizeof vpp2, "%lu",
-                     (unsigned long)((float)m2.pp_robust * k2 * 1e6f + 0.5f));
+                     (unsigned long)((pk ? (float)m2.pp : pp2) * k2 * 1e6f + 0.5f));
 
         /* Edge timing in SAMPLES x100 (M4). "-" when no clean edge was found,
          * same convention as per1. Kept in samples, not seconds: multiply by
@@ -3202,12 +3658,13 @@ static void cmd_fpga_scope_measure(const char *args)
 
         usb_debug_printf("M %2lu pp1=%u ppr1=%u Vpp1_uV=%s Vrms1_uV=%s duty1_pm=%lu "
                          "per1_smp100=%s f1_mHz=%s rise1_smp100=%s fall1_smp100=%s "
-                         "pp2=%u Vpp2_uV=%s\r\n",
+                         "pp2=%u Vpp2_uV=%s clip1=%u clip2=%u peak=%u avg=%u\r\n",
                          (unsigned long)i, (unsigned)m1.pp,
                          (unsigned)m1.pp_robust, vpp1, vrms1,
                          (unsigned long)(m1.level_valid
                                          ? m1.duty_pct * 10.0f + 0.5f : 0.0f),
-                         per, f, rise, fall, (unsigned)m2.pp, vpp2);
+                         per, f, rise, fall, (unsigned)m2.pp, vpp2,
+                         (unsigned)m1.clipped, (unsigned)m2.clipped, (unsigned)pk, (unsigned)(fr1 != NULL));
         usb_delay_ms(60);
     }
 }
@@ -3233,8 +3690,8 @@ static void cmd_fpga_scope_cal(void)
 
     for (uint8_t r = 0; r < SCOPE_CAL_RANGE_COUNT; r++) {
         char l1[12], l2[12];
-        scope_cal_range_label(1u, r, l1, sizeof(l1));
-        scope_cal_range_label(2u, r, l2, sizeof(l2));
+        scope_cal_range_label_bnc(1u, r, l1, sizeof(l1));   /* BNC: this is the */
+        scope_cal_range_label_bnc(2u, r, l2, sizeof(l2));   /* cal table        */
 
         const scope_cal_tier_t t = scope_cal_get_tier(1u, r);
         const char *tn = (t == SCOPE_CAL_MEASURED)    ? "measured"
@@ -3252,6 +3709,10 @@ static void cmd_fpga_scope_cal(void)
                          tn);
     }
 
+    usb_debug_printf("table is at the BNC; on-screen volts are at the probe tip: "
+                     "probe CH1 x%u  CH2 x%u\r\n",
+                     (unsigned)(scope_cal_probe_factor(1u) + 0.5f),
+                     (unsigned)(scope_cal_probe_factor(2u) + 0.5f));
     usb_send_str("\r\ntimebase (reg 0x01) -> sample rate\r\n");
     usb_send_str("code    S/s    s/div   tier\r\n");
     for (uint8_t c = 0; c < SCOPE_TIMEBASE_CODE_COUNT; c++) {
@@ -3265,16 +3726,9 @@ static void cmd_fpga_scope_cal(void)
                          (unsigned)c, (unsigned long)(fs + 0.5f), lbl,
                          (t == SCOPE_TB_MEASURED) ? "measured" : "provisional");
     }
-    usb_send_str("codes not listed have no trustworthy rate, for three "
-                 "DIFFERENT reasons:\r\n"
-                 "  0x06-0x09  INCOHERENT — measured, and all four return the "
-                 "same ~1.2-1.6 kS/s\r\n"
-                 "             regardless of the code, with reads that do not "
-                 "reproduce (EXP-15).\r\n"
-                 "  0x0A-0x0C  need a faster source than ours — a statement "
-                 "about our bench,\r\n"
-                 "             not about the device.\r\n"
-                 "  the rest   never measured.\r\n"
+    usb_send_str("all codes fold-tested against a crystal-locked source (EXP-74);\r\n"
+                 "  0x00-0x03 deliver 125 MS/s here, like 0x04 (stock: 250 MS/s "
+                 "interleaved, not reproduced).\r\n"
                  "See scope_timebase.h\r\n");
 }
 
@@ -3320,6 +3774,15 @@ static void cmd_fpga_scope_center(const char *args)
      * the new DC operating point — see scope_center_buf_median). The servo
      * touches only the DAC and reads RAM, never SPI3, so there is no bus
      * contention with the acq task's reads and no need to pause it. */
+
+    /* STOP holds the acq task (trigger-modes.md D7): no commits, so every
+     * step would wait out its timeout and steer on the held record. Refuse
+     * rather than steer blind; the shell does not write `running` itself
+     * (the input task is its one writer). */
+    if (!scope_state_get()->running) {
+        usb_send_str("fpga scope center: the scope is stopped and centering needs live records; press RUN\r\n");
+        return;
+    }
 
     /* BUGFIX 2026-08-14: the search's scope_trigger_dac_raw() writes were inert
      * without this init (bench: reported means clustered 120-170 regardless of
@@ -3408,9 +3871,12 @@ static void cmd_fpga_configbb(void)
                      (sr & (1u << 2))  ? " ID_FAIL" : "",
                      (sr & (1u << 12)) ? " GWVLD"   : "",
                      (sr & (1u << 15)) ? " READY"   : "");
-    usb_debug_printf("  close IDCODE(0x11)=%s (silent=port CLOSED=configured)\r\n",
-                     fpga.probe_id_bit_close == 0 ? "0x0120681B ANSWERS (still open)"
-                                                  : "silent/unanchored");
+    /* Our config can set DONE_FINAL and leave the port answering (review
+     * of #109), so an answering IDCODE alone is not a failure. */
+    usb_debug_printf("  close IDCODE(0x11)=%s  opcode-phase term: %s\r\n",
+                     fpga.probe_id_bit_close >= 0 ? "0x0120681B answers"
+                                                  : "silent",
+                     fpga_opphase_trusted() ? "trusted" : "NOT trusted");
 #else
     usb_send_str("configbb: not compiled — rebuild with FPGA_CONFIG_B "
                  "(make guest-bringup-bb)\r\n");
@@ -3994,10 +4460,11 @@ static void print_i100(const char *label, float value, const char *suffix)
 static const char *meter_layout_name(uint8_t layout)
 {
     switch (layout) {
-    case METER_LAYOUT_FULL:  return "full";
-    case METER_LAYOUT_CHART: return "chart";
-    case METER_LAYOUT_STATS: return "stats";
-    case METER_LAYOUT_FUSE:  return "fuse";
+    case METER_LAYOUT_BIG:    return "big";
+    case METER_LAYOUT_CHART:  return "graph";
+    case METER_LAYOUT_STATS:  return "stats";
+    case METER_LAYOUT_FUSE:   return "fuse";
+    case METER_LAYOUT_LIMITS: return "limits";
     default:                 return "?";
     }
 }
@@ -4063,6 +4530,7 @@ static void cmd_mode(const char *args)
     if (strcmp(args, "scope") == 0) {
         current_mode = MODE_OSCILLOSCOPE;
         fpga_enter_scope_mode();
+        ui_request_redraw_all();
         usb_send_str("mode=scope\r\n");
         return;
     }
@@ -4130,6 +4598,7 @@ static void cmd_mode(const char *args)
          * double relay click reported during sweeps.
          */
         fpga_set_meter_mode((uint8_t)submode);
+        ui_request_redraw_all();
         usb_debug_printf("mode=meter submode=%lu (%s) layout=%lu (%s)\r\n",
                          submode,
                          meter_submode_name((uint8_t)submode),
@@ -5481,6 +5950,159 @@ static void cmd_meter_adc_snapshot(void)
                      meter_reading.valid ? 1U : 0U);
 }
 
+/* `ui lcdbench` -- the cost of the LCD primitives themselves, with the
+ * scheduler suspended so no other task touches the bus (2026-12-16). Draws
+ * over the plot band; press any key afterwards to repaint. Cycles at 240 MHz.
+ *   fill   lcd_fill_rect() over 320x168: per-pixel bus write + shadow copy
+ *   raw    the same window, bare *LCD_DATA_ADDR stores: the bus alone
+ *   window lcd_set_window() alone (11 bus writes, each with lcd_bus_delay)
+ *   pixel  lcd_set_pixel(): a window plus one pixel
+ *   cols   320 one-pixel columns composed in RAM and sent with
+ *          lcd_blit_rect(), the FFT view's shape
+ * Note `raw` runs from this file, which links high in flash, where the same
+ * loop measured 2.5x slower than in lcd.c (2026-12-16); it is a floor for
+ * this code, not for the bus. */
+/* `ui flashbench` -- read cost of MCU flash by address (2026-12-16).
+ *
+ * The same pixel loop measured 11 cycles/px in lcd.c (0x0800CC44) and 28 in
+ * this file (0x080222E8): code high in flash runs ~2.5x slower. The AT32F403A
+ * serves its first N KB of flash with zero wait states and the rest through
+ * the flash controller. This reads 512 words at each 16 KB step, twice:
+ * sequentially and at a 32-byte stride (each read a new line); the
+ * scheduler is suspended around each pair. EXP-95 measured the window's end
+ * at 0x08020000 with this.
+ *
+ * The loop's own instruction fetches must cost the same at every address,
+ * so only the DATA read is timed. The guest linker script puts .text.fast*
+ * in the zero-wait window (served from the SRAM mirror EOPB0 trades for);
+ * in other layouts the loop links wherever .text does. Not .data.ramfunc:
+ * RAM code on this target is the installer's, and test_ramfunc_isolated.py
+ * requires the raw-.bin walk from the installer to reach all of it. */
+__attribute__((section(".text.fast.flashbench"), noinline, used))
+static uint32_t flashbench_read(const volatile uint32_t *p, uint32_t words,
+                                uint32_t step)
+{
+    uint32_t acc = 0;
+    for (uint32_t i = 0; i < words * step; i += 4u * step)
+        acc += p[i] + p[i + step] + p[i + 2u * step] + p[i + 3u * step];
+    return acc;
+}
+
+static void cmd_ui_flashbench(void)
+{
+    volatile uint32_t sink = 0;
+    usb_send_str("addr        seq cyc/word  stride32 cyc/word\r\n");
+    for (uint32_t a = 0x08000000u; a < 0x08100000u; a += 0x4000u) {
+        uint32_t c0, t_seq, t_str;
+        vTaskSuspendAll();
+        c0 = DWT->CYCCNT;
+        sink += flashbench_read((const volatile uint32_t *)a, 512u, 1u);
+        t_seq = DWT->CYCCNT - c0;
+        c0 = DWT->CYCCNT;
+        sink += flashbench_read((const volatile uint32_t *)a, 256u, 8u);
+        t_str = DWT->CYCCNT - c0;
+        xTaskResumeAll();
+        usb_debug_printf("%08lX  %3lu.%02lu      %3lu.%02lu\r\n", (unsigned long)a,
+                         (unsigned long)(t_seq / 512u), (unsigned long)(t_seq % 512u * 100u / 512u),
+                         (unsigned long)(t_str / 256u), (unsigned long)(t_str % 256u * 100u / 256u));
+    }
+    (void)sink;
+}
+
+static void cmd_ui_lcdbench(void)
+{
+    const uint16_t y0 = 18u, w = 320u, h = 168u;
+    const uint32_t n = (uint32_t)w * h;
+    uint32_t c0, t_fill, t_raw, t_win, t_px;
+    vTaskSuspendAll();
+    c0 = DWT->CYCCNT;
+    lcd_fill_rect(0, y0, w, h, COLOR_BLACK);
+    t_fill = DWT->CYCCNT - c0;
+    c0 = DWT->CYCCNT;
+    lcd_set_window(0, y0, w, h);
+    for (uint32_t i = 0; i < n; i++) *LCD_DATA_ADDR = (uint16_t)(i & 0x1Fu);
+    t_raw = DWT->CYCCNT - c0;
+    c0 = DWT->CYCCNT;
+    for (uint32_t i = 0; i < 1000u; i++) lcd_set_window((uint16_t)(i % 320u), y0, 1, 1);
+    t_win = DWT->CYCCNT - c0;
+    c0 = DWT->CYCCNT;
+    for (uint32_t i = 0; i < 1000u; i++) lcd_set_pixel((uint16_t)(i % 320u), (uint16_t)(y0 + 20u + i / 320u), COLOR_GRAY);
+    t_px = DWT->CYCCNT - c0;
+    /* The FFT's shape: 320 one-pixel-wide columns, black over a bar. */
+    static uint16_t colbuf[168];
+    uint32_t t_col;
+    c0 = DWT->CYCCNT;
+    for (uint16_t x = 0; x < w; x++) {
+        for (uint16_t r = 0; r < h; r++) colbuf[r] = (r < (x % h)) ? COLOR_BLACK : COLOR_GREEN;
+        lcd_blit_rect(x, y0, 1, h, colbuf);
+    }
+    t_col = DWT->CYCCNT - c0;
+    xTaskResumeAll();
+    usb_debug_printf("fill   %lu px: %lu us, %lu cyc/px\r\n", (unsigned long)n,
+                     (unsigned long)(t_fill / 240u), (unsigned long)(t_fill / n));
+    usb_debug_printf("raw    %lu px: %lu us, %lu cyc/px\r\n", (unsigned long)n,
+                     (unsigned long)(t_raw / 240u), (unsigned long)(t_raw / n));
+    usb_debug_printf("window 1000: %lu us, %lu cyc each\r\n",
+                     (unsigned long)(t_win / 240u), (unsigned long)(t_win / 1000u));
+    usb_debug_printf("pixel  1000: %lu us, %lu cyc each\r\n",
+                     (unsigned long)(t_px / 240u), (unsigned long)(t_px / 1000u));
+    usb_debug_printf("cols   %lu px: %lu us, %lu cyc/px (compose + blit)\r\n", (unsigned long)n,
+                     (unsigned long)(t_col / 240u), (unsigned long)(t_col / n));
+}
+
+/* `ui drawstat [reset]` -- display cost per kind of repaint (drawstat.h).
+ * avg/last/max in microseconds; px and win are per draw. */
+static void cmd_ui_drawstat(const char *args)
+{
+    while (*args == ' ') args++;
+    if (strcmp(args, "reset") == 0) {
+        drawstat_reset();
+        usb_send_str("drawstat reset\r\n");
+        return;
+    }
+    if (strcmp(args, "selftest") == 0) {
+        /* Known answer for the away column (EXP-97): 10 ms spinning on this
+         * task, then 20 ms blocked. Expect wall ~30 ms, away ~20 ms. */
+        void *disp = drawstat_watched();      /* lend the watch to this task */
+        if (disp) vTaskSuspend((TaskHandle_t)disp);
+        drawstat_watch((void *)xTaskGetCurrentTaskHandle());
+        drawstat_mark_t m;
+        drawstat_begin(&m);
+        const uint32_t c0 = DWT->CYCCNT;
+        while (DWT->CYCCNT - c0 < 240000u * 10u) { }
+        vTaskDelay(pdMS_TO_TICKS(20));
+        const uint32_t wall = (DWT->CYCCNT - m.cyc) / 240u;
+        const uint32_t away = drawstat_away_cycles_since(&m) / 240u;
+        drawstat_watch(disp);
+        if (disp) vTaskResume((TaskHandle_t)disp);
+        usb_debug_printf("selftest wall %lu us away %lu us (expect ~30000 / ~20000)\r\n",
+                         (unsigned long)wall, (unsigned long)away);
+        return;
+    }
+    usb_send_str("kind          n     avg_us  last_us   max_us   px/draw  win/draw  away_us\r\n");
+    for (unsigned k = 0; k < DS_COUNT; k++) {
+        const drawstat_t *d = drawstat_get((drawstat_kind_t)k);
+        if (d->n == 0) continue;
+        usb_debug_printf("%-11s %6lu %8lu %8lu %8lu %9lu %9lu %8lu\r\n",
+                         drawstat_name((drawstat_kind_t)k), (unsigned long)d->n,
+                         (unsigned long)(d->sum_us / d->n), (unsigned long)d->last_us,
+                         (unsigned long)d->max_us, (unsigned long)(d->px / d->n),
+                         (unsigned long)(d->win / d->n), (unsigned long)(d->away_us / d->n));
+    }
+}
+
+/* `ui softkeys [always|auto|off]` -- the Softkeys setting (scope_layout.h).
+ * With no argument it also says what is on screen now. */
+static void cmd_ui_softkeys(const char *args)
+{
+    if      (strcmp(args, "always") == 0) scope_bars_mode_set(SCOPE_BARS_ALWAYS);
+    else if (strcmp(args, "auto") == 0)   scope_bars_mode_set(SCOPE_BARS_AUTO);
+    else if (strcmp(args, "off") == 0)    scope_bars_mode_set(SCOPE_BARS_OFF);
+    else if (*args) { usb_send_str("usage: ui softkeys [always|auto|off]\r\n"); return; }
+    usb_debug_printf("softkeys: %s, bar %s, plot %d px\r\n", scope_bars_mode_name(),
+                     scope_bars_shown() ? "shown" : "hidden", SCOPE_PLOT_H);
+}
+
 static void cmd_ui_dump(void)
 {
     meter_autoselect_status_t auto_st;
@@ -5497,6 +6119,25 @@ static void cmd_ui_dump(void)
                      (int)settings_depth,
                      (int)settings_selected,
                      (int)settings_sub_selected);
+    /* Softkey UI P2: which scope bar is up and which channel the arrows and
+     * the CH menu act on. Bench scripts need it: CHn pressed with its own
+     * menu open turns the channel OFF, so they back out to main first. */
+    {
+        static const char *const menu_names[SCOPE_MENU_COUNT] = { "main", "trigger", "measure", "channel" };
+        scope_menu_t m = scope_menu_get();
+        static const char *const ts_names[] = { "auto", "trigd", "wait", "ready", "done" };
+        const fpga_trig_state_t ts = fpga_acq_trigger_state();
+        const scope_state_t *ssd = scope_state_get();
+        usb_debug_printf("scope_menu=%s active_channel=%u scope_view=%u readout=%s "
+                         "trig_state=%s trig_src=%u trig_src_reg=%u running=%u\r\n",
+                         (m < SCOPE_MENU_COUNT) ? menu_names[m] : "?",
+                         (unsigned)active_channel + 1u, (unsigned)scope_view,
+                         scope_strip_preset_name(scope_strip_preset_get()),
+                         ((unsigned)ts < 5u) ? ts_names[ts] : "?",
+                         ssd->trigger.source == TRIG_SRC_CH2 ? 2u : 1u,
+                         (unsigned)fpga_acq_trig_source_get() + 1u,
+                         (unsigned)ssd->running);
+    }
     usb_debug_printf("meter_ui draws=%lu full_clears=%lu partial_clears=%lu draw_us=%lu max_draw_us=%lu over_budget=%lu rendered_update=%lu last_full=%u live=%u continuity_flash=%u reading_valid=%u "
                      "reading_submode=%u updates=%lu display_updates=%lu\r\n",
                      meter_screen_draw_count,
@@ -7405,6 +8046,14 @@ static void fwl_print_status(void)
              (unsigned long)fw_loader_slot_size(0), (unsigned long)fw_loader_slot_crc(0),
              (unsigned long)fw_loader_slot_size(1), (unsigned long)fw_loader_slot_crc(1));
     usb_send_str(buf);
+    const fwl_breadcrumb_t *bc = fw_loader_breadcrumb_last();
+    if (bc->present)
+        usb_debug_printf("last install: %s (code %u)%s, page 0x%08lX, flash sts 0x%04X\r\n",
+                         fw_loader_breadcrumb_name(bc->code), (unsigned)bc->code,
+                         bc->spi2_stall ? ", SPI2 reclaim timed out" : "",
+                         (unsigned long)bc->addr, (unsigned)bc->sts);
+    else
+        usb_send_str("last install: no record since power-up (none, or the board lost power)\r\n");
 }
 
 static void cmd_fwload(const char *args)
@@ -7497,7 +8146,8 @@ static void cmd_fwswap(const char *args)
     }
     usb_send_str("verifying slot, then: erase+program+verify from RAM and\r\n"
                  "SYSTEM RESET into the image. keep USB attached (it carries\r\n"
-                 "the rail through the reset). recovery = MENU+Power IAP.\r\n");
+                 "the rail through the reset). recovery = hold MENU through\r\n"
+                 "a pinhole reset (IAP), not MENU+Power.\r\n");
     vTaskDelay(pdMS_TO_TICKS(300));
     if (!fw_loader_install_slot(slot)) {
         fwl_print_status();
@@ -7514,11 +8164,230 @@ static void cmd_fwapply(void)
     usb_send_str("applying: erase+program+verify from RAM, then SYSTEM RESET\r\n"
                  "into the new image (a clean boot, not a jump). this port\r\n"
                  "drops now. keep USB attached — it carries the rail through\r\n"
-                 "the reset. recovery = MENU+Power IAP.\r\n");
+                 "the reset. recovery = hold MENU through a pinhole reset\r\n"
+                 "(IAP), not MENU+Power.\r\n");
     vTaskDelay(pdMS_TO_TICKS(300));   /* let the goodbye reach the host */
     if (!fw_loader_apply()) {
         fwl_print_status();           /* only reached on a refused apply */
     }
+}
+
+/* `btn <name> [n]` — inject a button press into the input queue, downstream
+ * of the TMR3 key scan, so a bench script can drive the UI exactly as the
+ * buttons do. POWER is refused: its handlers shut the device down or reset
+ * into the factory IAP bootloader. */
+static void cmd_btn(const char *args)
+{
+    static const struct { const char *name; button_id_t id; } names[] = {
+        {"ch1", BTN_CH1}, {"ch2", BTN_CH2}, {"move", BTN_MOVE}, {"select", BTN_SELECT},
+        {"trigger", BTN_TRIGGER}, {"prm", BTN_PRM}, {"auto", BTN_AUTO}, {"save", BTN_SAVE},
+        {"menu", BTN_MENU}, {"up", BTN_UP}, {"down", BTN_DOWN}, {"left", BTN_LEFT},
+        {"right", BTN_RIGHT}, {"ok", BTN_OK},
+    };
+    while (*args == ' ') args++;
+    size_t len = 0;
+    while (args[len] && args[len] != ' ') len++;
+    uint32_t n = 1;
+    if (args[len] == ' ') {
+        const char *p = args + len;
+        while (*p == ' ') p++;
+        if (*p && (parse_int(p, &n) != 0 || n == 0 || n > 50)) n = 0;
+    }
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (len == strlen(names[i].name) && strncmp(args, names[i].name, len) == 0 && n) {
+            unsigned sent = 0;
+            for (uint32_t k = 0; k < n; k++) {
+                if (input_inject_button(names[i].id)) sent++;
+                vTaskDelay(pdMS_TO_TICKS(150));   /* let each press be handled */
+            }
+            usb_debug_printf("btn %s: %u/%lu queued\r\n", names[i].name, sent, (unsigned long)n);
+            return;
+        }
+    }
+    usb_send_str("usage: btn ch1|ch2|move|select|trigger|prm|auto|save|menu|up|down|left|right|ok [1..50]\r\n"
+                 "(power is refused: it shuts down or enters IAP)\r\n");
+}
+
+/* ── `mask` — waveform pass/fail (docs/specs/scope/mask-pass-fail.md) ──────────
+ *
+ * Every mutation is a request applied by the acquisition task (scope_mask.h),
+ * so each command waits for the acknowledgement and SAYS when it did not
+ * arrive, instead of reporting the intent as the result. */
+static bool mask_post_wait(scope_mask_req_t k, uint8_t a, uint8_t b, uint16_t n)
+{
+    uint32_t seq = scope_mask_post(k, a, b, n);
+    for (int i = 0; i < 40; i++) {
+        if (scope_mask_acked(seq)) return true;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    usb_send_str("NOT APPLIED: the acquisition loop did not pick the request up in 400 ms\r\n"
+                 "(not a live-scope build, scope not initialised, or acq parked).\r\n");
+    return false;
+}
+
+static const char *mask_state_str(mask_pf_state_t s)
+{
+    return s == MASK_PF_READY ? "READY" : s == MASK_PF_TEACHING ? "TEACHING" : "EMPTY";
+}
+
+static const char *mask_verdict_str(mask_pf_verdict_t v)
+{
+    return v == MASK_PF_V_PASS ? "PASS" : v == MASK_PF_V_FAIL ? "FAIL" :
+           v == MASK_PF_V_SKIP ? "SKIP" : "-";
+}
+
+static void mask_print_cond_diff(uint8_t d)
+{
+    if (d & MASK_PF_C_RANGE1)     usb_send_str(" CH1-range");
+    if (d & MASK_PF_C_RANGE2)     usb_send_str(" CH2-range");
+    if (d & MASK_PF_C_COUPLING)   usb_send_str(" coupling");
+    if (d & MASK_PF_C_TIMEBASE)   usb_send_str(" timebase");
+    if (d & MASK_PF_C_TRIG_LEVEL) usb_send_str(" trig-level");
+    if (d & MASK_PF_C_TRIG_EDGE)  usb_send_str(" trig-edge");
+    if (d & MASK_PF_C_TRIG_SRC)   usb_send_str(" trig-source");
+    if (d & MASK_PF_C_PEAK)       usb_send_str(" peak-detect");
+}
+
+static void mask_print_status(void)
+{
+    scope_mask_summary_t s;
+    scope_mask_summary(&s);
+    usb_debug_printf("mask %s  chans %s%s  span 320 from anchor-%d  tol v=%u cnt h=%u smp%s\r\n",
+                     mask_state_str(s.state), (s.chans & 1u) ? "CH1" : "",
+                     (s.chans & 2u) ? ((s.chans & 1u) ? "+CH2" : "CH2") : "",
+                     (int)s.pre, (unsigned)s.tol_v, (unsigned)s.tol_h,
+                     s.rail_limited ? "  RAIL-LIMITED" : "");
+    if (s.state == MASK_PF_TEACHING || s.teach_rejects) {
+        usb_debug_printf("teach %u/%u  rejected %lu", (unsigned)s.teach_got,
+                         (unsigned)s.teach_target, (unsigned long)s.teach_rejects);
+        if (s.teach_last_reject != MASK_PF_R_OK)
+            usb_debug_printf(" (last: %s)", mask_pf_reason_str(s.teach_last_reject));
+        usb_send_str("\r\n");
+    }
+    if (s.state == MASK_PF_READY) {
+        usb_debug_printf("taught under: range %u/%u coupling %u/%u tb 0x%02X trig code %u %s src CH%u  spread %u cnt\r\n",
+                         s.cond.range[0], s.cond.range[1], s.cond.coupling[0], s.cond.coupling[1],
+                         s.cond.timebase, s.cond.trig_code, s.cond.trig_edge ? "falling" : "rising",
+                         (unsigned)s.cond.trig_src + 1u, (unsigned)s.spread);
+    }
+    usb_debug_printf("tested %lu  pass %lu  fail %lu  skipped %lu  missed %lu  max-consec-fail %lu\r\n",
+                     (unsigned long)s.tested, (unsigned long)s.passed, (unsigned long)s.failed,
+                     (unsigned long)s.skipped, (unsigned long)s.missed,
+                     (unsigned long)s.max_consec_fail);
+    const mask_pf_t *m = scope_mask_raw();
+    if (s.skipped && m != NULL) {
+        usb_send_str("skips:");
+        for (unsigned r = 1; r < MASK_PF_R_COUNT; r++)
+            if (m->skipped[r]) usb_debug_printf(" %s=%lu", mask_pf_reason_str((mask_pf_reason_t)r),
+                                                (unsigned long)m->skipped[r]);
+        usb_send_str("\r\n");
+    }
+    usb_debug_printf("last %s gen %lu", mask_verdict_str(s.last.verdict), (unsigned long)s.last.gen);
+    if (s.last.verdict == MASK_PF_V_SKIP) {
+        usb_debug_printf(" (%s", mask_pf_reason_str(s.last.reason));
+        if (s.last.reason == MASK_PF_R_SETTINGS) mask_print_cond_diff(s.last.cond_diff);
+        usb_send_str(")");
+    }
+    usb_send_str("\r\n");
+    if (s.failed)
+        usb_debug_printf("last FAIL gen %lu: %u samples out, first CH%d col %d, worst %d cnt\r\n",
+                         (unsigned long)s.last_fail.gen, (unsigned)s.last_fail.violations,
+                         (int)s.last_fail.first_ch + 1, (int)s.last_fail.first_col,
+                         (int)s.last_fail.worst);
+    usb_debug_printf("stop-on-fail %s%s\r\n", s.stop_on_fail ? "ON" : "OFF",
+                     s.hold ? "  -- HOLDING a failed record (mask run / OK to resume)" : "");
+    usb_debug_printf("move-focus %s\r\n", scope_mask_focus ? "mask" : scope_hpos_focus ? "position" :
+                     scope_trig_level_focus ? "trig-level" : "vdiv");
+    usb_debug_printf("heap free %lu (min ever %lu)\r\n", (unsigned long)xPortGetFreeHeapSize(),
+                     (unsigned long)xPortGetMinimumEverFreeHeapSize());
+}
+
+static void cmd_mask(const char *args)
+{
+    while (*args == ' ') args++;
+    if (*args == 0 || strncmp(args, "status", 6) == 0) {
+        mask_print_status();
+        return;
+    }
+    if (strncmp(args, "teach", 5) == 0) {
+        const char *p = args + 5;
+        uint32_t n = 0;
+        uint8_t ch = 0;
+        while (*p) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+            if (strncmp(p, "ch1", 3) == 0)       ch = 1;
+            else if (strncmp(p, "ch2", 3) == 0)  ch = 2;
+            else if (strncmp(p, "both", 4) == 0) ch = 3;
+            else if (parse_int(p, &n) != 0 || n == 0 || n > MASK_PF_TEACH_MAX) {
+                usb_debug_printf("usage: mask teach [1..%u] [ch1|ch2|both]\r\n", MASK_PF_TEACH_MAX);
+                return;
+            }
+            while (*p && *p != ' ') p++;
+        }
+        if (!mask_post_wait(SCOPE_MASK_REQ_TEACH, ch, 0, (uint16_t)n)) return;
+        const char *why = scope_mask_teach_refusal();
+        if (why) { usb_debug_printf("teach REFUSED: %s\r\n", why); return; }
+        mask_print_status();
+        return;
+    }
+    if (strncmp(args, "tol", 3) == 0) {
+        const char *p = args + 3;
+        while (*p == ' ') p++;
+        uint32_t v = 0, h = MASK_PF_TOL_H_DEFAULT;
+        if (parse_int(p, &v) != 0 || v > 255u) {
+            usb_debug_printf("usage: mask tol <v counts 0..255> [h samples 0..%u]\r\n", MASK_PF_HMAX);
+            return;
+        }
+        while (*p && *p != ' ') p++;
+        while (*p == ' ') p++;
+        if (*p && (parse_int(p, &h) != 0 || h > MASK_PF_HMAX)) {
+            usb_debug_printf("usage: mask tol <v counts 0..255> [h samples 0..%u]\r\n", MASK_PF_HMAX);
+            return;
+        }
+        if (mask_post_wait(SCOPE_MASK_REQ_TOL, (uint8_t)v, (uint8_t)h, 0)) mask_print_status();
+        return;
+    }
+    if (strncmp(args, "clear", 5) == 0) {
+        if (mask_post_wait(SCOPE_MASK_REQ_CLEAR, 0, 0, 0)) usb_send_str("mask cleared\r\n");
+        return;
+    }
+    if (strncmp(args, "reset", 5) == 0) {
+        if (mask_post_wait(SCOPE_MASK_REQ_RESET, 0, 0, 0)) mask_print_status();
+        return;
+    }
+    if (strncmp(args, "run", 3) == 0) {
+        if (mask_post_wait(SCOPE_MASK_REQ_RELEASE, 0, 0, 0)) usb_send_str("hold released\r\n");
+        return;
+    }
+    if (strncmp(args, "stop", 4) == 0) {
+        const char *p = args + 4;
+        while (*p == ' ') p++;
+        uint8_t on;
+        if (strncmp(p, "on", 2) == 0)       on = 1;
+        else if (strncmp(p, "off", 3) == 0) on = 0;
+        else { usb_send_str("usage: mask stop on|off\r\n"); return; }
+        if (mask_post_wait(SCOPE_MASK_REQ_STOPFAIL, on, 0, 0)) mask_print_status();
+        return;
+    }
+    if (strncmp(args, "dump", 4) == 0) {
+        /* One line per column: col lo hi [lo2 hi2] [*] -- * = outside in the
+         * last FAIL. Machine-readable for bench scripts. */
+        const mask_pf_t *m = scope_mask_raw();
+        if (m == NULL || m->state != MASK_PF_READY) { usb_send_str("no finished mask\r\n"); return; }
+        usb_debug_printf("mask dump pre %d chans %u\r\n", (int)m->pre, (unsigned)m->chans);
+        for (unsigned i = 0; i < MASK_PF_SPAN; i++) {
+            uint8_t l1 = 0, h1 = 0, l2 = 0, h2 = 0;
+            (void)mask_pf_bounds(m, 0, (uint16_t)i, &l1, &h1);   /* 0 0 = not in mask */
+            (void)mask_pf_bounds(m, 1, (uint16_t)i, &l2, &h2);
+            usb_debug_printf("%u %u %u %u %u%s%s\r\n", i, l1, h1, l2, h2,
+                             mask_pf_fail_col(m, 0, (uint16_t)i) ? " *1" : "",
+                             mask_pf_fail_col(m, 1, (uint16_t)i) ? " *2" : "");
+        }
+        usb_send_str("end\r\n");
+        return;
+    }
+    usb_send_str("usage: mask [status|teach [n] [ch1|ch2|both]|tol <v> [h]|clear|reset|run|stop on|off|dump]\r\n");
 }
 
 typedef struct {
@@ -7545,6 +8414,10 @@ static const shell_cmd_t shell_cmds[] = {
           "version                         Firmware info\r\n"),
     CMD_V("status", cmd_status, SC_EXACT,
           "status                          FPGA & system status\r\n"),
+    CMD_V("usbstat", cmd_usbstat, SC_EXACT,
+          "usbstat                         USB CDC health + remote protocol counters (#39)\r\n"),
+    CMD_A("usbstat heal", cmd_usbstat_heal, SC_NEEDARGS,
+          "usbstat heal on|off             Self-heal a wedged CDC IN endpoint (soft reconnect)\r\n"),
     CMD_A("fwload", cmd_fwload, SC_NEEDARGS,
           "fwload <size> <crc32hex> [a|b]  Stage an image into W25Q cache slot a/b\r\n"
           "  then stream exactly <size> raw bytes (scripts/cdc_flash.py does both)\r\n"),
@@ -7572,6 +8445,10 @@ static const shell_cmd_t shell_cmds[] = {
           "gpio scan                       Scan FPGA-related pins\r\n"),
     CMD_A("buzzer test", cmd_buzzer_test, 0,
           "buzzer test [ms]                Force continuity buzzer briefly\r\n"),
+    CMD_A("beep", cmd_beep, SC_NEEDARGS,
+          "beep <hz> [ms] [duty]           Play a tone (TMR11 on PB9)\r\n"
+          "beep sweep <lo> <hi> <step> [ms] A tone per step\r\n"
+          "beep tone [hz [duty]]           Show/set the continuity tone (RAM)\r\n"),
     CMD_A("mem read", cmd_mem_read, SC_NEEDARGS,
           "mem read <addr> [count]         Read 32-bit words\r\n" "  e.g.: mem read 0x40021000 4\r\n"),
     CMD_A("mem write", cmd_mem_write, SC_NEEDARGS,
@@ -7679,13 +8556,34 @@ static const shell_cmd_t shell_cmds[] = {
     CMD_A("fpga postedge", cmd_fpga_postedge, 0,
           "fpga postedge [ms]              Poll start after a handover, ms (EXP-54; derived fill + 100)\r\n"),
     CMD_A("fpga scope hpos", cmd_fpga_scope_hpos, 0,
-          "fpga scope hpos [8..312]        Screen column of the trigger point (default 160)\r\n"),
+          "fpga scope hpos [column]        Screen column of the trigger point (default 160)\r\n"),
+    CMD_A("fpga scope coupling", cmd_fpga_scope_coupling, 0,
+          "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
+    CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
+          "fpga scope source [1|2]   Trigger source (reg 0x06)\r\n"),
+    CMD_A("fpga scope acquire", cmd_fpga_scope_acquire, 0,
+          "fpga scope acquire [normal|peak|average]  The Acquire key (own bitstream only)\r\n"),
+    CMD_A("fpga scope peak", cmd_fpga_scope_peak, 0,
+          "fpga scope peak [on|off]        Peak detect: min/max of every ADC sample (own bitstream only)\r\n"),
     CMD_A("fpga scope edge", cmd_fpga_scope_edge, 0,
           "fpga scope edge [rising|falling] Trigger edge (display soft trigger + MCU edge filter)\r\n"),
+    CMD_A("btn", cmd_btn, SC_NEEDARGS,
+          "btn <name> [n]                  Inject a button press (not power) into the UI\r\n"),
+    CMD_A("mask", cmd_mask, 0,
+          "mask [status]                   Waveform pass/fail: state, counts, last verdict\r\n"
+          "mask teach [n] [ch1|ch2|both]   Teach from the next n good records (default 8)\r\n"
+          "mask tol <v> [h]                Tolerance: v ADC counts, h samples 0..16 (default 8 2)\r\n"
+          "mask clear|reset|run            Drop mask | zero counts | release a fail hold\r\n"
+          "mask stop on|off                Hold the acquisition on a failed record\r\n"
+          "mask dump                       Bounds per column (bench scripts)\r\n"),
     CMD_A("fpga edgefilter", cmd_fpga_edgefilter, 0,
           "fpga edgefilter [on|off]        MCU trigger edge filter: keep Rising/Falling records (default on)\r\n"),
     CMD_A("fpga pollgap", cmd_fpga_pollgap, 0,
           "fpga pollgap [ms]               Poll cadence after the poll start (EXP-54; default 30)\r\n"),
+    CMD_A("fpga autolive", cmd_fpga_autolive, 0,
+          "fpga autolive [on|off]          AUTO: show every untriggered read (EXP-72)\r\n"),
+    CMD_A("fpga holdlog", cmd_fpga_holdlog, 0,
+          "fpga holdlog [on|off]           Per-handover interval log (EXP-72); no arg = dump\r\n"),
     CMD_A("fpga holdread", cmd_fpga_holdread, 0,
           "fpga holdread                   Retired (EXP-54)\r\n"),
     CMD_A("fpga unrotate", cmd_fpga_unrotate, 0,
@@ -7758,6 +8656,14 @@ static const shell_cmd_t shell_cmds[] = {
           "meter stream [count] [delay_ms] Print compact DMM frame stream\r\n"),
     CMD_V("meter adc-snapshot", cmd_meter_adc_snapshot, SC_EXACT,
           "meter adc-snapshot              Show read-only DMM waveform sampler state\r\n"),
+    CMD_V("ui lcdbench", cmd_ui_lcdbench, SC_EXACT,
+          "ui lcdbench                     Time LCD primitives (draws over the plot)\r\n"),
+    CMD_V("ui flashbench", cmd_ui_flashbench, SC_EXACT,
+          "ui flashbench                   MCU flash read cost by address (zero-wait boundary)\r\n"),
+    CMD_A("ui drawstat", cmd_ui_drawstat, 0,
+          "ui drawstat [reset|selftest]    Display cost per repaint kind (us, pixels, windows, away)\r\n"),
+    CMD_A("ui softkeys", cmd_ui_softkeys, 0,
+          "ui softkeys [always|auto|off]   Scope softkey bar: always on, auto-hide, off\r\n"),
     CMD_V("ui dump", cmd_ui_dump, SC_EXACT,
           "ui dump                         Show current UI mode/redraw state\r\n"),
     CMD_A("meter wave", cmd_meter_wave_args, 0,
@@ -7914,6 +8820,179 @@ static const char shell_banner[] =
     "+----------------------------------+\r\n"
     "\r\n> ";
 
+/* ─── Remote protocol binding (issue #10, docs/design/remote_protocol.md) ───
+ * The binary protocol shares the CDC OUT endpoint with this shell: every
+ * received chunk goes through esp_comm_route(), which takes frames starting
+ * at 0xAA and hands everything else to shell_feed() unchanged (§3.2). */
+/* 30 chars ("OpenScope Oct  1 2026 04:59:12"): fits the protocol's version field
+ * whole, so two builds a minute apart stay distinguishable. */
+static const char s_fw_version[] = "OpenScope " __DATE__ " " __TIME__;
+
+static void remote_status(esp_status_snapshot_t *st)
+{
+    st->current_mode = (uint8_t)current_mode;
+    st->battery_pct  = battery_percent();
+    st->battery_mv   = battery_read_mv();
+    st->flags = (uint8_t)((battery_is_charging() ? ESP_STATUS_FLAG_CHARGING : 0) |
+                          (fpga_data_ready()     ? ESP_STATUS_FLAG_CAPTURE_READY : 0) |
+                          (battery_is_critical() ? ESP_STATUS_FLAG_BATT_CRITICAL : 0) |
+                          /* the average holds no sample yet (e.g. booted on USB
+                           * above the charge threshold): 0 % / 0 mV is not a reading */
+                          (st->battery_mv == 0   ? ESP_STATUS_FLAG_BATT_UNKNOWN : 0));
+    st->uptime_ms     = (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
+    st->usb_tx_stalls = s_usb.tx_stalls;
+    st->usb_heals     = s_usb.heals;
+    st->fw_version    = s_fw_version;
+}
+
+static esp_meter_result_t remote_meter(esp_meter_snapshot_t *m)
+{
+    meter_reading_t r;                      /* ~150 B on this task's stack */
+    /* Outside meter mode nothing refreshes meter_reading and leaving the mode
+     * does not invalidate it: the last reading stays "valid" but frozen. */
+    if (current_mode != MODE_MULTIMETER)
+        return ESP_METER_WRONG_MODE;
+    if (!meter_data_snapshot(&r) || !r.valid)
+        return ESP_METER_NOT_READY;
+    m->update_count = r.update_count;
+    m->value        = r.value;
+    m->raw_bcd      = (int16_t)r.bcd_value;
+    m->decimal_pos  = r.decimal_pos;
+    m->result_class = (uint8_t)r.result_class;
+    m->flags = (uint8_t)((r.negative      ? ESP_METER_FLAG_NEGATIVE : 0) |
+                         (r.is_ac         ? ESP_METER_FLAG_AC       : 0) |
+                         (r.is_auto_range ? ESP_METER_FLAG_AUTO     : 0) |
+                         (r.is_hold       ? ESP_METER_FLAG_HOLD     : 0));
+    m->submode      = r.submode;
+    m->unit_variant = r.unit_variant;
+    strncpy(m->unit, r.unit_suffix ? r.unit_suffix : "", sizeof(m->unit) - 1);
+    strncpy(m->display, r.display_str, sizeof(m->display) - 1);
+    return ESP_METER_OK;
+}
+
+/* GET_WAVEFORM (§3.4/§3.5): a coherent copy of the committed record, never
+ * the live buffer and never the demo trace.
+ *
+ * Coherence is `spi3 frame`'s, not a bus park: the acq task commits CH1+CH2
+ * with two memcpys bracketed by the frame generation (odd = committing), so
+ * a copy bracketed by one unchanged EVEN generation is one capture on both
+ * channels. RAM only — no SPI3 traffic, acquisition stays live, nothing to
+ * release on any exit. (fpga_acq_pause() exists for shell commands that
+ * drive the bus; parking the acq task for up to 1 s to copy 2 KB of RAM
+ * would perturb the cadence the trace depends on, for no gain.)
+ *
+ * Generation 0 is refused as NO_DATA: it means no record was ever committed
+ * through staging — roll mode publishes data_ready without one, and a failed
+ * staging allocation writes in place, where no copy can be proven untorn.
+ *
+ * The copy lands in shell_bus_scratch (CH1 at [0], CH2 at [1024]): this runs
+ * on the shell task, between shell commands, and never while fw_loader owns
+ * the scratch (its RX bypasses remote_route()). The bytes are sent before
+ * the next shell command can run, so nothing overwrites them in flight. */
+_Static_assert(sizeof(shell_bus_scratch) >= 2u * FPGA_ADC_BUF_SIZE,
+               "GET_WAVEFORM copies both channels into the shell scratch");
+_Static_assert(FPGA_ADC_BUF_SIZE <= ESP_WAVE_MAX_SAMPLES,
+               "a record must fit one WAVEFORM_FRAME");
+_Static_assert((int)SCOPE_CAL_NONE == ESP_TIER_NONE &&
+               (int)SCOPE_CAL_PROVISIONAL == ESP_TIER_PROVISIONAL &&
+               (int)SCOPE_CAL_MEASURED == ESP_TIER_MEASURED &&
+               (int)SCOPE_TB_NONE == ESP_TIER_NONE &&
+               (int)SCOPE_TB_PROVISIONAL == ESP_TIER_PROVISIONAL &&
+               (int)SCOPE_TB_MEASURED == ESP_TIER_MEASURED,
+               "wire tiers mirror scope_cal / scope_timebase tiers");
+
+static uint32_t round_u32(float v)
+{
+    return (v > 0.0f) ? (uint32_t)(v + 0.5f) : 0u;
+}
+
+static esp_wave_result_t remote_waveform(uint8_t mask, esp_wave_snapshot_t *w)
+{
+    const volatile uint8_t *c1, *c2;
+    uint8_t *s1 = shell_bus_scratch;
+    uint8_t *s2 = shell_bus_scratch + FPGA_ADC_BUF_SIZE;
+    uint32_t g0 = 0, g1 = 1;
+    bool ordered = false;
+
+    if (current_mode != MODE_OSCILLOSCOPE)
+        return ESP_WAVE_WRONG_MODE;
+    if (!fpga_data_ready())
+        return ESP_WAVE_NO_DATA;
+    c1 = fpga_get_ch1_buf();
+    c2 = fpga_get_ch2_buf();
+    if (!c1 || !c2)
+        return ESP_WAVE_NO_DATA;
+
+    for (uint8_t tries = 0; tries < 8; tries++) {
+        g0 = fpga_acq_frame_generation();
+        if (g0 == 0u)
+            return ESP_WAVE_NO_DATA;        /* no committed record (see above) */
+        if (g0 & 1u) {                      /* mid-commit: wait it out */
+            vTaskDelay(pdMS_TO_TICKS(1));
+            continue;
+        }
+        if (mask & ESP_WAVE_MASK_CH1)
+            for (uint32_t i = 0; i < FPGA_ADC_BUF_SIZE; i++) s1[i] = c1[i];
+        if (mask & ESP_WAVE_MASK_CH2)
+            for (uint32_t i = 0; i < FPGA_ADC_BUF_SIZE; i++) s2[i] = c2[i];
+        ordered = fpga_acq_record_time_ordered();   /* published inside the same seqlock */
+        g1 = fpga_acq_frame_generation();
+        if (g1 == g0)
+            break;
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    if (g1 != g0 || (g0 & 1u))
+        return ESP_WAVE_BUSY;
+
+    const scope_state_t *ss = scope_state_get();
+    const uint8_t code = fpga_acq_rate_idx_get();   /* what the FPGA samples at */
+
+    w->frame_id           = g0;
+    w->timebase_idx       = code;
+    /* Same rule as fft_live_rate_in_force(): a rate is claimed only when the
+     * display and the hardware agree on the code (the 2026-08-19 divergence). */
+    w->timebase_disagrees = (code != ss->timebase_idx);
+    w->timebase_tier      = (uint8_t)scope_timebase_get_tier(code);
+    w->sample_rate_hz     = round_u32(scope_timebase_sample_rate(code));
+    w->time_ordered       = ordered;
+    w->synthetic          = false;          /* the FPGA buffers only ever hold captures */
+    w->counts_per_div     = (uint16_t)SCOPE_CAL_COUNTS_PER_DIV;
+    w->head_skip          = SCOPE_RECORD_HEAD_SKIP;
+    for (uint8_t c = 0; c < 2; c++) {
+        const uint8_t ch = (uint8_t)(c + 1u);
+        const uint8_t r = c ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx;
+        if (!(mask & (1u << c)))
+            continue;
+        w->ch[c].samples    = c ? s2 : s1;
+        w->ch[c].count      = FPGA_ADC_BUF_SIZE;
+        w->ch[c].vdiv_idx   = r;
+        w->ch[c].vdiv_tier  = (uint8_t)scope_cal_get_tier(ch, r);
+        /* At the BNC, as the header promises: mV/count x counts/div, not
+         * scope_cal_volts_per_div(), which has carried the 1X/10X probe
+         * factor since 043926b (review of #47 by s00500, 2026-12-16). */
+        w->ch[c].uv_per_div = round_u32(scope_cal_mv_per_count(ch, r) *
+                                        SCOPE_CAL_COUNTS_PER_DIV * 1000.0f);
+    }
+    return ESP_WAVE_OK;
+}
+
+static void remote_to_shell(const uint8_t *data, uint16_t len, void *ctx)
+{
+    (void)ctx;
+    shell_feed(data, len, true);
+}
+
+static void remote_route(const uint8_t *data, uint16_t len)
+{
+    esp_comm_route(data, len, (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS,
+                   remote_to_shell, NULL);
+    /* route() stamps a chunk's frame bytes with the time it was entered; a
+     * shell command or a blocked send inside the same chunk can take longer
+     * than the gap. Re-stamp a frame left open at the chunk's end, so the gap
+     * only ever measures silence between chunks. */
+    esp_comm_rx_touch((uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
 /* Instrumentation for the 2026-08-11 "shell task never polls RTT" hunt.
  * Non-static so the addresses come out of the ELF with nm and can be read over
  * SWD on a running target — no console needed, which is the whole problem.
@@ -7924,11 +9003,75 @@ volatile uint32_t dbg_shell_entered;
 volatile uint32_t dbg_shell_loops;
 volatile uint32_t dbg_shell_rtt_bytes;
 
+#ifndef EMULATOR_BUILD
+/* Safety net for the receive-side hang (usb_ept_flags.h): the OUT endpoint is
+ * re-armed only by usb_vcp_get_rxdata() on this task, after the ISR sets
+ * g_rx_completed. If the hardware took a packet (RX status NAK) but its
+ * completion flag was lost, nothing ever sets g_rx_completed and the endpoint
+ * NAKs until a reset: the port takes no more bytes. That state cannot arise
+ * otherwise: this task re-arms in the same call that consumes, and the ISR sets
+ * the flag before the task can run again. Seen on two polls
+ * USB_RX_LOST_CONFIRM_MS apart, finish what the ISR would have done (the packet
+ * is still in packet memory and the host already had its ACK, so nothing is
+ * lost) and count it. */
+#define USB_RX_LOST_CONFIRM_MS  10
+
+static bool usb_rx_completion_is_lost(const cdc_struct_type *pcdc, uint32_t endpoint_register)
+{
+    bool is_rx_nak = (endpoint_register & USB_RXSTS) == USB_RX_NAK;
+    bool has_pending_completion = (endpoint_register & USB_RXTC) != 0;
+    bool is_waiting_for_task = pcdc->g_rx_completed != 0;
+    return is_rx_nak && !has_pending_completion && !is_waiting_for_task;
+}
+
+static void usb_rx_recover_lost_completion(void)
+{
+    static bool is_suspect;
+    static uint32_t suspect_tick;
+    uint8_t endpoint_number = USBD_CDC_BULK_OUT_EPT & 0x0F;
+    cdc_struct_type *pcdc = (cdc_struct_type *)usb_core_dev.class_handler->pdata;
+    uint32_t now_tick = xTaskGetTickCount();
+
+    if (!usb_rx_completion_is_lost(pcdc, USB->ept[endpoint_number])) {
+        is_suspect = false;
+        return;
+    }
+
+    if (!is_suspect) {
+        is_suspect = true;
+        suspect_tick = now_tick;
+        return;
+    }
+
+    if (now_tick - suspect_tick < pdMS_TO_TICKS(USB_RX_LOST_CONFIRM_MS)) {
+        return;
+    }
+
+    nvic_irq_disable(USBFS_L_CAN1_RX0_IRQn);
+
+    if (usb_rx_completion_is_lost(pcdc, USB->ept[endpoint_number])) {
+        usb_ept_info *ept_info = &usb_core_dev.ept_out[endpoint_number];
+        uint16_t length = USB_GET_RX_LEN(endpoint_number);
+        usb_read_packet(ept_info->trans_buf, ept_info->rx_addr, length);
+        ept_info->trans_len += length;
+        ept_info->trans_buf += length;
+        usbd_core_out_handler(&usb_core_dev, endpoint_number);
+        usb_rx_lost_completions++;
+    }
+    is_suspect = false;
+    nvic_irq_enable(USBFS_L_CAN1_RX0_IRQn, 6, 0);
+}
+#endif
+
 static void vUsbDebugTask(void *pvParameters)
 {
     (void)pvParameters;
 
     dbg_shell_entered = 0xA5A5A5A5u;
+
+    /* Become visible to the host only now that the USB IRQ can be serviced
+     * (see usb_debug_init). */
+    usbd_connect(&usb_core_dev);
 
     uint8_t rx_buf[USBD_CDC_OUT_MAXPACKET_SIZE];
     uint8_t rtt_buf[64];
@@ -7952,6 +9095,14 @@ static void vUsbDebugTask(void *pvParameters)
      * other command can interleave with a transfer (RX is routed to the
      * loader) or an install (interrupts are off). */
     fw_loader_attach_scratch(shell_bus_scratch, sizeof(shell_bus_scratch));
+    fw_loader_breadcrumb_capture();   /* last install's record, read once and cleared */
+
+    esp_comm_init();
+    esp_comm_set_block_writer(cdc_send_bytes);
+    esp_comm_set_status_provider(remote_status);
+    esp_comm_set_button_injector(button_scan_inject);
+    esp_comm_set_meter_provider(remote_meter);
+    esp_comm_set_waveform_provider(remote_waveform);
 
     for (;;) {
         bool did_work = false;
@@ -8009,6 +9160,9 @@ static void vUsbDebugTask(void *pvParameters)
                     usb_banner_sent = true;
                 }
             } else {
+#ifndef EMULATOR_BUILD
+                usb_rx_recover_lost_completion();
+#endif
                 uint16_t rx_len = usb_vcp_get_rxdata(&usb_core_dev, rx_buf);
                 if (rx_len > 0) {
                     if (fw_loader_active()) {
@@ -8051,18 +9205,28 @@ static void vUsbDebugTask(void *pvParameters)
                                          "shell is listening again\r\n");
                         }
                         if (rx_len > drop) {
-                            shell_feed(rx_buf + drop,
-                                       (uint16_t)(rx_len - drop), true);
+                            remote_route(rx_buf + drop,
+                                         (uint16_t)(rx_len - drop));
                         }
                     } else {
-                        shell_feed(rx_buf, rx_len, true);
+                        remote_route(rx_buf, rx_len);
                     }
                     did_work = true;
                 }
             }
+            /* A frame whose bytes stopped arriving is abandoned here too,
+             * not only when more bytes come (esp_comm.h, ESP_RX_GAP_MS). */
+            (void)esp_comm_rx_poll((uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS);
         } else {
             usb_banner_sent = false;
             usb_settle = 0;
+            /* Forget DTR only on a real re-enumeration. A suspend/resume keeps
+             * the host's port open and it will not resend SET_CONTROL_LINE_STATE;
+             * clearing here would disarm drop-when-closed and the #39 heal. */
+            if (usbd_connect_state_get(&usb_core_dev) != USB_CONN_STATE_SUSPENDED) {
+                s_usb.dtr_seen = 0;
+                s_usb.dtr_opened = 0;
+            }
         }
 #else
         (void)rx_buf; (void)usb_banner_sent; (void)usb_settle;

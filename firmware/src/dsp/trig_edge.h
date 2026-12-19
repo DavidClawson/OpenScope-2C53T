@@ -36,6 +36,11 @@ typedef enum {
  * crossing: the level in record units (reg 0x08 code - 28). */
 trig_edge_class_t trig_edge_classify(const volatile uint8_t *rec, int crossing);
 
+/* The same classifier for a record whose oldest sample is known to be at k:
+ * 0 for our own bitstream, which delivers records in time order (M67). It does
+ * not look for a seam, so a square's own step cannot be taken for one. */
+trig_edge_class_t trig_edge_classify_at(const volatile uint8_t *rec, uint32_t k, int crossing);
+
 /* The seam of a committed record: the largest circular step, accepted only
  * when it is >= 2x every other step and >= 6 counts. On success *k is the
  * index of the OLDEST sample (the newer side of the step), so rotating the
@@ -60,5 +65,34 @@ int trig_edge_find_seam_lpc(const volatile uint8_t *rec, uint32_t *k);
 
 /* Value step first (never off in any test), else linear prediction. */
 int trig_edge_find_seam_any(const volatile uint8_t *rec, uint32_t *k);
+
+/* What the acquisition loop does with a strobed record of the OTHER edge
+ * (2026-11-27). NORMAL and SINGLE drop it and keep holding, as before. AUTO
+ * drops it too, unless nothing has been committed for a whole fallback
+ * budget: then it shows it, unfiltered.
+ *
+ * Without this AUTO froze whenever the FPGA fired on the wrong edge every
+ * time. AUTO's free-run fallback counts from the last HANDOVER, and a dropped
+ * record is a handover, so the budget never ran out and nothing was shown.
+ * It happens with the scope's own generator at a round frequency, whose
+ * phase locks to the re-arm: at 1 kHz on reg 0x01 = 0x08 every record was
+ * falling, while 997 and 1013 Hz gave both edges.
+ *
+ * since_commit_ms: ticks since the last committed record, as a signed
+ * difference (a wrapped tick counter still compares right).
+ * Returns 1 to show the record, 0 to drop it. */
+int trig_edge_show_wrong_edge(int auto_mode, int32_t since_commit_ms, uint32_t budget_ms);
+
+/* The hardware trigger point of a TIME-ORDERED record: the crossing of
+ * `crossing` (record units, = reg 0x08 code - 28, EXP-55/56) in the chosen
+ * direction nearest index 512, within +/-48 (EXP-53: 501..520). Schmitt-armed
+ * with 3 counts of hysteresis, searched over 448..560. Returns the index or
+ * -1. Only meaningful on a record un-rotated at its seam -- on a raw rotated
+ * record index 512 is not the trigger.
+ *
+ * One copy, two callers: the display's hardware anchor (scope_ui.c) and the
+ * mask pass/fail test (scope_mask.c). If they ever disagreed, the mask would
+ * test a different alignment from the one on the glass. */
+int trig_edge_anchor(const volatile uint8_t *rec, int crossing, int rising);
 
 #endif

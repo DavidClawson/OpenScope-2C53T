@@ -22,9 +22,13 @@ extern void system_clock_config(void);
 /* Include our drivers and UI */
 #include "lcd.h"
 #include "ui.h"
+#include "scope_softkey.h"
+#include "scope_geom.h"
+#include "scope_layout.h"
 #include "signal_gen.h"
 #include "watchdog.h"
 #include "scope_state.h"
+#include "scope_cal.h"
 #include "input_handler.h"
 #include "theme.h"
 #include "math_channel.h"
@@ -44,7 +48,11 @@ extern void system_clock_config(void);
 #include "usb_debug.h"
 #include "rtt.h"
 #include "fault.h"
+#include "power.h"
+#include "charge_screen.h"
 #include "redraw_gate.h"
+#include "drawstat.h"
+#include "scope_mask.h"
 
 /* ═══════════════════════════════════════════════════════════════════
  * Global State (extern'd via ui.h for UI modules)
@@ -57,7 +65,17 @@ volatile device_mode_t current_mode = MODE_OSCILLOSCOPE;
 #else
 volatile device_mode_t current_mode = MODE_MULTIMETER;
 #endif
-volatile startup_mode_t startup_mode = STARTUP_METER;
+/* Startup on Boot when no record is saved (a new or erased unit). The release
+ * image (guest-coldtrace) defaults to the scope: its meter cannot select a
+ * function and only DC V works (EXP-23), and the scope is what people flash it
+ * for. Builds with the complete meter keep the Meter default. A saved choice
+ * always wins. */
+#if FPGA_WARM_HANDOFF_TEST && !FPGA_METER_SUBMODES
+#define STARTUP_MODE_DEFAULT  STARTUP_SCOPE
+#else
+#define STARTUP_MODE_DEFAULT  STARTUP_METER
+#endif
+volatile startup_mode_t startup_mode = STARTUP_MODE_DEFAULT;
 volatile uint32_t      uptime_seconds = 0;
 volatile int8_t        settings_selected = 0;
 volatile int8_t        settings_depth = 0;
@@ -73,9 +91,9 @@ volatile float         meter_hold_value = 0.0f;
 
 /* Fuse tester state */
 volatile uint8_t       fuse_type = 0;               /* FUSE_TYPE_ATO_ATC */
-volatile uint8_t       fuse_rating_idx = 4;          /* Default to 10A (index 4 in ATO table) */
+volatile uint8_t       fuse_rating_idx = 6;          /* 10 A (index 6 in the ATO table) */
 volatile uint8_t       fuse_view = 0;                /* FUSE_VIEW_DETAIL */
-volatile float         fuse_scan_threshold_mv = 0.5f; /* Pass/fail threshold */
+volatile float         fuse_scan_threshold_mv = 0.1f; /* Scan: DRAW at or above this drop */
 
 /* Modal overlay lock. While true, the display task suppresses ALL rendering
  * (queue commands are drained and dropped, periodic repaints skipped) so an
@@ -280,6 +298,9 @@ static redraw_gate_t siggen_gate = { 0, 0, 0, false, false };
  * exactly what draw_info_bar() prints, and the display loop repaints the
  * bar whenever it changes, whoever changed it. */
 static uint32_t g_info_bar_epoch;
+/* Set whenever this loop iteration repainted the current non-scope screen,
+ * so the out-of-scope popup is re-drawn on top of it (softkey UI P0). */
+static bool g_screen_painted;
 
 static uint32_t info_bar_epoch(void)
 {
@@ -293,6 +314,15 @@ static uint32_t info_bar_epoch(void)
                                 | ((uint32_t)s->ch1.coupling << 8));
         h = redraw_epoch_mix(h, (uint32_t)s->ch2.enabled | ((uint32_t)s->ch2.vdiv_idx << 1)
                                 | ((uint32_t)s->ch2.coupling << 8));
+        /* Softkey UI P2: the top-bar readout also shows the edge, the
+         * selected channel and STOP, and the bottom bar is the softkey bar,
+         * whose epoch covers its labels, values and highlights. */
+        h = redraw_epoch_mix(h, (uint32_t)s->trigger.edge | ((uint32_t)active_channel << 4)
+                                | ((uint32_t)s->running << 8));
+        h = redraw_epoch_mix(h, scope_softkeys_epoch());
+        /* The top bar's trigger state (F05) moves without a key press. */
+        h = redraw_epoch_mix(h, (uint32_t)fpga_acq_trigger_state()
+                                | ((uint32_t)s->trigger.source << 4));
 #ifdef FEATURE_FFT
         const fft_config_t *cfg = fft_get_config();
         if (cfg)
@@ -301,6 +331,7 @@ static uint32_t info_bar_epoch(void)
 #endif
     } else if (current_mode == MODE_MULTIMETER) {
         h = redraw_epoch_mix(h, (uint32_t)meter_submode);
+        h = redraw_epoch_mix(h, meter_softkeys_epoch());
     }
     return h;
 }
@@ -313,6 +344,9 @@ static uint32_t scope_ui_epoch(const scope_state_t *s)
     h = redraw_epoch_mix(h, (uint32_t)active_channel);
     h = redraw_epoch_mix(h, (uint32_t)s->timebase_idx
                             | ((uint32_t)s->running << 8));
+#ifndef EMULATOR_BUILD
+    h = redraw_epoch_mix(h, (uint32_t)fpga_wrong_design());
+#endif
 
     h = redraw_epoch_mix(h, (uint32_t)s->ch1.enabled
                             | ((uint32_t)s->ch1.vdiv_idx << 1)
@@ -401,21 +435,70 @@ static bool scope_incremental_available(const scope_state_t *s)
 #endif
 }
 
+/* Softkey bar hidden or shown, plot short or tall (scope_layout.h). Called
+ * once a display loop, before anything is drawn. True if it changed. */
+static bool scope_layout_service(void)
+{
+    if (current_mode != MODE_OSCILLOSCOPE) return false;
+    if (scope_bars_expired((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS)))
+        scope_softkeys_timeout();
+    const int h_was = SCOPE_PLOT_H;
+    scope_layout_kind_t kind = SCOPE_LAYOUT_OVERLAY;
+#ifdef FEATURE_FFT
+    if (scope_view == SCOPE_VIEW_WATERFALL)  kind = SCOPE_LAYOUT_FIXED;
+    else if (scope_view != SCOPE_VIEW_TIME)  kind = SCOPE_LAYOUT_RESIZE;
+#endif
+    if (!scope_layout_latch(kind)) return false;
+    if (SCOPE_PLOT_H != h_was) {
+        scope_cursor_clamp();
+        persist_clear();                /* its rows are plot rows */
+    }
+    return true;
+}
+
 /* Single scope render entry point, shared by the queue commands and the
  * periodic path so both always pick the same renderer for a given view. */
+static void scope_render_inner(uint32_t frame, redraw_action_t action);
+
+/* Every scope paint, timed by kind (drawstat.h, `ui drawstat`). */
 static void scope_render(uint32_t frame, redraw_action_t action)
+{
+    drawstat_kind_t k = DS_TIME_FULL;
+#ifdef FEATURE_FFT
+    if      (scope_view == SCOPE_VIEW_FFT)       k = DS_FFT;
+    else if (scope_view == SCOPE_VIEW_SPLIT)     k = DS_SPLIT;
+    else if (scope_view == SCOPE_VIEW_WATERFALL) k = DS_WATERFALL;
+    else if (scope_view == SCOPE_VIEW_XY)        k = DS_XY;
+    else
+#endif
+    if (action == REDRAW_INCREMENTAL)            k = DS_TIME_LIVE;
+    drawstat_mark_t m;
+    drawstat_begin(&m);
+    scope_render_inner(frame, action);
+#ifndef EMULATOR_BUILD
+    if (fpga_wrong_design()) draw_fpga_design_notice();
+#endif
+    drawstat_end(k, &m);
+}
+
+static void scope_render_inner(uint32_t frame, redraw_action_t action)
 {
     (void)action;
 
 #ifdef FEATURE_FFT
+    /* X-Y borrows the offset references; this restores them when it is
+     * left (scope_ui.c, 2026-11-27). */
+    scope_xy_note_view(scope_view == SCOPE_VIEW_XY);
+    /* The measurement strip below the plot belongs to every view: it
+     * measures the record, whatever the plot shows of it. */
     if (scope_view == SCOPE_VIEW_FFT)       { ui_scope_full_draws++;
-                                              draw_fft_screen();        return; }
+                                              draw_fft_screen();        scope_ui_strip_refresh(); return; }
     if (scope_view == SCOPE_VIEW_SPLIT)     { ui_scope_full_draws++;
-                                              draw_split_screen(frame); return; }
+                                              draw_split_screen(frame); scope_ui_strip_refresh(); return; }
     if (scope_view == SCOPE_VIEW_WATERFALL) { ui_scope_full_draws++;
-                                              draw_waterfall_screen();  return; }
+                                              draw_waterfall_screen();  scope_ui_strip_refresh(); return; }
     if (scope_view == SCOPE_VIEW_XY)        { ui_scope_full_draws++;
-                                              draw_xy_screen();         return; }
+                                              draw_xy_screen();         scope_ui_strip_refresh(); return; }
 #endif
 #ifndef EMULATOR_BUILD
     if (action == REDRAW_INCREMENTAL) {
@@ -452,6 +535,7 @@ static void vDisplayTask(void *pvParameters)
     vTaskDelay(pdMS_TO_TICKS(750));
 
     /* Initial draw */
+    (void)scope_layout_service();
     lcd_clear(COLOR_BLACK);
     draw_status_bar();
     draw_info_bar();
@@ -477,8 +561,17 @@ static void vDisplayTask(void *pvParameters)
              * measurement was taken with the far end switched off. Bench A/B/A
              * 2026-08-17: HIGH -> 276 bytes returned, LOW -> 0, HIGH -> 276. */
             fpga_set_meter_mux(current_mode == MODE_MULTIMETER);
-            if (current_mode == MODE_OSCILLOSCOPE)
+            if (current_mode == MODE_OSCILLOSCOPE) {
                 scope_entered_frame = frame;
+                ui_popup_overlay_cancel();    /* scope popups are the scope's own */
+            }
+#ifdef FEATURE_FFT
+            /* Leaving the scope while in X-Y: scope_view survives the mode
+             * change and scope_render stops running, so restore the offset
+             * references here. Coming back into X-Y saves them again. */
+            if (current_mode != MODE_OSCILLOSCOPE)
+                scope_xy_note_view(false);
+#endif
             redraw_gate_invalidate(&scope_gate);
             redraw_gate_invalidate(&siggen_gate);
             last_rendered_mode = current_mode;
@@ -491,7 +584,9 @@ static void vDisplayTask(void *pvParameters)
          * which is exactly the countdown flicker this flag exists to stop.
          * The overlay owner ends with DCMD_REDRAW_ALL, which repaints
          * everything a dropped command would have. */
-        if (xQueueReceive(xDisplayQueue, &cmd, pdMS_TO_TICKS(50)) == pdTRUE) {
+        const bool got_cmd = xQueueReceive(xDisplayQueue, &cmd, pdMS_TO_TICKS(50)) == pdTRUE;
+        const bool layout_changed = scope_layout_service();
+        if (got_cmd) {
             if (ui_modal_active)
                 cmd = DCMD_NONE_MODAL_DROP;
             switch (cmd) {
@@ -507,6 +602,8 @@ static void vDisplayTask(void *pvParameters)
                  * comparison cannot see that, so gating here would strand
                  * the overlay on screen. Screens that want cheap,
                  * gate-able repaints send their own DCMD_DRAW_* instead. */
+                drawstat_mark_t ra_mark;
+                drawstat_begin(&ra_mark);
                 lcd_clear(COLOR_BLACK);
                 status_bar_invalidate();
                 draw_status_bar();
@@ -518,6 +615,7 @@ static void vDisplayTask(void *pvParameters)
                     redraw_gate_mark(&scope_gate,
                                      scope_ui_epoch(scope_state_get()),
                                      frame, REDRAW_FULL);
+                    drawstat_end(DS_REDRAW_ALL, &ra_mark);   /* scope only */
                 } else if (current_mode == MODE_MULTIMETER) {
                     meter_screen_invalidate();
                     draw_meter_screen();
@@ -529,6 +627,7 @@ static void vDisplayTask(void *pvParameters)
                 } else if (current_mode == MODE_SETTINGS) {
                     draw_settings_screen();
                 }
+                g_screen_painted = true;
                 break;
             case DCMD_DRAW_SCOPE:
                 /* Always honoured: the sender changed scope state or
@@ -542,7 +641,10 @@ static void vDisplayTask(void *pvParameters)
                 }
                 break;
             case DCMD_DRAW_METER:
-                if (current_mode == MODE_MULTIMETER) draw_meter_screen();
+                if (current_mode == MODE_MULTIMETER) {
+                    draw_meter_screen();
+                    g_screen_painted = true;
+                }
                 break;
             case DCMD_DRAW_SIGGEN:
                 if (current_mode == MODE_SIGNAL_GEN) {
@@ -555,10 +657,14 @@ static void vDisplayTask(void *pvParameters)
                     draw_siggen_screen(frame);
                     redraw_gate_mark(&siggen_gate, siggen_ui_epoch(),
                                      frame, REDRAW_FULL);
+                    g_screen_painted = true;
                 }
                 break;
             case DCMD_DRAW_SETTINGS:
-                if (current_mode == MODE_SETTINGS) draw_settings_screen();
+                if (current_mode == MODE_SETTINGS) {
+                    draw_settings_screen();
+                    g_screen_painted = true;
+                }
                 break;
             case DCMD_DRAW_STATUS_BAR:
                 draw_status_bar();
@@ -621,6 +727,62 @@ static void vDisplayTask(void *pvParameters)
         }
         if (current_mode == MODE_OSCILLOSCOPE) {
             const scope_state_t *ss_anim = scope_state_get();
+            /* The softkey bar came or went. In the time view it covers the
+             * plot, so showing it is just drawing it; every other change
+             * repaints the plot. Outside `running`: a stopped scope's bar
+             * must go away too. DCMD_REDRAW_ALL has already done all this. */
+            if (layout_changed && !(got_cmd && cmd == DCMD_REDRAW_ALL)) {
+                draw_info_bar();
+                g_info_bar_epoch = info_bar_epoch();
+                if (scope_bars_shown() && scope_view == SCOPE_VIEW_TIME) {
+                    scope_ui_strip_refresh();
+                } else {
+                    const redraw_action_t act = scope_incremental_available(ss_anim)
+                                                ? REDRAW_INCREMENTAL : REDRAW_FULL;
+                    scope_render(frame, act);
+                    redraw_gate_mark(&scope_gate, scope_ui_epoch(ss_anim), frame, act);
+                }
+            }
+            /* Mask pass/fail readout (badge row 2, below the live band): its
+             * own epoch, like the info bar, so a counter never sits stale
+             * waiting for a full repaint. Time view only -- the slot belongs
+             * to the time-view badge layout. */
+            {
+                static uint32_t g_mask_slot_epoch;
+                uint32_t me = scope_mask_epoch();
+#ifdef FEATURE_FFT
+                const bool time_view = (scope_view == SCOPE_VIEW_TIME);
+#else
+                const bool time_view = true;
+#endif
+                if (me != g_mask_slot_epoch && time_view) {
+                    scope_ui_mask_slot_refresh();
+                    g_mask_slot_epoch = me;
+                }
+            }
+#ifndef EMULATOR_BUILD
+            /* Measurement strip: refresh at most every 250 ms, only when a
+             * new capture has been committed, never on a heartbeat frame.
+             * The 2026-08-14 attempt ran this at the capture rate from the
+             * compositor and stalled acquisition; this is ~4 Hz, and it is
+             * the same work every full repaint already does. Every view
+             * since the strip moved below the plot (2026-12-16). */
+            {
+                static uint32_t g_badge_gen;
+                const uint32_t gen = fpga_acq_frame_generation();
+                if (ss_anim->running
+                    && (frame % 5) == 2 && (frame % 7) != 0
+                    && (frame - scope_entered_frame) >= 10
+                    && (gen & 1u) == 0u && gen != g_badge_gen
+                    && fpga_data_ready() && !scope_popup_active()) {
+                    drawstat_mark_t sm;
+                    drawstat_begin(&sm);
+                    scope_ui_strip_refresh();
+                    drawstat_end(DS_STRIP, &sm);
+                    g_badge_gen = gen;
+                }
+            }
+#endif
             if (ss_anim->running) {
                 /* ── Scope heartbeat / acquisition re-arm ───────────
                  * Keep the existing warmup and cadence for now, but use the
@@ -681,7 +843,8 @@ static void vDisplayTask(void *pvParameters)
                 /* X-Y draws its own phosphor decay every frame, so it must
                  * tick at the fast floor (200 ms) rather than the 1 s anim
                  * cadence — otherwise the trail fades in visible 1 s steps. */
-                q.animating        = !scope_acquisition_ready() || persist_enabled
+                q.animating        = (SCOPE_DEMO_REACHABLE && !scope_acquisition_ready())
+                                     || persist_enabled
                                      || scope_view == SCOPE_VIEW_XY;
                 q.full_min_frames  = SCOPE_FULL_MIN_FRAMES;
                 q.anim_tick_frames = (scope_view == SCOPE_VIEW_XY)
@@ -722,8 +885,30 @@ static void vDisplayTask(void *pvParameters)
                 last_meter_update = meter_screen_last_reading_display_update;
                 last_meter_frame  = frame;
                 last_meter_submode = meter_submode;
+                g_screen_painted = true;
             }
         }
+
+        /* Popups outside the scope (softkey UI P0, findings F15/F20): drawn
+         * over the screen, re-drawn after any repaint, and the screen
+         * repainted under them when they expire. */
+        if (current_mode != MODE_OSCILLOSCOPE) {
+            if (ui_popup_overlay_service(g_screen_painted) == 2) {
+                if (current_mode == MODE_MULTIMETER) {
+                    if (meter_layout != METER_LAYOUT_BIG &&
+                        meter_layout != METER_LAYOUT_LIMITS)
+                        meter_screen_invalidate();
+                    draw_meter_screen();
+                } else if (current_mode == MODE_SIGNAL_GEN) {
+                    draw_siggen_screen(frame);
+                    redraw_gate_mark(&siggen_gate, siggen_ui_epoch(),
+                                     frame, REDRAW_FULL);
+                } else if (current_mode == MODE_SETTINGS) {
+                    draw_settings_screen();
+                }
+            }
+        }
+        g_screen_painted = false;
 
         frame++;
     }
@@ -740,6 +925,13 @@ static void vDisplayTask(void *pvParameters)
  * the buttons use a bidirectional 4x3 matrix requiring active scanning.
  * See: reverse_engineering/analysis_v120/button_map_confirmed.md
  */
+#ifdef EMULATOR_BUILD
+/* Emulator key mailbox: Renode has no model of the 4x3 key matrix, so a host
+ * script writes a button id + 1 here (`sysbus WriteByte <&g_emu_key> n`) and
+ * the input task queues it like the `btn` shell command (input_inject_button). */
+volatile uint8_t g_emu_key __attribute__((used)) = 0;
+#endif
+
 static void vInputTask(void *pvParameters)
 {
     (void)pvParameters;
@@ -747,15 +939,60 @@ static void vInputTask(void *pvParameters)
 
     for (;;) {
         button_id_t pressed;
+#ifdef EMULATOR_BUILD
+        if (g_emu_key != 0u) {
+            const uint8_t k = (uint8_t)(g_emu_key - 1u);
+            g_emu_key = 0u;
+            /* Only real buttons: 1 would queue BTN_NONE and anything past
+             * BTN_POWER an id no handler knows (review of #63). */
+            if (k > (uint8_t)BTN_NONE && k <= (uint8_t)BTN_POWER)
+                (void)input_inject_button((button_id_t)k);
+        }
+#endif
 
         /* Block until TMR3 ISR confirms a debounced button press */
         if (xQueueReceive(xInputQueue, &pressed, pdMS_TO_TICKS(100)) == pdTRUE) {
-            input_handle_button(pressed, xDisplayQueue);
+            /* Every press is activity for the auto power-off. A key that
+             * cancels its countdown does only that. */
+            if (!input_auto_off_activity(xDisplayQueue))
+                input_handle_button(pressed, xDisplayQueue);
         }
+
+        /* Auto power-off: countdown for the last 30 s, then off. */
+        input_auto_off_service(xDisplayQueue);
 
         /* Check in with health monitor */
         health_checkin(health_slot_input);
     }
+}
+
+/* scope_cal's probe source: the channel's probe setting as a factor. */
+static float probe_factor_from_state(uint8_t ch)
+{
+    const scope_state_t *ss = scope_state_get();
+    const channel_state_t *c = (ch == 2u) ? &ss->ch2 : &ss->ch1;
+    return (c->probe == PROBE_10X) ? 10.0f : 1.0f;
+}
+
+/* Bench/test injection: post a press into the SAME queue the TMR3 key scan
+ * feeds, so everything downstream of the physical scan (the 15/15 matrix is
+ * hardware-confirmed) runs exactly as for a real press. Used by the shell's
+ * `btn` command; returns false if the queue is full or not yet created. */
+bool input_inject_button(button_id_t b)
+{
+    if (xInputQueue == NULL) return false;
+    return xQueueSend(xInputQueue, &b, 0) == pdTRUE;
+}
+
+/* The full repaint a MODE press ends with, for code that changes
+ * current_mode some other way (the shell's `mode`). Without it the status
+ * bar is never cleared: it only clears itself after status_bar_invalidate(),
+ * and the scope's readout stayed under "METER". */
+bool ui_request_redraw_all(void)
+{
+    uint8_t cmd = DCMD_REDRAW_ALL;
+    if (xDisplayQueue == NULL) return false;
+    return xQueueSend(xDisplayQueue, &cmd, 0) == pdTRUE;
 }
 
 /*
@@ -797,10 +1034,12 @@ int main(void)
     *(volatile uint32_t *)0x40021018 = 0x0000FFFD;
     *(volatile uint32_t *)0x4002101C = 0x3FFFFFFF;
 #else
-    /* Power hold — PC9 HIGH to keep device on (MUST be first!) */
-    crm_periph_clock_enable(CRM_GPIOC_PERIPH_CLOCK, TRUE);
-    GPIOC->cfghr = (GPIOC->cfghr & ~(0xF << 4)) | (0x3 << 4); /* PC9 push-pull 50MHz */
-    GPIOC->scr = (1 << 9);  /* PC9 HIGH */
+    /* Power hold (MUST be first!). POWER held, or any reset that is not a
+     * plain power-on: PC9 HIGH right away, as before. A power-on with POWER
+     * up means USB switched us on, and our own power-off asks for the same:
+     * PC9 stays LOW and the charge screen runs once the LCD is up. See
+     * drivers/power.h. */
+    power_boot_t boot_mode = power_boot_decide();
 
     /* Set VTOR. Normal build runs at 0x08004000 under our HID bootloader;
      * GUEST_BUILD runs at 0x08007000 under the FNIRSI stock bootloader (unit #2). */
@@ -887,9 +1126,16 @@ int main(void)
 
     /* Initialize oscilloscope state */
     scope_state_init(scope_state_get());
+    /* Probe 1X/10X scales every volts readout through scope_cal (one
+     * application point); scope_state stays its one home. */
+    scope_cal_set_probe_source(probe_factor_from_state);
 
     /* Initialize LCD — using proven hwtest approach */
     {
+        /* PD6 is the panel's RESX: hold it high (stock does). Left floating,
+         * a stray low pulse resets the panel under the running app. */
+        lcd_resx_hold_high();
+
         /* GPIO config for EXMC pins (same as hwtest) */
         #define _GPIO_CFG(base, pin, mode, cnf) do { \
             volatile uint32_t *r = (pin < 8) ? \
@@ -910,10 +1156,11 @@ int main(void)
         for (int i = 7; i <= 15; i++)
             _GPIO_CFG(0x40011800, i, 3, 2);
 
-        /* EXMC config — proven working values */
+        /* EXMC config. Write timing: stock's 0x202 is a 17 ns write at
+         * HCLK 240 MHz, the ST7789V needs >= 66 ns (LCD_EXMC_WRITE_TIMING). */
         *(volatile uint32_t *)0xA0000000 = 0x00005010;
         *(volatile uint32_t *)0xA0000004 = 0x02020424;
-        *(volatile uint32_t *)0xA0000104 = 0x00000202;
+        *(volatile uint32_t *)0xA0000104 = LCD_EXMC_WRITE_TIMING;
         *(volatile uint32_t *)0xA0000000 |= 0x0001;
         delay_ms(50);
 
@@ -937,6 +1184,17 @@ int main(void)
     }
 
     wdt_counter_reload();
+
+#ifndef EMULATOR_BUILD
+    /* Switched on by USB, or switched off while on USB: sit on the charge
+     * screen with the battery path released until POWER is held, then latch
+     * and boot as if POWER had started us. Nothing below has run yet (no
+     * FPGA, no USB, no scheduler), which is what an "off" unit should be. */
+    if (boot_mode == POWER_BOOT_CHARGE) {
+        charge_screen_run(power_boot_after_poweroff());
+        power_latch_on();
+    }
+#endif
 
     /* First frame, then light the backlight. Painting before PB8 goes HIGH is
      * what eliminates the boot static (uninitialized GRAM was visible from
@@ -989,7 +1247,15 @@ int main(void)
     meter_data_init();
     meter_voltage_wave_init();
     startup_mode_load();
-#if FPGA_WARM_HANDOFF_TEST
+    /* Settings > Startup on Boot decides the first screen, except in a stock
+     * warm-handoff image (guest-warmtest*): there stock left the FPGA armed in
+     * scope posture and the scope screen is the bench readout, so it always
+     * boots into the scope. A build that configures the FPGA itself
+     * (FPGA_CONFIG_B / FPGA_CONFIG_A_HWSPI: guest-coldtrace and its variants,
+     * the release image) used to inherit that through FPGA_WARM_HANDOFF_TEST
+     * and ignored the setting; switching to the meter later is the same
+     * transition, so booting into it is too. */
+#if FPGA_WARM_HANDOFF_TEST && !FPGA_CONFIG_B && !FPGA_CONFIG_A_HWSPI
     current_mode = MODE_OSCILLOSCOPE;
 #else
     current_mode = startup_target_mode();
@@ -1033,7 +1299,7 @@ int main(void)
      *     FPGA config sequence right above it is bench-validated and fragile.
      *     Keeping it downstream leaves that sequence's electrical environment
      *     exactly as it was validated.
-     * And BEFORE the fpga_set_meter_mode(meter_submode) call below, which
+     * And BEFORE the fpga_request_meter_mode(meter_submode) call below, which
      * consumes the restored meter submode, and before the display task exists. */
     settings_store_init();
 
@@ -1077,6 +1343,7 @@ int main(void)
 
     /* Create tasks */
     xTaskCreate(vDisplayTask, "display", 768, NULL, 1, &xDisplayTaskHandle);
+    drawstat_watch(xDisplayTaskHandle);      /* `ui drawstat` away column */
     xTaskCreate(vInputTask,   "key",     384, NULL, 4, &xInputTaskHandle);
 
     /* Register tasks with health monitor */
@@ -1095,7 +1362,17 @@ int main(void)
     meter_autoselect_create_task();
 
     if (current_mode == MODE_MULTIMETER) {
-        fpga_set_meter_mode(meter_submode);
+        /* As the mode key does it (input_handler.c, BTN_MENU): the meter
+         * poll task runs the transition once the scheduler is up. It cannot
+         * run inline here in any build: the queue and task creates above
+         * leave BASEPRI at configMAX_SYSCALL_INTERRUPT_PRIORITY until the
+         * scheduler starts, which masks the USART2 IRQ (priority 5), so the
+         * meter SoC's wake would sit out FPGA_METER_SOC_WAKE_TIMEOUT_MS with
+         * nothing received. The coldtrace images have requested it this way
+         * since #119; the plain build still ran it inline until #128. In the
+         * coldtrace images the display task's first pass also raises PC11
+         * and USART2, which those builds keep off until meter entry. */
+        fpga_request_meter_mode(meter_submode);
     } else {
         fpga_enter_scope_mode();
     }
@@ -1167,7 +1444,12 @@ unsigned int system_core_clock = 240000000;
 
 void SystemInit(void)
 {
-    /* Stub — do nothing in emulator mode. */
+    /* Stub for the emulator, except for the one thing every build needs: the
+     * FPU. The HAL's SystemInit grants CP10/CP11 full access (CPACR bits
+     * 20..23); without it the first VFP instruction takes a NOCP usage fault
+     * (CFSR 0x00080000), which is how Renode stopped right after the splash. */
+    *(volatile uint32_t *)0xE000ED88u |= (0xFu << 20);
+    __asm volatile ("dsb\n\tisb" ::: "memory");
 }
 
 void system_clock_config(void)

@@ -382,8 +382,11 @@ typedef struct {
     volatile uint32_t acq_poll_reads;      /* EXP-54: reads that found the rolling buffer (no strobe), total */
     volatile uint32_t acq_polls_last;      /* EXP-54: such reads before the last handover */
     volatile uint32_t acq_edge_kept;       /* edge filter: strobed records of the chosen edge */
-    volatile uint32_t acq_edge_dropped;    /* edge filter: strobed records of the other edge */
+    volatile uint32_t acq_edge_dropped;    /* edge filter: strobed records of the other edge, held (not shown) */
     volatile uint32_t acq_edge_unknown;    /* edge filter: not classifiable -> committed unfiltered */
+    volatile uint32_t acq_edge_starved;    /* edge filter: other edge, shown as free-run (AUTO, nothing for a budget); not in dropped */
+    volatile uint32_t acq_single_discards; /* SINGLE: first read after an arm, held from before it (2026-12-16) */
+    volatile uint32_t acq_held_dropped;    /* handovers on the first read after a hold (STOP, SINGLE, mask): stale, not shown */
     volatile uint32_t pc0_edges;           /* PC0 (data-ready) falling edges via EXINT0.
                                             * One per fresh ready event — the instrument
                                             * for engine cycle rate per trigger regime,
@@ -449,7 +452,12 @@ typedef struct {
      *   probe_id_bit_close == -1 => the port stopped answering. Consistent with
      *                               configuration having completed — but NOT
      *                               proof of it, since a dead bus reads the same.
-     *                               Corroborate with DONE and a live trace. */
+     *                               Corroborate with DONE and a live trace.
+     * CORRECTED 2026-12-16 (review of #109): Exp L was STOCK's config. Ours can
+     * set DONE_FINAL (STATUS 0x0003F460) and still leave the port answering:
+     * unit #1 on every cold boot, my unit after a CDC flash reset. So an
+     * answering IDCODE here means "not configured" only when DONE_FINAL is
+     * clear too; see acq_opphase_trusted(). */
     volatile uint8_t  probe_idcode_close[8];
     volatile int8_t   probe_id_bit_close;
 
@@ -528,6 +536,13 @@ typedef struct {
      * explicit mirror we can inspect and stage from the shell while testing
      * stock-like right-panel and packed-state flows. */
     volatile fpga_stock_shadow_t stock_shadow;
+
+    /* The IDCODE-after-upload read (probe_id_bit_close) actually ran this
+     * boot. probe_id_bit_close is preset to -1 before any read, so -1 alone
+     * cannot tell "port closed" from "never checked" (the faithful bit-bang
+     * variant skips the read). acq_opphase_trusted() needs both. Kept at the
+     * end so no existing field moves. */
+    volatile bool     probe_close_read;
 
 } fpga_state_t;
 
@@ -650,6 +665,19 @@ uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt);
  * Returns cfg_status_reg[3]; populates fpga.cfg_status_reg[] (post-upload STATUS)
  * and fpga.probe_id_bit_close. Only defined under FPGA_CONFIG_B. */
 uint8_t fpga_bitbang_config_sequence(void);
+
+/* The post-upload STATUS (0x41) word, cfg_status_reg[] assembled MSB first. */
+uint32_t fpga_cfg_status_word(void);
+
+/* Whether the acquisition gate's opcode-phase term is in force this boot:
+ * acq_opphase_trusted() (dsp/acq_gate.h) on the post-upload IDCODE and
+ * STATUS reads. The acquisition task and the shell's status both ask here. */
+bool fpga_opphase_trusted(void);
+
+/* The FPGA is running another design than the one this build uploaded: it was
+ * not powered off in between (acq_foreign_step()). No record is published
+ * while true. Always false on a build with stock's bitstream. */
+bool fpga_wrong_design(void);
 
 /* ═══════════════════════════════════════════════════════════════════
  * API
@@ -1091,6 +1119,65 @@ uint16_t fpga_acq_rearm_wait_get(void);
 void     fpga_acq_auto_wait_set(uint16_t ms);
 uint16_t fpga_acq_auto_wait_get(void);
 
+/* What the trigger is doing, for the top bar (F05). TRIGD: a triggered
+ * record was committed within the last two FPGA cycles. WAIT: NORMAL with
+ * none. AUTO: AUTO showing free-run records. ARMED / DONE: SINGLE before
+ * and after its one record. STOP is the UI's (scope_state.running). */
+typedef enum {
+    FPGA_TRIG_ST_AUTO = 0,
+    FPGA_TRIG_ST_TRIGD,
+    FPGA_TRIG_ST_WAIT,
+    FPGA_TRIG_ST_ARMED,
+    FPGA_TRIG_ST_DONE,
+} fpga_trig_state_t;
+fpga_trig_state_t fpga_acq_trigger_state(void);
+/* SINGLE: take one more record (OK on the scope, F32). Before 2026-12-16
+ * only re-selecting the mode re-armed it. */
+void fpga_acq_single_rearm(void);
+/* Trigger source, reg 0x06: 0 = CH1, 1 = CH2. Parks the acquisition task
+ * like fpga_apply_trigger_level(); false if it would not park (nothing
+ * written). The getter is what is in force on the wire. */
+bool    fpga_apply_trigger_source(uint8_t src);
+uint8_t fpga_acq_trig_source_get(void);
+/* Edge-select register 0x09 of our own bitstream (M66) as last written;
+ * -1 on builds whose bitstream has none. */
+int16_t fpga_acq_hw_edge_get(void);
+/* Peak detect, our own bitstream only (M67, reg 0x0A bit 0): each pair of
+ * samples is the min and max of every ADC sample in its interval. The setter
+ * returns false on a build whose bitstream cannot do it. _active() is what the
+ * FPGA was last told, not the request. */
+bool    fpga_acq_peak_set(bool on);
+/* The acquire mode: plain, peak detect, or averaging (M69, reg 0x0A bit 2: a
+ * sample is the mean of 64 to 4096 ADC samples). Averaging runs in every view. */
+typedef enum { FPGA_ACQ_PLAIN = 0, FPGA_ACQ_PEAK, FPGA_ACQ_AVERAGE, FPGA_ACQ_MODES } fpga_acquire_t;
+bool            fpga_acq_mode_set(fpga_acquire_t m);   /* false: not with this bitstream */
+fpga_acquire_t fpga_acq_mode_requested(void);
+fpga_acquire_t fpga_acq_mode_active(void);             /* what the FPGA was last told */
+/* The fractions (dsp/avg_sample.h) that go with p, a pointer into the CH1 or
+ * CH2 record, or NULL when the record in the buffers was not averaged. */
+const volatile int8_t *fpga_acq_frac(const volatile uint8_t *p);
+bool    fpga_acq_peak_active(void);
+/* The request (it takes effect in the time view only: FFT and X-Y need evenly
+ * spaced samples), whether this build can do it at all, and the format of the
+ * record now in the CH1/CH2 buffers. Readouts must ask about the RECORD: a
+ * paused screen keeps a peak record after the setting has changed. */
+bool    fpga_acq_peak_requested(void);
+bool    fpga_acq_peak_supported(void);
+bool    fpga_acq_record_peak(void);
+/* Index of the hardware trigger in a time-ordered record, or -1:
+ * trig_edge_anchor(), except in peak detect, where it is 512 by construction
+ * and a min/max record has no single crossing to search for. */
+int     fpga_acq_trig_anchor(const volatile uint8_t *rec, bool rising);
+/* The same for a trigger that may lie outside the record: false = none found,
+ * else *idx, negative when the record starts after the trigger (M68). */
+bool    fpga_acq_trig_index(const volatile uint8_t *rec, bool rising, int32_t *idx);
+/* Trigger position, our own bitstream only (M68, reg 0x0B): whether this build
+ * can record a trigger that is off the screen, and the samples from the trigger
+ * to the end of the record the FPGA was last told (-1 = never). The position
+ * itself is scope_state's (scope_trig_x()); the acquisition task applies it. */
+bool    fpga_acq_pos_supported(void);
+int32_t fpga_acq_pos_samples_after(void);
+
 /* Stock's acquisition GATE: in AUTO, refuse to read without a data-ready
  * edge instead of free-running across the engine's write pointer (EXP-29
  * located the seam there). Default OFF, and meant to be used WITH the
@@ -1121,6 +1208,19 @@ bool     fpga_acq_post_edge_is_override(void);
  * derived fill + 30 ms; the arming read follows at fpga_acq_post_edge_get(). */
 void     fpga_acq_poll_gap_set(uint16_t ms);   /* EXP-54: poll cadence, ms (0 -> 30) */
 uint16_t fpga_acq_poll_gap_get(void);
+/* EXP-72 handover log (heap, 128 entries; see fpga.c). */
+#define FPGA_HOLDLOG_N 128u
+typedef struct { uint16_t dt_ms; uint8_t polls; uint8_t edges; } fpga_holdlog_ent_t;
+/* Ask the meter poll task to switch the meter chip to `submode` (returns at
+ * once; the newest request wins). fpga_set_meter_mode() is the blocking form. */
+void     fpga_request_meter_mode(uint8_t submode);
+bool     fpga_holdlog_start(void);
+void     fpga_holdlog_stop(void);
+bool     fpga_holdlog_active(void);
+uint16_t fpga_holdlog_count(void);
+bool     fpga_holdlog_get(uint16_t i, fpga_holdlog_ent_t *out);
+void     fpga_acq_auto_live_set(bool on);
+bool     fpga_acq_auto_live_get(void);
 void     fpga_acq_edge_filter_set(bool on);    /* MCU-side trigger edge filter (EXP-55 follow-up) */
 bool     fpga_acq_edge_filter_get(void);
 /* true when the latest committed record was un-rotated at its seam, so the
@@ -1160,6 +1260,10 @@ uint8_t fpga_timebase_reconcile_action(void);
  * call. Pre-scheduler only: takes no lock. */
 void    fpga_reconcile_timebase_after_arm(void);
 void    fpga_reconcile_frontend_after_arm(void);
+/* Drive one channel's AC/DC coupling relay (PD12 CH1 / PD13 CH2, HIGH = DC)
+ * and verify it by readback. false = not applied (GND, or the pin is not a
+ * GPIO output in this build) -- the caller must not relabel. */
+bool    fpga_apply_coupling(uint8_t ch, uint8_t coupling);   /* a coupling_t */
 void    fpga_reconcile_trigger_after_arm(void);
 uint8_t fpga_trigger_reconcile_code(void);
 

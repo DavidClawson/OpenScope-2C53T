@@ -100,6 +100,14 @@ static void pin_output_pp(gpio_type *port, uint16_t pin) {
  * ═══════════════════════════════════════════════════════════════════ */
 
 static uint16_t matrix_scan(void) {
+#ifdef EMULATOR_BUILD
+    /* Renode models no pull-ups: every undriven input reads 0, which is
+     * "pressed" for POWER and UP (active low) and for the whole matrix. The
+     * emulator presses keys through g_emu_key (main.c) instead, so the
+     * physical scan reports nothing. Without this the scope came up under a
+     * phantom "Hold to power off" countdown (EXP-85). */
+    return 0;
+#endif
     uint16_t events = 0;
     uint8_t row = 0;
 
@@ -268,6 +276,19 @@ void button_scan_init(QueueHandle_t button_queue) {
     TMR3->iden  = 0;
 
     nvic_irq_enable(TMR3_GLOBAL_IRQn, 5, 0);
+}
+
+/* Queue a press exactly as the matrix ISR would after debounce, for the
+ * remote protocol (issue #10). Never blocks: a full queue is reported, not
+ * waited on, so the caller can NAK instead of claiming the press happened.
+ * POWER here is a short press only; the long-press power-off countdown is
+ * polled from the GPIO by the input task and cannot be triggered remotely. */
+bool button_scan_inject(uint8_t id) {
+    button_id_t btn = (button_id_t)id;
+    if (s_button_queue == NULL) {
+        return false;
+    }
+    return xQueueSend(s_button_queue, &btn, 0) == pdTRUE;
 }
 
 void button_scan_start(void) {

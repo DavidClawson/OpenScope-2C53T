@@ -7,6 +7,19 @@
 **Firmware analyzed:** V1.2.0 binary, Ghidra decompilation
 **Last updated:** 2026-04-01
 
+> **ERRATUM (2026-12-11): this protocol's USART2 half does not terminate on the FPGA.**
+> Traced hardware evidence (#37 board inventory; #88 V1.4 system map;
+> [docs/board_revisions.md](../docs/board_revisions.md)) puts PA2/PA3 on an
+> isolated UART facing the **SDIC SD750x multimeter SoC** (π122U31 digital
+> isolator; PC11 = its power enable). Every "FPGA command/response" attribution
+> for USART2 in §1–§2 and the command tables below should be read as "meter
+> SoC command/response". Two concrete consequences: (1) the SPI3 sections are
+> unaffected — that channel genuinely is the FPGA's; (2) the TX frame format
+> reconstructed here from RAM structures (`00 00 cmd_hi cmd_lo …`) disagrees
+> with the wire-captured form documented in board_revisions.md
+> (`AA 55 05 <code> … <checksum>`); trust the capture until reconciled.
+> Story and evidence: [devlog — The bus that wasn't ours](../docs/devlog/2026-12-11-the-bus-that-wasnt-ours.md).
+
 ---
 
 ## 1. Overview
@@ -990,6 +1003,8 @@ ms[0xF2D] = 1;        // Update meter mode state
 ```
 
 The EXTI3 ISR reads `ms[0xF5D]` to drive the piezo buzzer. Values: `0xB0` = buzzer off, `0xB1` = buzzer on.
+
+> ⚠ **CORRECTED 2026-11-24 (EXP-93):** the EXTI3 ISR does **not** read `ms[0xF5D]`. EXTI3 is mapped to **PC3**, rising edge, and PC3 carries the meter SoC's buzzer (BUZ) tone through an optocoupler (#94, `docs/re/system_map_corrections.md` §6). On every edge it clears the pending bit and, if `ms[0xF68] == 1` and either `ms[0xF2D] == 0` or `ms[0xF2D] == 2 && ms[0xF36] == 2` (the Automatic and Continuity functions; gate corrected 2026-11-25 after Metalaria's review on PR #102), writes 10 to TMR11 `C1DT` (`0x40015434`, the buzzer duty), which a 10 ms tick clears 100–110 ms after the last edge. Whether the BCD pattern above sets `ms[0xF5D]`, and who reads it, was not re-checked. See `analysis_v120/FPGA_TASK_ANALYSIS.md` §8 and `docs/experiments/2026-11-24-93-continuity-beep-latency.md`.
 
 ### 8-State Meter Mode FSM
 

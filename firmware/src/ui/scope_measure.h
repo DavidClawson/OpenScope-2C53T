@@ -50,10 +50,13 @@
 #include <stdbool.h>
 
 /*
- * A record whose peak-to-peak is below this is treated as "no discernible
- * signal": the mid-level threshold would be sitting inside the noise, so duty
- * and cycle count would be counting noise, not the waveform. 6 counts of
- * 255 ~ 2.4% of the ADC span.
+ * A record whose ROBUST peak-to-peak (pp_robust, 0.5% trimmed from each end)
+ * is below this is treated as "no discernible signal": the mid-level
+ * threshold would be sitting inside the noise, so duty and cycle count would
+ * be counting noise, not the waveform. 6 counts of 255 ~ 2.4% of the ADC
+ * span. Raw pp was used until 2026-12-16; a single noise spike opened it.
+ * The cost: a pulse narrower than 0.5% of the record (5 samples of 1024)
+ * is trimmed away and its record reads as no signal.
  */
 #define SCOPE_MEASURE_MIN_PP  6u
 
@@ -74,10 +77,27 @@ typedef struct {
      * nothing; a pure triangle loses ~1% by construction. Use THIS for any
      * voltage the user reads; keep `pp` for validity thresholds. */
     uint8_t  pp_robust;
+    /* The two ends of that trimmed span (pp_robust == hi_robust - lo_robust).
+     * The measurement strip's +Pk / -Pk are hi_robust - mean and
+     * mean - lo_robust: peaks ABOUT THE MEAN, the only levels this
+     * instrument can put in volts, since its calibration is gain only and
+     * has no 0 V reference (scope_cal.h, finding F44). Their sum is the Vpp
+     * shown beside them, by construction. */
+    uint8_t  lo_robust;
+    uint8_t  hi_robust;
+    /* A sample sits on an ADC rail as stored (adc_rail.h: at or above 227,
+     * at or below 3; never 0 / 255), the same test the mask uses (mask_pf.c,
+     * MASK_PF_R_CLIPPED). The extremes are then the rail's, not
+     * the signal's, so pp, pp_robust, ac_rms and mean understate it, and on
+     * the sensitive ranges (range 0 spans about 100 mV over the whole ADC)
+     * an overdriven input still yields a confident, plausible number. A
+     * caller that shows a voltage from this record must refuse or mark it
+     * (review of #112, 2026-12-08). */
+    bool     clipped;
     float    mean;          /* DC level                                      */
     float    ac_rms;        /* RMS about the mean (mean removed)             */
 
-    /* True once pp >= SCOPE_MEASURE_MIN_PP. When false, duty_pct and cycles
+    /* True once pp_robust >= SCOPE_MEASURE_MIN_PP. When false, duty_pct and cycles
      * are meaningless and MUST NOT be displayed. */
     bool     level_valid;
 
@@ -104,6 +124,12 @@ typedef struct {
     bool     rise_valid;
     float    fall_samples;
     bool     fall_valid;
+
+    /* Set by scope_measure_refine(): the trimmed ends in fractions of a
+     * count. While `fine` is false use lo_robust / hi_robust. */
+    bool     fine;
+    float    lo_fine;
+    float    hi_fine;
 } scope_measure_t;
 
 /*
@@ -113,6 +139,11 @@ typedef struct {
  * zero. Never reads outside [0, n).
  */
 void scope_measure_record(const uint8_t *samples, uint16_t n,
+                          scope_measure_t *out);
+
+/* After scope_measure_record() on an averaged record (dsp/avg_sample.h): redo
+ * mean, ac_rms and the trimmed ends with the fractions. frac NULL: no-op. */
+void scope_measure_refine(const uint8_t *samples, const int8_t *frac, uint16_t n,
                           scope_measure_t *out);
 
 /*

@@ -55,7 +55,7 @@
 | PB4 | SPI3 MISO | Input | Floating | -- | `spi3_init_and_setup`; GPIO test confirmed physical FPGA connection | JTAG pin (JNTRST), freed by AFIO remap |
 | PB5 | SPI3 MOSI | AF | AF push-pull | 50 MHz | `spi3_init_and_setup` | |
 | PB6 | SPI3 CS (FPGA) | Output | Push-pull (GPIO) | 50 MHz | `spi3_init_and_setup`; 3 refs to GPIOB BOP/BCR in FPGA task | Active LOW; software-controlled |
-| PB7 | Button (PRM) | Input | Pull-up | -- | `peripheral_map.md` | Direct GPIO, active-low |
+| PB7 | Button (PRM) | Input | **Pull-down** | -- | `peripheral_map.md`; bench-confirmed on unit #1 2026-04-06 (`button_scan.c`) and on a V1.4 unit 2026-11-10 (#80) | Direct GPIO, **active-HIGH**. Was listed pull-up/active-low; the bootloader copied that and misread PRM until #80 |
 | PB8 | LCD backlight | Output | Push-pull | 50 MHz | `main.c` line 299; `FPGA_BOOT_SEQUENCE.md` | HIGH = backlight on |
 | PB9 | Buzzer / audio output (TMR4_CH4 PWM) | AF | AF push-pull | -- | Hardware probed under stock (issue #25, maksidze: waveform present exactly while the device beeps) + validated in custom firmware (`maksidze/DOOM-2C53T` `firmware/src/drivers/pwm_audio.c`, TMR4 CH4 PWM mode A) | Onboard piezo. NOT an analog-frontend or FPGA-config pin (retires the Exp E "PB9 AF-PP in stock" candidate) |
 | PB10 | **CH2 attenuator select S1** | Output | Push-pull | 50 MHz | `gpio_mux_porta_portb` at 0x08001A58; **bench-confirmed 2026-08-17** (see PB11) | 74HC4051 select line; USART3 TX probed dead |
@@ -72,18 +72,18 @@
 | PC0 | Probe continuity | Input | Pull-up | -- | `peripheral_map.md` | |
 | PC1 | Unknown | -- | -- | -- | | |
 | PC2 | Unknown | -- | -- | -- | | |
-| PC3 | Unknown | -- | -- | -- | | |
+| PC3 | Meter SoC buzzer tone (BUZ, pin 28, via EL3H7 optocoupler) | Input | Pull-up | -- | #94, `docs/re/system_map_corrections.md` §6; stock gpio_init before `0x0802C74A`; EXP-93 | EXTI3, rising edge. ~2.2 kHz pulse train while the leads are shorted, none open. Stock's EXTI3 ISR beeps from it; so does ours (`continuity_buzzer.c`) |
 | PC4 | Unknown | -- | -- | -- | | |
 | PC5 | Button matrix row | Input | Pull-up | -- | `peripheral_map.md`; `input_and_housekeeping` | Down button row pin |
 | PC6 | FPGA SPI enable | Output | Push-pull | 50 MHz | `FPGA_BOOT_SEQUENCE.md` step 19; set via GPIOC_BOP = (1<<6) | Must be HIGH for SPI3 to communicate with FPGA |
-| PC7 | Probe detect | Input | Pull-up | -- | `FPGA_TASK_ANALYSIS.md` USART cmd 0x07 | HIGH = probe detected |
-| PC8 | Unknown | -- | -- | -- | | |
-| PC9 | Power hold | Output | Push-pull | 50 MHz | `main.c` line 281; `FPGA_BOOT_SEQUENCE.md` step 2 | **Must be HIGH immediately at boot or device shuts off** |
+| PC7 | Probe detect **or charger CHRG** (disputed) | Input | Pull-up | -- | `FPGA_TASK_ANALYSIS.md` USART cmd 0x07; stock charge loop `0x0802B39A`, status-bar icon `0x0801F93C`, battery monitor `0x08009CAE` | Stock reads LOW as **charging** in three places (`analysis_v120/stock_charge_screen_2026-11-24.md`). The "probe detect" reading was inferred from the meter cmd tail. Not bench-checked |
+| PC8 | POWER button / power-key sense | Input | Pull-up | -- | stock charge loop `0x0802B3BA`; factory IAP bootloader `main` at 0x08002938 (`analysis_v120/factory_iap_bootloader_usb_update_path_2026-11-20.md`); `swd_chargemode_baseline.txt`; `button_scan.c` | Active LOW. Bridges the battery rail while held, so it also powers the unit until PC9 latches. The factory IAP bootloader waits for HIGH before starting USB and clears PC9 when it sees LOW again |
+| PC9 | Power hold | Output | Push-pull | 50 MHz | `main.c` line 281; `FPGA_BOOT_SEQUENCE.md` step 2 | **Latches the battery path; must go HIGH before POWER is released.** USB powers the board regardless, so stock holds it LOW on its charge screen (`analysis_v120/stock_charge_screen_2026-11-24.md`) |
 | PC10 | Button matrix row | Input | Pull-up | -- | `peripheral_map.md`; `input_and_housekeeping` | Auto button row; also GPIOC IDR bit 10 scanned for Group 3 buttons |
 | PC11 | Unknown | -- | -- | -- | | |
 | PC12 | Analog front-end | Output | Push-pull | 50 MHz | `gpio_mux_portc_porte` at 0x080018A4 | Relay/MUX switching |
 | PC13 | Unknown | -- | -- | -- | | |
-| PC14 | Unknown | -- | -- | -- | | |
+| PC14 | Charger STDBY (decoded) | Input | Pull-up | -- | stock charge loop `0x0802B3A2` | LOW = charge complete; stock draws the "full" image. Seen LOW on a full battery on our charge screen (EXP-75) |
 | PC15 | Unknown | -- | -- | -- | | |
 
 **GPIOC IDR reads** (0x40011008): 5 functions read GPIOC IDR for probe detection and button scanning: `FUN_0800bc98`, `FUN_0800bc00`, `FUN_0800bba6`, `FUN_0800bb10`, `FUN_0800ba06`, plus `input_and_housekeeping`.
@@ -602,7 +602,7 @@ Li-ion battery powers the device. Battery voltage ADC channel has not yet been i
 | Vector | IRQ # | Handler Address | Purpose |
 |--------|-------|-----------------|---------|
 | 15 | SysTick | 0x0802A995 | FreeRTOS system tick (1000 Hz) |
-| 25 | EXTI3 | 0x08009C11 | Continuity buzzer detection (reads `ms+0xF5D` for state 0xB0/0xB1) |
+| 25 | EXTI3 | 0x08009C11 | Continuity buzzer detection (~~reads `ms+0xF5D` for state 0xB0/0xB1~~ ⚠ CORRECTED 2026-11-24, EXP-93: it does not read `ms+0xF5D`. It fires on PC3 rising edges, the meter SoC's buzzer tone, and sets TMR11 `C1DT` = 10) |
 | 28 | DMA0_Ch1 | 0x08009671 | DMA transfer complete: LCD framebuffer blast (0x2000835C to 0x60020000) |
 | 36 | USB_LP_CAN_RX0 | 0x0802E8E5 | USB device interrupt |
 | 45 | TIM3 | 0x0802771D | Periodic timer: drives USART2 exchange + button scan trigger |
@@ -632,7 +632,7 @@ The following MCU pins have no identified function from decompilation or hardwar
 
 **GPIOA:** PA0, PA1, PA4, PA5, PA6 (PA4/PA5 may be DAC outputs)
 **GPIOB:** PB1, PB2
-**GPIOC:** PC1, PC2, PC3, PC4, PC8, PC11, PC13, PC14, PC15
+**GPIOC:** PC1, PC2, PC4, PC11, PC13, PC15
 **GPIOD:** PD2, PD3, PD6
 **GPIOE:** PE0, PE1
 

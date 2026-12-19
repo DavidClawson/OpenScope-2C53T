@@ -1,0 +1,5 @@
+CH2 (the source) off -> ('1', '1') want 1/1
+Slope x4 with CH2 off: reg ['1', '1', '1', '1'] want all 1
+Slope x4 with both on: reg ['1', '2', '2', '1'] want two of each
+scope_menu=main active_channel=2 scope_view=0 readout=Basic trig_state=trigd trig_src=1 trig_src_reg=1 running=1
+3/3

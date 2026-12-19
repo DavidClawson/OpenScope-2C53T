@@ -35,6 +35,12 @@ C_SOURCES += src/drivers/lcd.c
 C_SOURCES += src/ui/status_bar.c
 C_SOURCES += src/ui/scope_ui.c
 C_SOURCES += src/ui/meter_ui.c
+C_SOURCES += src/ui/softkey.c
+C_SOURCES += src/ui/scope_softkey.c
+C_SOURCES += src/ui/scope_strip.c
+C_SOURCES += src/ui/scope_layout.c
+C_SOURCES += src/ui/drawstat.c
+C_SOURCES += src/ui/fuse_model.c
 C_SOURCES += src/ui/siggen_ui.c
 C_SOURCES += src/ui/settings_ui.c
 C_SOURCES += src/ui/component_ui.c
@@ -42,6 +48,7 @@ C_SOURCES += src/ui/resistor_calc_ui.c
 C_SOURCES += src/ui/bode_ui.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
+C_SOURCES += src/dsp/trig_pos.c
 C_SOURCES += src/ui/scope_measure.c
 C_SOURCES += src/ui/scope_cal.c
 C_SOURCES += src/ui/scope_timebase.c
@@ -55,6 +62,7 @@ C_SOURCES += src/drivers/esp_comm.c
 C_SOURCES += src/drivers/watchdog.c
 C_SOURCES += src/drivers/button_scan.c
 C_SOURCES += src/drivers/continuity_buzzer.c
+C_SOURCES += src/drivers/buzzer_pwm.c
 C_SOURCES += src/drivers/dfu_boot.c
 C_SOURCES += src/drivers/battery.c
 C_SOURCES += src/drivers/fpga.c
@@ -70,6 +78,8 @@ C_SOURCES += src/drivers/usb_debug.c
 C_SOURCES += src/drivers/fw_loader.c
 C_SOURCES += src/drivers/rtt.c
 C_SOURCES += src/drivers/fault.c
+C_SOURCES += src/drivers/power.c
+C_SOURCES += src/ui/charge_screen.c
 C_SOURCES += src/dsp/signal_gen.c
 C_SOURCES += src/dsp/shared_mem.c
 C_SOURCES += src/ui/persistence.c
@@ -81,13 +91,15 @@ C_SOURCES += src/ui/meter_voltage_wave.c
 C_SOURCES += src/dsp/math_channel.c
 C_SOURCES += src/dsp/bode.c
 C_SOURCES += src/tasks/component_test.c
-C_SOURCES += src/tasks/mask_test.c
+C_SOURCES += src/dsp/mask_pf.c
+C_SOURCES += src/ui/scope_mask.c
 C_SOURCES += src/util/config.c
 C_SOURCES += src/util/cal_dump.c
 C_SOURCES += src/util/cal_backup_core.c
 C_SOURCES += src/util/cal_backup.c
 C_SOURCES += src/util/cal_reference.c
 C_SOURCES += src/util/settings_store.c
+C_SOURCES += src/util/auto_off.c
 C_SOURCES += src/util/screenshot.c
 C_SOURCES += src/decode/decode_uart.c
 C_SOURCES += src/decode/decode_i2c.c
@@ -101,6 +113,8 @@ C_SOURCES += src/fonts/font_small.c
 C_SOURCES += src/fonts/font_medium.c
 C_SOURCES += src/fonts/font_large.c
 C_SOURCES += src/fonts/font_xlarge.c
+C_SOURCES += src/fonts/font_huge.c
+C_SOURCES += src/fonts/font_unit.c
 
 # FFT / DSP module
 ifneq ($(findstring FFT,$(FEATURES)),)
@@ -358,11 +372,11 @@ guest: clean all
 # meter+CH2 both work  -> our bit-bang configuration is deficient, ONE root cause
 # neither works        -> our runtime code, not the configuration
 # split                -> two independent faults
-guest-warmtest-usart: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=0
+guest-warmtest-usart: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=0 -DFPGA_BENCH_SAVE_PC12=1
 guest-warmtest-usart: LDSCRIPT = ld/at32f403a_guest.ld
 guest-warmtest-usart: clean all
 
-guest-warmtest: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1
+guest-warmtest: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_BENCH_SAVE_PC12=1
 guest-warmtest: LDSCRIPT = ld/at32f403a_guest.ld
 guest-warmtest: clean all
 
@@ -376,7 +390,7 @@ guest-warmtest: clean all
 # CH2 trace appearing the way CH1 did after the DAC1 fix. See scope_trigger.c.
 # [LIVE] Queued bench item (dev plan F3): CH2 trigger reference via TMR13.
 #        Decoded, NOT yet confirmed on hardware.
-guest-warmtest-ch2: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CH2_TRIGGER=1
+guest-warmtest-ch2: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CH2_TRIGGER=1 -DFPGA_BENCH_SAVE_PC12=1
 guest-warmtest-ch2: LDSCRIPT = ld/at32f403a_guest.ld
 guest-warmtest-ch2: clean all
 
@@ -462,18 +476,22 @@ flash-all: $(BUILD_DIR)/$(TARGET).bin bootloader
 	dfu-util -a 0 -d 2e3c:df11 -s 0x08000000 -D bootloader/build/bootloader.bin
 	python3 ../scripts/at32_dfuse_write.py 0x08004000 $(BUILD_DIR)/$(TARGET).bin --preserve-blank-pages-range 0x08006000:0x08007000 --leave 0x08004000
 
+# Renode binary (override: make renode-test RENODE=/path/to/renode)
+RENODE ?= /Applications/Renode.app/Contents/MacOS/renode
+
 # Run in Renode emulator (display only, no input)
 renode: emu
-	cd ../emulator/renode && /Applications/Renode.app/Contents/MacOS/renode --disable-gui run_openscope.resc
+	cd ../emulator/renode && $(RENODE) --disable-gui run_openscope.resc
 
-# Run in Renode with interactive input (use with lcd_viewer in another terminal)
+# Run in Renode with interactive input (use with lcd_viewer in another terminal;
+# emulator/run_emulator.sh does both in one go)
 renode-interactive: emu
-	@echo "Start the LCD viewer in another terminal: cd emulator && ./lcd_viewer"
-	cd ../emulator/renode && /Applications/Renode.app/Contents/MacOS/renode --disable-gui run_interactive.resc
+	@echo "Start the viewer in another terminal: cd emulator && make && ./lcd_viewer"
+	cd ../emulator/renode && $(RENODE) --disable-gui run_interactive.resc
 
 # Run in Renode for quick smoke test (5 seconds, then quit)
 renode-test: emu
-	cd ../emulator/renode && /Applications/Renode.app/Contents/MacOS/renode --disable-gui --console -e \
+	cd ../emulator/renode && $(RENODE) --disable-gui --console -e \
 		"include @run_openscope.resc; sleep 5; pause; cpu PC; quit"
 
 # Soak test — random button fuzzing with fault monitoring (default 2 minutes)
@@ -490,6 +508,17 @@ $(BUILD_DIR)/test_meter_data: tests/test_meter_data.c src/drivers/meter_data.c s
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -DMETER_DATA_HOST_TESTS -Isrc/drivers $< src/drivers/meter_data.c src/drivers/fpga_meter_plan.c -lm -pthread -o $@
 
 test-meter-data: $(BUILD_DIR)/test_meter_data
+	$<
+
+# The decoder against stock V1.2.0's own readings: frames one retail unit's
+# meter chip sent, each with what stock had on screen for it. See
+# tests/test_meter_stock_corpus.c and the fixture's header for where they
+# come from.
+$(BUILD_DIR)/test_meter_stock_corpus: tests/test_meter_stock_corpus.c tests/fixtures/meter_stock_frames.h src/drivers/meter_data.c src/drivers/meter_data.h src/drivers/fpga_meter_plan.c src/drivers/fpga_meter_plan.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -DMETER_DATA_HOST_TESTS -Isrc/drivers -Itests $< src/drivers/meter_data.c src/drivers/fpga_meter_plan.c -lm -pthread -o $@
+
+.PHONY: test-meter-stock-corpus
+test-meter-stock-corpus: $(BUILD_DIR)/test_meter_stock_corpus
 	$<
 
 $(BUILD_DIR)/test_meter_auto: tests/test_meter_auto.c src/drivers/meter_auto.c src/drivers/meter_auto.h src/drivers/meter_data.h src/drivers/fpga_meter_plan.c src/drivers/fpga_meter_plan.h | $(BUILD_DIR)
@@ -529,8 +558,8 @@ test-meter-word-map: $(BUILD_DIR)/test_meter_word_map
 	@echo "note: this target is EXPECTED to fail until the issue #15 word-table correction lands"
 	$<
 
-$(BUILD_DIR)/test_scope_measure: tests/test_scope_measure.c src/ui/scope_measure.c src/ui/scope_measure.h | $(BUILD_DIR)
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_measure.c -lm -o $@
+$(BUILD_DIR)/test_scope_measure: tests/test_scope_measure.c src/ui/scope_measure.c src/ui/scope_measure.h src/dsp/adc_rail.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui -Isrc/dsp $< src/ui/scope_measure.c -lm -o $@
 
 # Measurements the scope badges are allowed to print. Includes two negative
 # controls (broken implementations that MUST be caught) — see the file header.
@@ -540,14 +569,21 @@ test-scope-measure: $(BUILD_DIR)/test_scope_measure
 $(BUILD_DIR)/test_scope_cal: tests/test_scope_cal.c src/ui/scope_cal.c src/ui/scope_cal.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_cal.c -lm -o $@
 
+# The same tests with a source scale other than 1.0: at 1.0 a lookup that
+# skipped the multiply would pass (review of #112).
+SCOPE_CAL_SCALED := -DSCOPE_CAL_SCALED_TEST -DSCOPE_CAL_SOURCE_SCALE=0.75f
+$(BUILD_DIR)/test_scope_cal_scaled: tests/test_scope_cal.c src/ui/scope_cal.c src/ui/scope_cal.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra $(SCOPE_CAL_SCALED) -Isrc/ui $< src/ui/scope_cal.c -lm -o $@
+
 # Per-channel, per-range vertical calibration. Tests the PROPERTIES that stop
 # this table failing the way its two hardcoded predecessors did: uncalibrated
 # ranges must return exactly zero, out-of-domain channels must refuse rather
 # than clamp, the source-scale factor must reach every row uniformly (so one
 # calibrated measurement can rescale the instrument), and the MEASURED tier's
 # agreement/doubling claims must actually hold.
-test-scope-cal: $(BUILD_DIR)/test_scope_cal
-	$<
+test-scope-cal: $(BUILD_DIR)/test_scope_cal $(BUILD_DIR)/test_scope_cal_scaled
+	$(BUILD_DIR)/test_scope_cal
+	$(BUILD_DIR)/test_scope_cal_scaled
 
 $(BUILD_DIR)/test_fw_loader: tests/test_fw_loader.c src/drivers/fw_loader.c src/drivers/fw_loader.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -DFW_LOADER_HOST_TEST -Isrc/drivers $< src/drivers/fw_loader.c -o $@
@@ -565,6 +601,32 @@ $(BUILD_DIR)/test_fw_loader: tests/test_fw_loader.c src/drivers/fw_loader.c src/
 test-fw-loader: $(BUILD_DIR)/test_fw_loader
 	$<
 
+# Endpoint flag-clear fix behind the CDC hangs (#39): models the register's
+# write semantics; the vendor macro is the negative control and must lose the
+# completion that lands mid-write.
+.PHONY: test-usb-ept-flags
+$(BUILD_DIR)/test_usb_ept_flags: tests/test_usb_ept_flags.c src/drivers/usb_ept_flags.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror $< -o $@
+
+test-usb-ept-flags: $(BUILD_DIR)/test_usb_ept_flags
+	$<
+
+.PHONY: test-esp-comm test-remote-proto
+# Remote protocol over the shared CDC stream (issue #10). test_esp_comm keeps
+# the ESP32 staging flow covered with its (still TODO-on-flash) handlers
+# compiled in; test_remote_proto covers what the USB binding relies on.
+$(BUILD_DIR)/test_esp_comm: tests/test_esp_comm.c src/drivers/esp_comm.c src/drivers/esp_comm.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -DESP_COMM_TRANSFER_STUBS=1 -Isrc/drivers $< src/drivers/esp_comm.c -o $@
+
+test-esp-comm: $(BUILD_DIR)/test_esp_comm
+	$<
+
+$(BUILD_DIR)/test_remote_proto: tests/test_remote_proto.c src/drivers/esp_comm.c src/drivers/esp_comm.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/drivers $< src/drivers/esp_comm.c -o $@
+
+test-remote-proto: $(BUILD_DIR)/test_remote_proto test-esp-comm
+	$<
+
 $(BUILD_DIR)/test_scope_timebase: tests/test_scope_timebase.c src/ui/scope_timebase.c src/ui/scope_timebase.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_timebase.c -lm -o $@
 
@@ -580,6 +642,11 @@ $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c 
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< \
 		src/ui/scope_cursor.c src/ui/scope_cal.c src/ui/scope_timebase.c -lm -o $@
 
+$(BUILD_DIR)/test_scope_cursor_scaled: tests/test_scope_cursor.c src/ui/scope_cursor.c src/ui/scope_cursor.h \
+                                       src/ui/scope_cal.c src/ui/scope_timebase.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra $(SCOPE_CAL_SCALED) -Isrc/ui $< \
+		src/ui/scope_cursor.c src/ui/scope_cal.c src/ui/scope_timebase.c -lm -o $@
+
 # Cursor delta readouts. The cursor is the one feature whose whole purpose is
 # measurement, and its units used to come from two floats nothing ever updated.
 # The tests assert the two properties that stop that returning: the answer must
@@ -587,8 +654,9 @@ $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c 
 # and where there is no calibration there must be no unit. Includes four
 # negative controls, among them the historical constants transcribed verbatim.
 .PHONY: test-scope-cursor
-test-scope-cursor: $(BUILD_DIR)/test_scope_cursor
-	$<
+test-scope-cursor: $(BUILD_DIR)/test_scope_cursor $(BUILD_DIR)/test_scope_cursor_scaled
+	$(BUILD_DIR)/test_scope_cursor
+	$(BUILD_DIR)/test_scope_cursor_scaled
 
 $(BUILD_DIR)/test_scope_freq: tests/test_scope_freq.c src/ui/scope_freq.c src/ui/scope_freq.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Isrc/ui $< src/ui/scope_freq.c -lm -o $@
@@ -601,21 +669,47 @@ test-scope-freq: $(BUILD_DIR)/test_scope_freq
 	./$<
 
 # Settings persistence: config.c + settings_store.c against a NOR flash model
-# (erase sets 0xFF, program only clears bits, page programs cannot cross a page).
+# (erase sets 0xFF, program only clears bits, page programs cannot cross a page),
+# with power cuts injected into the real write path.
 # Proves the round trip, the fallbacks (first boot / torn record / bad checksum /
-# foreign version), and — the one that matters — that the settings writer cannot
-# reach a read-only region. See tests/test_config_persist.c.
-$(BUILD_DIR)/test_config_persist: tests/test_config_persist.c src/util/config.c src/util/config.h \
-                                  src/util/settings_store.c src/util/settings_store.h \
-                                  src/drivers/flash_regions.c src/drivers/flash_regions.h \
-                                  src/ui/theme.c src/ui/scope_state.c \
-                                  src/ui/scope_cal.c src/ui/scope_timebase.c | $(BUILD_DIR)
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O1 -DSETTINGS_PERSIST_WRITES=1 \
-		-Isrc/util -Isrc/drivers -Isrc/ui -Isrc/dsp \
-		$< src/util/config.c src/util/settings_store.c src/drivers/flash_regions.c \
-		src/ui/theme.c src/ui/scope_state.c src/ui/scope_cal.c src/ui/scope_timebase.c -o $@
+# foreign version / damage anywhere in the log), a change -> power cycle ->
+# verify loop across compaction, and — the one that matters — that the settings
+# writer cannot reach a read-only region. See tests/test_config_persist.c.
+#
+# The same file is built two ways:
+#   test_config_persist                SETTINGS_PERSIST_WRITES=1, must pass
+#   test_config_persist_nowrite        SETTINGS_PERSIST_WRITES=0, the negative
+#                                      control: the change/cycle/verify loop must
+#                                      FAIL to persist (spec settings-persistence S3)
+# (A third, known-defects build held the #57/#58 power-cut tests until those
+# were fixed; they run in test_config_persist now.)
+CONFIG_PERSIST_SRCS = src/util/config.c src/util/settings_store.c src/util/auto_off.c \
+                      src/drivers/flash_regions.c \
+                      src/ui/theme.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/scope_cal.c src/ui/scope_timebase.c
+CONFIG_PERSIST_DEPS = tests/test_config_persist.c $(CONFIG_PERSIST_SRCS) \
+                      src/util/config.h src/util/settings_store.h src/drivers/flash_regions.h
+CONFIG_PERSIST_CC   = $(HOST_CC) -std=c11 -Wall -Wextra -Werror -O1 \
+                      -Isrc/util -Isrc/drivers -Isrc/ui -Isrc/dsp
 
-test-config-persist: $(BUILD_DIR)/test_config_persist
+$(BUILD_DIR)/test_config_persist: $(CONFIG_PERSIST_DEPS) | $(BUILD_DIR)
+	$(CONFIG_PERSIST_CC) -DSETTINGS_PERSIST_WRITES=1 $< $(CONFIG_PERSIST_SRCS) -o $@
+
+$(BUILD_DIR)/test_config_persist_nowrite: $(CONFIG_PERSIST_DEPS) | $(BUILD_DIR)
+	$(CONFIG_PERSIST_CC) -DSETTINGS_PERSIST_WRITES=0 $< $(CONFIG_PERSIST_SRCS) -o $@
+
+test-config-persist: $(BUILD_DIR)/test_config_persist $(BUILD_DIR)/test_config_persist_nowrite
+	$(BUILD_DIR)/test_config_persist
+	$(BUILD_DIR)/test_config_persist_nowrite
+
+# Auto power-off timer (util/auto_off.c): interval, 30 s warning, kick,
+# Off, the USB pause, tick wrap and the option list. See tests/test_auto_off.c.
+$(BUILD_DIR)/test_auto_off: tests/test_auto_off.c src/util/auto_off.c src/util/auto_off.h | $(BUILD_DIR)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/util $< src/util/auto_off.c -o $@
+
+# Its own .PHONY line, like test-fw-loader's, so it does not touch the shared
+# list.
+.PHONY: test-auto-off
+test-auto-off: $(BUILD_DIR)/test_auto_off
 	$<
 
 test-stock-meter-literals:
@@ -631,6 +725,41 @@ $(BUILD_DIR)/test_redraw_gate: tests/test_redraw_gate.c src/ui/redraw_gate.h | $
 test-redraw-gate: $(BUILD_DIR)/test_redraw_gate
 	$<
 
+# Font drawing against counting LCD stubs: right-aligned edge labels keep
+# their last glyph, opaque strings own the gaps between glyphs. Each with a
+# negative control. See tests/test_font.c.
+$(BUILD_DIR)/test_font: tests/test_font.c src/fonts/font.c src/fonts/font.h \
+                        src/fonts/font_small.c src/fonts/font_medium.c \
+                        src/fonts/font_large.c src/fonts/font_xlarge.c \
+                        src/fonts/font_huge.c src/fonts/font_unit.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/fonts -Isrc/drivers $< src/fonts/font.c \
+		src/fonts/font_small.c src/fonts/font_medium.c src/fonts/font_large.c \
+		src/fonts/font_xlarge.c src/fonts/font_huge.c src/fonts/font_unit.c -o $@
+
+test-font: $(BUILD_DIR)/test_font
+	$<
+
+# The LCD driver's fast paths (window cache, fill, blit, one-column blit)
+# against an ST7789 model and a naive reference frame, panel AND screenshot
+# shadow. lcd.c is #included with LCD_HOST_BUS. See tests/test_lcd_shadow.c.
+$(BUILD_DIR)/test_lcd_shadow: tests/test_lcd_shadow.c src/drivers/lcd.c src/drivers/lcd.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Isrc/drivers $< -o $@
+
+test-lcd-shadow: $(BUILD_DIR)/test_lcd_shadow
+	$<
+
+# Boot classification for the charge screen (drivers/power.c): which resets
+# land on the charge screen and which boot, with four wrong classifiers as
+# negative controls. See tests/test_power_boot.c.
+$(BUILD_DIR)/test_power_boot: tests/test_power_boot.c src/drivers/power.c src/drivers/power.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DPOWER_HOST_TEST -Isrc/drivers $< src/drivers/power.c -o $@
+
+# Its own .PHONY line, like test-fw-loader's, so it does not touch the shared
+# list below.
+.PHONY: test-power-boot
+test-power-boot: $(BUILD_DIR)/test_power_boot
+	$<
+
 # FFT on the live acquisition record (spec fft-live, S1/S3 host half):
 # head skip, bin -> Hz only from a known rate, refusal at rate 0, a tone in
 # the predicted bin, the window spanning the record — each with a negative
@@ -644,6 +773,14 @@ $(BUILD_DIR)/test_fft_live: tests/test_fft_live.c src/dsp/fft_live.c src/dsp/fft
 test-fft-live: $(BUILD_DIR)/test_fft_live
 	$<
 
+$(BUILD_DIR)/test_fuse: tests/test_fuse.c src/ui/fuse_model.c src/ui/fuse_model.h src/ui/fuse_table.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui $< src/ui/fuse_model.c -lm -o $@
+
+# Fuse tester arithmetic, colours and shapes. Keeps the pre-2026-10-06 current
+# formula (amps printed as mA) as a negative control that must fail.
+test-fuse: $(BUILD_DIR)/test_fuse
+	$<
+
 # MCU-side trigger edge filter (trigger-modes S2 (c)): real EXP-55/56 records,
 # a level-off-the-signal negative control, and a synthetic period sweep.
 $(BUILD_DIR)/test_trig_edge: tests/test_trig_edge.c src/dsp/trig_edge.c src/dsp/trig_edge.h \
@@ -654,7 +791,131 @@ $(BUILD_DIR)/test_trig_edge: tests/test_trig_edge.c src/dsp/trig_edge.c src/dsp/
 test-trig-edge: $(BUILD_DIR)/test_trig_edge
 	$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter
+# Component tester: resistor bands, and the diode family bands measured in
+# #135 (#141). Every reading behind the table is checked against it.
+$(BUILD_DIR)/test_component: tests/test_component.c src/tasks/component_test.c \
+                             src/tasks/component_test.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/tasks \
+		$< src/tasks/component_test.c -lm -o $@
+
+test-component: $(BUILD_DIR)/test_component
+	$<
+
+# Acquisition frame gate (EXP-82): a railed input is live data, a dead bus
+# (MISO pulled up, 0xFF in every byte) is not, and neither is the open config
+# port of a part whose configuration failed. Two older gates as controls.
+$(BUILD_DIR)/test_acq_gate: tests/test_acq_gate.c src/dsp/acq_gate.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/dsp $< -o $@
+
+test-acq-gate: $(BUILD_DIR)/test_acq_gate
+	$<
+
+# Waveform pass/fail masks (docs/specs/scope/mask-pass-fail.md): real records from
+# unit #1, aligned with the firmware's own trig_edge_anchor(); every acceptance
+# has a negative control that must come out the other way.
+$(BUILD_DIR)/test_mask_pf: tests/test_mask_pf.c src/dsp/mask_pf.c src/dsp/mask_pf.h \
+                           src/dsp/trig_edge.c src/dsp/trig_edge.h src/dsp/adc_rail.h \
+                           tests/fixtures/mask_pf_records.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/dsp -Itests \
+		$< src/dsp/mask_pf.c src/dsp/trig_edge.c -lm -o $@
+
+test-mask-pf: $(BUILD_DIR)/test_mask_pf
+	$<
+
+# Continuity beep veto (continuity_veto.h, review of #102): a millisecond
+# simulation of probes, the SoC's PC3 tone and lagging meter frames, with the
+# gate as first posted and two half-fixes as negative controls. Its own .PHONY
+# line, so it does not touch the shared list below.
+$(BUILD_DIR)/test_continuity_veto: tests/test_continuity_veto.c src/drivers/continuity_veto.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/drivers $< -o $@
+
+.PHONY: test-continuity-veto
+test-continuity-veto: $(BUILD_DIR)/test_continuity_veto
+	$<
+
+.PHONY: test-avg-sample
+$(BUILD_DIR)/test_avg_sample: tests/test_avg_sample.c src/dsp/avg_sample.h src/dsp/fft_live.c src/ui/scope_measure.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -Isrc/dsp -Isrc/ui $< src/dsp/fft_live.c src/ui/scope_measure.c -lm -o $@
+test-avg-sample: $(BUILD_DIR)/test_avg_sample
+	./$<
+
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
+
+# Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
+# bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result
+# instead of a dead 2.4 KB module copy.
+$(BUILD_DIR)/test_bode: tests/test_bode_mask.c src/dsp/bode.c src/dsp/bode.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DTEST_BUILD -Isrc/dsp $< src/dsp/bode.c -lm -o $@
+
+.PHONY: test-bode
+test-bode: $(BUILD_DIR)/test_bode
+	$<
+
+# Shared pool sizing: built for the host (radix-2) layout AND for the
+# USE_CMSIS_DSP layout every firmware image links, so both pool sizes and the
+# waterfall offset are pinned (RAM diet, 2026-11-11).
+$(BUILD_DIR)/test_shmem_layout: tests/test_shmem_layout.c src/dsp/shared_mem.c src/dsp/shared_mem.h src/dsp/fft.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/shared_mem.c -o $@
+$(BUILD_DIR)/test_shmem_layout_cmsis: tests/test_shmem_layout.c src/dsp/shared_mem.c src/dsp/shared_mem.h src/dsp/fft.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DUSE_CMSIS_DSP -Isrc/dsp $< src/dsp/shared_mem.c -o $@
+
+# Scope softkeys (softkey UI P2): every label has a handler, every press does
+# something, every label/value fits its cell, CH-key and arrow-ownership rules.
+# Real tables, bar component, scope state and fonts; hardware actions stubbed.
+$(BUILD_DIR)/test_scope_softkey: tests/test_scope_softkey.c src/ui/scope_softkey.c src/ui/scope_softkey.h \
+                                 src/ui/scope_strip.c src/ui/scope_strip.h src/ui/softkey.c src/ui/softkey.h src/ui/scope_state.c src/ui/theme.c \
+                                 src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DFEATURE_FFT -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp \
+		$< src/ui/scope_softkey.c src/ui/scope_strip.c src/ui/softkey.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/theme.c \
+		src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c -lm -o $@
+
+.PHONY: test-scope-softkey
+test-scope-softkey: $(BUILD_DIR)/test_scope_softkey
+	$<
+
+# Persistence buffer: decay, bounds, and never touching the shared pool once
+# another owner (the FFT) has it.
+$(BUILD_DIR)/test_persistence: tests/test_persistence.c src/ui/persistence.c src/ui/persistence.h src/dsp/shared_mem.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DUSE_CMSIS_DSP -Isrc/ui -Isrc/dsp $< src/ui/persistence.c src/dsp/shared_mem.c -o $@
+
+.PHONY: test-persistence
+test-persistence: $(BUILD_DIR)/test_persistence
+	$<
+
+# Trigger position: key steps, reg 0x0B, time kept across timebases, labels.
+$(BUILD_DIR)/test_trig_pos: tests/test_trig_pos.c src/dsp/trig_pos.c src/dsp/trig_pos.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/trig_pos.c -o $@
+
+.PHONY: test-trig-pos
+test-trig-pos: $(BUILD_DIR)/test_trig_pos
+	$<
+
+# Softkeys setting (Always / Auto-hide / Off): when the bar is up, what a press
+# does while it is hidden, how tall the plot is, and the saved setting's byte.
+$(BUILD_DIR)/test_scope_layout: tests/test_scope_layout.c src/ui/scope_layout.c src/ui/scope_layout.h \
+                                src/ui/scope_geom.h src/util/config.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui -Isrc/drivers -Isrc/util $< src/ui/scope_layout.c -o $@
+
+.PHONY: test-scope-layout
+test-scope-layout: $(BUILD_DIR)/test_scope_layout
+	$<
+
+# Measurement strip (softkey UI P2, slice 2): every preset over extreme
+# inputs must fit its 77 px cell; +Pk + -Pk == Vpp; formatter rounding edges.
+$(BUILD_DIR)/test_scope_strip: tests/test_scope_strip.c src/ui/scope_strip.c src/ui/scope_strip.h \
+                               src/fonts/font.c src/fonts/font_small.c | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui -Isrc/fonts -Isrc/drivers \
+	    $< src/ui/scope_strip.c src/fonts/font.c src/fonts/font_small.c -lm -o $@
+
+.PHONY: test-scope-strip
+test-scope-strip: $(BUILD_DIR)/test_scope_strip
+	$<
+
+.PHONY: test-shmem-layout
+test-shmem-layout: $(BUILD_DIR)/test_shmem_layout $(BUILD_DIR)/test_shmem_layout_cmsis
+	$(BUILD_DIR)/test_shmem_layout
+	$(BUILD_DIR)/test_shmem_layout_cmsis
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # BENCH / EXPERIMENT IMAGE INDEX                          (index added 2026-08-13)
@@ -683,6 +944,7 @@ test-trig-edge: $(BUILD_DIR)/test_trig_edge
 #   guest-coldtrace    cold boot -> configured FPGA -> live trace (the rig)
 #   guest-coldtrace-slow  same, AUTO read cadence 500 ms (acq starvation test)
 #   guest-coldtrace-la    same, bit-bang config SCK slowed for 24 MS/s logic analyzers
+#   guest-ownfpga-coldtrace  coldtrace with OUR FPGA design (fpga/), experimental
 #   guest-debugclk     coldtrace but loads the debugclk_hw_top DIAGNOSTIC bitstream
 #   guest-configB      config only; also the queued CDC single-variable test
 #   guest-configB-arm  config + engine arm, no live readout
@@ -978,6 +1240,20 @@ guest-coldtrace-usart: clean all
 guest-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1
 guest-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-coldtrace: clean all
+
+# [LIVE] guest-ownfpga-coldtrace -- guest-coldtrace with our own FPGA design
+# (../fpga/) in place of stock's bitstream. EXPERIMENTAL, tested on one unit.
+# The FPGA picks the trigger edge (reg 0x09) and needs no ~200 ms pause between
+# captures, so the poll starts one fill + 5 ms after a handover; peak detect is
+# the Acquire key in the CH1/CH2 menus. After a stock-bitstream boot the FPGA
+# needs a real power cycle first (docs/fpga_guide.md).
+guest-ownfpga-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_own.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5
+guest-ownfpga-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
+guest-ownfpga-coldtrace: clean all
+
+# Turn a fresh ../fpga/out/scope.fs into the header the target above compiles in.
+ownfpga-header:
+	python3 ../scripts/fs2header.py ../fpga/out/scope.fs src/drivers/fpga_bitstream_own.h --name openscope-scope
 
 # [M1 2026-09-04] guest-coldtrace-meter — coldtrace plus reachable meter submodes.
 #

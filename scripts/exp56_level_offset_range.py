@@ -24,11 +24,11 @@ PREDICTIONS (written before the run)
 """
 import sys, time, re
 import numpy as np
-sys.path.insert(0, "/home/david/osc/scripts")
+sys.path.insert(0, "/home/david/projects/openscope/scripts")
 from bench import Scope, JDS6600
 from exp22_stability import grab_frame
 
-OUT = "/home/david/osc/reverse_engineering/captures/exp56/"
+OUT = "/home/david/projects/openscope/reverse_engineering/captures/exp56/"
 
 def trig_sample(v):
     dv = np.abs(np.diff(np.r_[v, v[0]])); k = int(np.argmax(dv)) + 1

@@ -89,7 +89,7 @@ static void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16
 
 /* ── geometry, matching scope_ui.c ───────────────────────────────── */
 static int SCOPE_TOP = 18;
-static int SCOPE_BOT = LCD_HEIGHT - 16;
+static int SCOPE_BOT = LCD_HEIGHT - 54;   /* scope_geom.h SCOPE_PLOT_BOT */
 #define SCOPE_H (SCOPE_BOT - SCOPE_TOP)
 
 static int WATERFALL_ROWS = 64;
@@ -218,10 +218,13 @@ static int run_case(const char *name, int rows, int top, int bot, int verbose)
 int main(void)
 {
     int bad = 0;
-    /* shipping geometry: SCOPE_TOP 18, SCOPE_BOT 224, 64 rows -> rh 3, 14px residue */
-    bad |= run_case("shipping geometry (206px plot, 64 rows)", 64, 18, 224, 1);
-    /* exact multiple: no residual strip */
-    bad |= run_case("exact multiple (192px plot, 64 rows)", 64, 18, 210, 1);
+    /* shipping geometry since the measurement strip (2026-12-16): SCOPE_TOP
+     * 18, SCOPE_BOT 186, 56 rows -> rh 3, an exact multiple, no residual strip */
+    bad |= run_case("shipping geometry (168px plot, 56 rows)", 56, 18, 186, 1);
+    /* slice 1 of the softkey UI (2026-12-15): 192 px, 64 rows, rh 3 */
+    bad |= run_case("softkey-bar geometry (192px plot, 64 rows)", 64, 18, 210, 1);
+    /* the pre-softkey geometry: 206 px, rh 3, 14px residue */
+    bad |= run_case("old geometry (206px plot, 64 rows, 14px residue)", 64, 18, 224, 1);
     /* fewer rows than pixels, large row_height */
     bad |= run_case("16 rows (rh=12, 14px residue)", 16, 18, 224, 1);
     /* degenerate: more rows than plot lines -> row_height clamps to 1 */

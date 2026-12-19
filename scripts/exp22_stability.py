@@ -55,6 +55,7 @@ classifier must say "not held" there or it proves nothing.
 
 Edge: the FPGA fires on either edge and reg 0x02 does not select one
 (EXP-55), so Rising/Falling is an MCU-side filter (src/dsp/trig_edge.c).
+Our own bitstream does it in the FPGA instead (reg 0x09, M66).
 EDGE rising / EDGE falling check that every committed record on a 2 Hz
 triangle has the chosen slope; NEGCTL edge filter off must show both.
 
@@ -106,8 +107,29 @@ STATUS_RE = dict(edges=r"PC0 edges: (\d+)", ok=r"SPI3 OK: (\d+)",
                  kept=r"acq edge filter: \w+  kept (\d+)", dropped=r"dropped (\d+)  unclassified",
                  unclassified=r"unclassified (\d+)")
 
-# r6 gains, raw table * SOURCE_SCALE (scope_cal.c / scope_cal.h). Volts/count.
-K_R6 = {1: 42.95e-3 * 0.92, 2: 41.71e-3 * 0.92}
+def load_gain(range_idx):
+    """Volts per count per channel on one range, straight out of scope_cal.c
+    times SCOPE_CAL_SOURCE_SCALE from scope_cal.h -- one source of truth. Until
+    2026-12-08 this was a copy of bench unit #1's r6 row times 0.92, which went
+    stale when the table was re-derived (#112)."""
+    here = os.path.join(os.path.dirname(__file__), "..", "firmware", "src", "ui")
+    rows = {}
+    for line in open(os.path.join(here, "scope_cal.c")):
+        m = re.match(r"\s*/\*\s*CH([12])\s*\*/\s*\{([^}]*)\}", line)
+        if m:
+            rows[int(m.group(1))] = [float(v.strip().rstrip("f")) for v in m.group(2).split(",")]
+    scale = None
+    for line in open(os.path.join(here, "scope_cal.h")):
+        m = re.match(r"\s*#define\s+SCOPE_CAL_SOURCE_SCALE\s+([0-9.]+)f", line)
+        if m:
+            scale = float(m.group(1))
+    if set(rows) != {1, 2} or scale is None:
+        raise RuntimeError("could not read the gain table from scope_cal.c / scope_cal.h")
+    return {ch: rows[ch][range_idx] * scale / 1000.0 for ch in (1, 2)}
+
+
+# r6 gains (the range this script runs on). Volts/count.
+K_R6 = load_gain(6)
 
 
 def load_rates():
@@ -360,7 +382,13 @@ def centre_ch1_host(sc, target=114.0, tol=4.0, dac=2400, slope=0.125, iters=8):
         v = np.asarray(fresh_frame(sc)["ch1"], float)
         mid = (np.percentile(v, 0.5) + np.percentile(v, 99.5)) / 2.0
         if abs(mid - target) <= tol:
-            return dac, mid
+            # Once more: a reading from before the DAC settled passed here at
+            # 112 with the signal really at 104 (2026-12-18), and the soft-
+            # anchor control then had no margin left to fail by.
+            v = np.asarray(fresh_frame(sc)["ch1"], float)
+            mid = (np.percentile(v, 0.5) + np.percentile(v, 99.5)) / 2.0
+            if abs(mid - target) <= tol:
+                return dac, mid
         dac = int(max(0, min(4095, dac + (target - mid) / slope)))
     return dac, mid
 
@@ -374,7 +402,7 @@ def trigger_scenarios():
                 body=False, negctl=False, auto_window=0.0,
                 edge="rising", edgefilter=True, check_edge=None,
                 unrotate=True, check_order=None, check_breaks=None,
-                hpos=160, check_hpos=None)
+                hpos=160, check_hpos=None, alt_f=None)
     def s(name, **kw):
         d = dict(base, name=name); d.update(kw); return d
     return [
@@ -401,8 +429,17 @@ def trigger_scenarios():
           n=8, gap=1.0, settle=3.0, check_edge="rising", check_order="ordered"),
         s("EDGE falling", wave="triangle", f=2.0, amp=2.0, off=0.0, tb=0x12,
           n=8, gap=1.0, settle=3.0, edge="falling", check_edge="falling"),
+        # n=24, not 12: the capture cycle (~612 ms at 0x12) drifts slowly
+        # against the 500 ms triangle, so with the filter off the edge that
+        # fires comes in RUNS of 6-11 records (2026-10-06: rrrrrrffffff,
+        # ffffrrrrrrrr, fffffrffffff). 12 grabs could land inside one run and
+        # fail a correct build (it did once, 2026-10-06 regression).
+        # alt_f: on our own bitstream (M66, no ~200 ms hold) the cycle LOCKS to
+        # the 2 Hz drive, 24/24 one edge (2026-12-18), and mixes at 2.3/2.7 Hz;
+        # a cycle model has stock's locking near 2.7 instead. So this control,
+        # and only this one, may show its mix at either drive.
         s("NEGCTL edge filter off", wave="triangle", f=2.0, amp=2.0, off=0.0, tb=0x12,
-          n=12, gap=1.0, settle=3.0, edgefilter=False, check_edge="mixed"),
+          n=24, gap=1.0, settle=3.0, edgefilter=False, check_edge="mixed", alt_f=2.7),
         # Un-rotation (dev plan 2.3): strobed records in time order, seam at
         # index 0, trigger at 512. Negative control: raw records keep the seam
         # wherever the FPGA's pointer stopped.
@@ -900,11 +937,22 @@ def main():
     sc.vdiv(2, 6)
     sc.timebase(0x10)
     sc.cmd("fpga scope softtrig on")
+    # Centering needs fresh records, and the trigger mode is PERSISTED: a
+    # previous run (or a user) can leave NORMAL saved with a level this sine
+    # never crosses, and then nothing commits and `fpga scope center` waits
+    # out its whole budget. 2026-12-15: the v0.5.0 -meter release image went
+    # RED on exactly that (inherited NORMAL; AUTO centred in 6.9 s on the same
+    # unit and signal). Set the mode the setup needs instead of inheriting it.
+    sc.trigger_mode("auto")
 
     sg.waveform("sine", 1); sg.waveform("sine", 2)
     sg.freq(500, 1);        sg.freq(500, 2)
     sg.amp(2.0, 1);         sg.amp(2.0, 2)
     sg.offset(0.0, 1);      sg.offset(0.0, 2)
+    # Duty also skews the JDS triangle: left at 0.1 % by a pulse demo it is a
+    # falling sawtooth, and the EDGE scenarios saw falling slopes only
+    # (2026-12-18, a correct build at 19/21).
+    sg.duty(50.0, 1);       sg.duty(50.0, 2)
     sg.phase(0.0)
     sg.output(True, True)
 
@@ -988,6 +1036,13 @@ def main():
                 saved[key + "__gen"] = np.array([fr["gen"] for fr in run["frames"]])
             lines, ok = eval_trigger_scenario(scen, run, fs)
             print("\n".join(lines))
+            fails = [ln for ln in lines if ln.startswith("  FAIL")]
+            if scen["alt_f"] and len(fails) == 1 and "edge-negctl" in fails[0]:
+                alt = dict(scen, f=scen["alt_f"])
+                print("  one edge only at %.1f Hz (phase lock); the same control at %.1f Hz:" % (scen["f"], alt["f"]))
+                apply_trigger_scenario(sc, sg, alt, tstate)
+                lines, ok = eval_trigger_scenario(alt, run_trigger_scenario(sc, alt), fs)
+                print("\n".join(lines))
             results.append((scen["name"], ok))
         # Restore every knob a scenario may have changed: the negative
         # controls turn un-rotation and the edge filter OFF, and on

@@ -1,0 +1,210 @@
+diff --git a/tools/apicula/apycula/gowin_unpack.py b/tools/apicula/apycula/gowin_unpack.py
+index 6b076da..d03cc8d 100644
+--- a/tools/apicula/apycula/gowin_unpack.py
++++ b/tools/apicula/apycula/gowin_unpack.py
+@@ -311,6 +311,10 @@ def parse_attrvals(tile, logicinfo_table, fuse_table, attrname_table, tableName)
+ # type 'A'| 'B'
+ _pll_cells = {}
+ 
++# M22: muxes where >1 source shared the exact used bitset (undecidable from
++# fuses); collected during parsing, summarized once at the end of main().
++_ambiguous_muxes = []
++
+ # returns the A cell of the PLL
+ def get_pll_A(db, row, col, typ):
+     if typ == 'B':
+@@ -614,25 +618,34 @@ def parse_tile_(db, row, col, tile, bm=None, default=True, noiostd = True):
+                     clock_pips[f'LWSPINE{half}{qd}{num}'] = f'LW{half}{num}'
+         #print("flags:", sorted(bels.get(name, set())))
+ 
++    # M22: when several sources share the exact used bitset (degenerate mux
++    # tables -- e.g. the GT00/GT10 clock taps, whose fuses carry enable only),
++    # NO source can be preferred: the old loop silently kept the LAST match,
++    # emitting arbitrary driver assigns. Suppress those; report the count.
+     pips = {}
+     for dest, srcs in tiledata.pips.items():
+         pip_bits = set().union(*srcs.values())
+         used_bits = {(row, col)
+                      for row, col in pip_bits
+                      if tile[row][col] == 1}
+-        for src, bits in srcs.items():
+-            # optionally ignore the defautl set() state
+-            if bits == used_bits and (default or bits):
+-                pips[dest] = src
++        matches = [src for src, bits in srcs.items()
++                   # optionally ignore the defautl set() state
++                   if bits == used_bits and (default or bits)]
++        if len(matches) == 1:
++            pips[dest] = matches[0]
++        elif len(matches) > 1:
++            _ambiguous_muxes.append((_device, row, col, 'pips', dest, matches))
+ 
+     for dest, srcs in tiledata.clock_pips.items():
+         pip_bits = set().union(*srcs.values())
+         used_bits = {(row, col)
+                      for row, col in pip_bits
+                      if tile[row][col] == 1}
+-        for src, bits in srcs.items():
+-            if bits == used_bits:
+-                clock_pips[dest] = src
++        matches = [src for src, bits in srcs.items() if bits == used_bits]
++        if len(matches) == 1:
++            clock_pips[dest] = matches[0]
++        elif len(matches) > 1:
++            _ambiguous_muxes.append((_device, row, col, 'clock_pips', dest, matches))
+ 
+     # elvds IO uses the B bel bits
+     for name in skip_bels:
+@@ -915,8 +928,11 @@ _iologic_ports = {
+                    'Q11': 'F1', 'Q12': 'F2', 'Q13': 'F3', 'Q14': 'F4', 'Q15': 'F5' },
+ }
+ def iologic_ports_by_type(typ, portmap):
++    # M22: return SORTED lists -- these were sets of tuples, so primitive
++    # port emission order flipped between runs (hash-seed order), breaking
++    # byte-reproducible netlists. Port order carries no semantics.
+     if typ not in {'IDES16', 'OSER16'}:
+-        return { (_iologic_ports[typ][port], wire) for port, wire in portmap.items() if port in _iologic_ports[typ].keys() }
++        return sorted((_iologic_ports[typ][port], wire) for port, wire in portmap.items() if port in _iologic_ports[typ].keys())
+     elif typ in {'OSER16', 'IDES16'}:
+         ports = { (port, wire) for port, wire in _iologic_ports[typ].items()}
+         ports.add(('RESET', portmap['RESET']))
+@@ -927,7 +943,7 @@ def iologic_ports_by_type(typ, portmap):
+             ports.add(('D', portmap['D']))
+         else:
+             ports.add(('Q', portmap['Q']))
+-        return ports
++        return sorted(ports)
+ 
+ _sides = "AB"
+ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
+@@ -1222,8 +1238,11 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
+             else:
+                 portmap = db[dbrow, dbcol].bels[bel].portmap
+             name = f"R{row}C{col}_{kind}_{idx}"
+-            wires = set(iobmap[kind]['wires'])
+-            ports = set(chain.from_iterable(iobmap[kind].values())) - wires
++            wires_set = set(iobmap[kind]['wires'])
++            # M22: sorted iteration -- set order flipped primitive port
++            # emission between runs (hash-seed), breaking reproducible netlists.
++            wires = sorted(wires_set)
++            ports = sorted(set(chain.from_iterable(iobmap[kind].values())) - wires_set)
+ 
+             iob = codegen.Primitive(kind, name)
+ 
+@@ -1327,6 +1346,85 @@ def fix_plls(db, mod):
+         mod.wires.update(pll.portmap.values())
+         fix_pll_ports(pll)
+ 
++# M22: GW1N-2 positional GT00/GT10 <- SPINE clock taps (derived M21, validated
++# 106/106 against every fuse-set GBO<-GT edge chip-wide; see
++# docs/06-progress-log.md). The GT mux tables in this family are degenerate
++# (all sources share one bitset => the fuses carry tap ENABLE only), so the
++# tapped source is positional:
++#   left  (col <= 9): pair = [1,0,3,2][col % 4],       base spine 16 (quad 2)
++#   right (col >= 10): pair = [3,2,1,0][(col - 10) % 4], base spine 24 (quad 3)
++# GT00 taps SPINE{base+pair}; GT10 taps SPINE{base+pair+4}. Unlike a static
++# chipdb node this is FUSE-CONDITIONAL: a join is emitted only where the stock
++# design actually enabled the tap, so undisturbed devices/components keep
++# their true (unconnected) state.
++_GT_PHASE_L = [1, 0, 3, 2]
++_GT_PHASE_R = [3, 2, 1, 0]
++_GT_CENTER_COL = 9  # measured: cols=20, center_col=9 (die's own grid)
++
++def gt_tap_spine(col, dest):
++    if col <= _GT_CENTER_COL:
++        n = 16 + _GT_PHASE_L[col % 4]
++    else:
++        n = 24 + _GT_PHASE_R[(col - _GT_CENTER_COL - 1) % 4]
++    if dest == 'GT10':
++        n += 4
++    return f'SPINE{n}'
++
++def emit_gt_tap_aliases(db, bm, mod):
++    """Alias every ENABLED GT00/GT10 instance to its phase-selected SPINE."""
++    emitted = skipped_aliased = 0
++    def by_name_len(el):
++        return len(el[2])
++    for (row, col), tile in bm.items():
++        td = db[row, col]
++        for dest in ('GT00', 'GT10'):
++            srcs = td.clock_pips.get(dest)
++            if not srcs:
++                continue
++            bits = set().union(*srcs.values())
++            if not bits or not all(tile[r][c] == 1 for r, c in bits):
++                continue  # tap not enabled here
++            spine = gt_tap_spine(col, dest)
++            node = db.nodes.get(spine)
++            if not node:
++                print(f'WARNING: M22 no node {spine} for GT tap @({row},{col})')
++                continue
++            # resolve the spine-side root exactly like the Himbaechel-node
++            # pass: shortest wire name first (stable), first DECLARED member
++            root = None
++            for r2, c2, w in sorted(node[1], key=by_name_len):
++                cand = f'R{r2 + 1}C{c2 + 1}_{w}'
++                if cand in mod.wires:
++                    root = cand
++                    break
++            if root is None:
++                print(f'WARNING: M22 {spine} has no declared wire @(GT {row},{col})')
++                continue
++            # M22b: anchor on a DECLARED wire. The node pass may root a
++            # vertical GT group at an undeclared instance (no pip in that row
++            # references it), and defines for undeclared names are never
++            # emitted -- anchoring there silently drops the join. Scan every
++            # row of this column for declared GT instances and use the first;
++            # repoint any other declared members at it so the vertical chain
++            # survives in macro space too.
++            cands = []
++            for r2 in range(db.rows):
++                n2 = f'R{r2 + 1}C{col + 1}_{dest}'
++                if n2 in mod.wires:
++                    cands.append(n2)
++            if not cands:
++                print(f'WARNING: M22 no declared {dest} wire in col {col}; join dropped')
++                continue
++            cands.sort()
++            anchor = cands[0]
++            for m in cands[1:]:
++                mod.wire_aliases[m] = anchor
++            # Unconditional: the anchor may carry a stale node-pass entry
++            # (it was never meant to be a hub); re-anchoring IS the join.
++            mod.wire_aliases[anchor] = root
++            emitted += 1
++    print(f'M22: GT<-SPINE tap aliases emitted: {emitted} (skipped {skipped_aliased})')
++
+ def main():
+     pil_available = True
+     try:
+@@ -1370,7 +1468,11 @@ def main():
+ 
+     # make wire aliases from Himbaechel nodes
+     def by_name_len(el):
+-        return len(el[2])
++        # M22: full tie-break (len, then position) -- member sets iterate in
++        # hash-seed order, which made the chosen alias ROOT flip between
++        # unpack runs (~280 cosmetically-different defines, same equivalence
++        # classes). Total order => byte-reproducible netlists.
++        return (len(el[2]), el)
+ 
+     for node_desc in db.nodes.values():
+         root_wire = None
+@@ -1441,6 +1543,17 @@ def main():
+ 
+     fix_plls(db, mod)
+ 
++    if _device == 'GW1N-2':
++        emit_gt_tap_aliases(db, bm, mod)
++
++    if _ambiguous_muxes:
++        print(f'M22: suppressed {len(_ambiguous_muxes)} ambiguous mux matches '
++              f'(degenerate bitsets, no unique source):')
++        for dev, r, c, tbl, dest, matches in _ambiguous_muxes[:6]:
++            print(f'    ({r},{c}) {tbl} {dest}: {matches}')
++        if len(_ambiguous_muxes) > 6:
++            print(f'    ... and {len(_ambiguous_muxes) - 6} more')
++
+     with open(args.output, 'w') as f:
+         mod.write(f)
+ 

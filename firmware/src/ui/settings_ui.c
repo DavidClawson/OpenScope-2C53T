@@ -13,9 +13,11 @@
 #include "theme.h"
 #include "watchdog.h"
 #include "scope_state.h"
+#include "scope_layout.h"
 #include "math_channel.h"
 #include "component_test.h"
 #include "shared_mem.h"
+#include "auto_off.h"
 #include <stdio.h>
 
 /* Top-level menu items */
@@ -136,6 +138,7 @@ static void draw_settings_top(void)
 
         /* Dynamic values for certain items */
         if (i == 0) value = ">";        /* Has sub-menu */
+        if (i == 2) value = auto_off_label();  /* Auto Shutdown */
         if (i == 3) value = th->name;   /* Display Mode: theme name */
         if (i == 4) value = ">";        /* Math/Persist: sub-menu */
         if (i == 5) value = ">";        /* Component Tester */
@@ -162,27 +165,36 @@ static void draw_settings_osc(void)
     font_draw_string_center(LCD_WIDTH / 2, 20, "Oscilloscope",
                             th->text_primary, th->background, &font_large);
 
+    /* 7 rows fit. Until 2026-12-18 this list did not scroll, and its 8th
+     * row (Trigger Edge) could be selected but never seen. */
+    int scroll = 0;
+    if (settings_sub_selected >= MENU_VISIBLE)
+        scroll = settings_sub_selected - MENU_VISIBLE + 1;
+
     /* CH1 section */
-    draw_menu_item(0, 0, settings_sub_selected,
+    draw_menu_item(0, scroll, settings_sub_selected,
                    "CH1 Coupling", coupling_labels[ss->ch1.coupling], th);
-    draw_menu_item(1, 0, settings_sub_selected,
+    draw_menu_item(1, scroll, settings_sub_selected,
                    "CH1 Probe", probe_labels[ss->ch1.probe], th);
-    draw_menu_item(2, 0, settings_sub_selected,
-                   "CH1 20M Limit", ss->ch1.bw_limit ? "ON" : "OFF", th);
+    draw_menu_item(2, scroll, settings_sub_selected,
+                   "CH1 20M Limit", "n/a", th);   /* no hardware path known (EXP-70) */
 
     /* CH2 section */
-    draw_menu_item(3, 0, settings_sub_selected,
+    draw_menu_item(3, scroll, settings_sub_selected,
                    "CH2 Coupling", coupling_labels[ss->ch2.coupling], th);
-    draw_menu_item(4, 0, settings_sub_selected,
+    draw_menu_item(4, scroll, settings_sub_selected,
                    "CH2 Probe", probe_labels[ss->ch2.probe], th);
-    draw_menu_item(5, 0, settings_sub_selected,
-                   "CH2 20M Limit", ss->ch2.bw_limit ? "ON" : "OFF", th);
+    draw_menu_item(5, scroll, settings_sub_selected,
+                   "CH2 20M Limit", "n/a", th);   /* no hardware path known (EXP-70) */
 
     /* Trigger section */
-    draw_menu_item(6, 0, settings_sub_selected,
+    draw_menu_item(6, scroll, settings_sub_selected,
                    "Trigger Mode", trigger_mode_labels[ss->trigger.mode], th);
-    draw_menu_item(7, 0, settings_sub_selected,
+    draw_menu_item(7, scroll, settings_sub_selected,
                    "Trigger Edge", trigger_edge_labels[ss->trigger.edge], th);
+
+    draw_menu_item(8, scroll, settings_sub_selected,
+                   "Softkeys", scope_bars_mode_name(), th);
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -204,7 +216,10 @@ static void draw_settings_about(void)
 
     font_draw_string(MENU_LEFT, y, "OpenScope 2C53T", th->text_primary, bg, &font_medium);
     y += 22;
-    font_draw_string(MENU_LEFT, y, "Custom Firmware v0.2", fg, bg, &font_medium);
+    /* The image's build stamp, the same one `version` prints over USB, so a
+     * tester can say which image a report is about without a shell. This
+     * line said "Custom Firmware v0.2" through v0.5.0 (2026-12-16). */
+    font_draw_string(MENU_LEFT, y, "Build " __DATE__ " " __TIME__, fg, bg, &font_medium);
     y += 22;
     font_draw_string(MENU_LEFT, y, "MCU: AT32F403A @240MHz", fg, bg, &font_medium);
     y += 22;

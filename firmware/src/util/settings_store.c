@@ -15,14 +15,19 @@
 #include "flash_regions.h"
 #include "theme.h"
 #include "scope_state.h"
+#include "scope_layout.h"
 #include "math_channel.h"
 #include "ui.h"
+#include "auto_off.h"
 
 #include <string.h>
 
-/* Trigger level is a pixel offset from the centre of a 206 px plot area, so
- * anything beyond ±103 is off-screen. Clamped rather than rejected: an
- * out-of-range level is a nuisance, not a reason to drop the whole config. */
+/* Trigger level is a pixel offset from the centre of the plot. The UI and the
+ * shell keep it within ±100 (scope_state.c, usb_debug.c); 103 was half the
+ * 206 px plot before the softkey bar (2026-12-15) and is kept as the load
+ * bound, since tests/test_config_persist.c pins the stored range to it and
+ * nothing can store more than ±100 either way. Clamped rather than rejected:
+ * an out-of-range level is a nuisance, not a reason to drop the config. */
 #define TRIGGER_LEVEL_LIMIT  103
 
 static device_config_t         g_live;    /* current settings image           */
@@ -59,7 +64,7 @@ static void stamp(device_config_t *cfg)
  * The two functions must stay symmetric: a field captured but not applied is a
  * setting that silently does not restore, which is the exact failure this
  * whole task was fixing. Fields NOT listed here (fft_*, siggen_*, brightness,
- * language, auto-shutdown, sound) are carried through untouched — they are
+ * language, sound) are carried through untouched — they are
  * stored and round-tripped but nothing in the firmware owns them yet, and
  * config.h says so.
  * ═══════════════════════════════════════════════════════════════════ */
@@ -94,6 +99,9 @@ void settings_store_capture(device_config_t *cfg)
 
     cfg->meter_submode = meter_submode;
     cfg->meter_layout  = meter_layout;
+
+    cfg->auto_shutdown_mins = auto_off_mins();
+    cfg->scope_bars_mode = (uint8_t)scope_bars_mode_get();
 
     stamp(cfg);
 }
@@ -131,6 +139,11 @@ void settings_store_apply(const device_config_t *cfg)
 
     meter_submode = clamp_idx(cfg->meter_submode, METER_SUBMODE_COUNT, 0);
     meter_layout  = clamp_idx(cfg->meter_layout, METER_LAYOUT_COUNT, METER_LAYOUT_FULL);
+
+    /* Snaps anything off the option list to the default, never to Off. */
+    auto_off_set_mins(cfg->auto_shutdown_mins);
+    scope_bars_mode_set((scope_bars_mode_t)clamp_idx(cfg->scope_bars_mode, SCOPE_BARS_MODE_COUNT,
+                                                     SCOPE_BARS_ALWAYS));
 
     /* Deliberately NOT restored: ss->running (a scope always boots running),
      * the cursor state, and channel position — session state, not settings.

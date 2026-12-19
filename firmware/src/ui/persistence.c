@@ -2,31 +2,33 @@
 #include "shared_mem.h"
 #include <string.h>
 
-/* Persistence buffer uses shared memory pool (64KB of 150KB available) */
-static uint8_t *persist_buf = 0;
+/* The buffer is the shared pool, and only while this module owns it: another
+ * owner (the FFT) can take it at any time without telling us, so no pointer is
+ * kept here. Until 2026-12-18 one was, and it outlived the eviction. */
+static uint8_t *persist_pool(void) { return shared_mem_get(SHMEM_OWNER_PERSISTENCE); }
 static persist_mode_t current_mode = PERSIST_OFF;
 
 void persist_init(void)
 {
-    persist_buf = shared_mem_acquire(SHMEM_OWNER_PERSISTENCE);
-    memset(persist_buf, 0, PERSIST_WIDTH * PERSIST_HEIGHT);
+    memset(shared_mem_acquire(SHMEM_OWNER_PERSISTENCE), 0, PERSIST_WIDTH * PERSIST_HEIGHT);
     current_mode = PERSIST_OFF;
 }
 
 void persist_deinit(void)
 {
-    persist_buf = 0;
     current_mode = PERSIST_OFF;
-    shared_mem_release();
+    if (persist_pool())
+        shared_mem_release();
 }
 
 bool persist_is_initialized(void)
 {
-    return persist_buf != 0;
+    return persist_pool() != 0;
 }
 
 void persist_clear(void)
 {
+    uint8_t *const persist_buf = persist_pool();
     if (persist_buf)
         memset(persist_buf, 0, PERSIST_WIDTH * PERSIST_HEIGHT);
 }
@@ -45,6 +47,8 @@ persist_mode_t persist_get_mode(void)
 
 void persist_add_trace(const uint16_t *y_values, uint8_t color_index)
 {
+    uint8_t *const persist_buf = persist_pool();
+    if (!persist_buf) return;
     uint16_t x, y;
     (void)color_index; /* Color is applied at render time, not stored in buffer */
 
@@ -75,6 +79,7 @@ void persist_add_trace(const uint16_t *y_values, uint8_t color_index)
 
 void persist_add_point(uint16_t x, uint16_t y)
 {
+    uint8_t *const persist_buf = persist_pool();
     if (!persist_buf || x >= PERSIST_WIDTH || y >= PERSIST_HEIGHT)
         return;
     persist_buf[y * PERSIST_WIDTH + x] = 255;
@@ -82,6 +87,8 @@ void persist_add_point(uint16_t x, uint16_t y)
 
 void persist_decay(void)
 {
+    uint8_t *const persist_buf = persist_pool();
+    if (!persist_buf) return;
     uint8_t decay;
     uint32_t i;
     uint32_t total = PERSIST_WIDTH * PERSIST_HEIGHT;
@@ -118,7 +125,8 @@ void persist_decay(void)
 
 uint8_t persist_get_intensity(uint16_t x, uint16_t y)
 {
-    if (x >= PERSIST_WIDTH || y >= PERSIST_HEIGHT) {
+    uint8_t *const persist_buf = persist_pool();
+    if (!persist_buf || x >= PERSIST_WIDTH || y >= PERSIST_HEIGHT) {
         return 0;
     }
     return persist_buf[y * PERSIST_WIDTH + x];
@@ -126,7 +134,7 @@ uint8_t persist_get_intensity(uint16_t x, uint16_t y)
 
 const uint8_t *persist_get_buffer(void)
 {
-    return persist_buf;
+    return persist_pool();
 }
 
 uint16_t persist_intensity_to_color_ch1(uint8_t intensity)
