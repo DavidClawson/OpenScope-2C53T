@@ -9,6 +9,8 @@ replaces FNIRSI's bitstream, and it does things stock's doesn't:
 - **No pause after a capture.** Stock waits about 200 ms each time.
 - **Peak detect.** At slow settings it keeps the lowest and highest of every ADC
   reading, so short pulses stay visible and can trigger.
+- **Averaging.** Each sample can be the mean of 64 to 4,096 ADC readings, sent with
+  8 more bits, so signals smaller than one ADC count become visible.
 
 It is **experimental** and tested on one unit. The normal firmware still uses
 stock's bitstream.
@@ -35,7 +37,7 @@ testbenches beside the build and leaves no bitstream if one fails.
 `./build.sh` should print this checksum for an unchanged design:
 
 ```
-2bd20b83df89bd7c5ea8aa80e0a6de92bd968673140a7d1d7760bd61c8994e54
+e7699950375a130916c0658f57ad57ae04afa04b353f4fb00062300ccb6f8723
 ```
 
 To run it on a scope, put the result into the firmware and build that:
@@ -73,15 +75,18 @@ Stock's own registers keep their meaning; the rest are ours.
 | `06 xx` | bit 0: trigger source, 0 = CH1, 1 = CH2 |
 | `08 xx` | trigger level, raw ADC code |
 | `09 xx` | bits 1..0: 0 either edge, 1 rising, 2 falling. Bits 7..4: hysteresis in ADC counts |
-| `0A xx` | bit 0: peak detect. Bit 1: send records in time order |
+| `0A xx` | bit 0: peak detect. Bit 1: send records in time order. Bit 2: averaging. Changing bit 0 or 2 restarts the fill |
+| `0B hh ll` | trigger position: samples from the trigger to the end of the record, even, 2 to 65534, boots 512. The trigger is at index 1024 minus this; above 1024 the record starts after the trigger. Restarts the fill |
 | `0D xx` | bits 2..0: ADC clock source. Bit 3: raw capture. Bit 4: stock's ~200 ms pause |
 
-Opcodes `04` and `05` read the two channels, `03` reads a status, and `0E` reads
+Opcodes `04` and `05` read the two channels. With averaging on, `14` and `15` read
+the fractions of those samples, in 1/256 counts; read them before the `05`, which
+ends the handover. `03` reads a status, and `0E` reads
 diagnostics. The header of `rtl/cap3_top.v` has the details.
 
 ## Size
 
-1534 of 2304 LUTs (66%), 638 of 1728 flip-flops, and 2 of 4 block RAMs.
+1306 of 2304 LUTs (56%), 728 of 1728 flip-flops, and 2 of 4 block RAMs.
 
 ## Open questions
 

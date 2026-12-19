@@ -34,10 +34,26 @@ cd .. && python3 scripts/iap_flash.py flash firmware/build/firmware.bin
 
 `iap_flash.py` needs the scope in its own upgrade mode (MENU + Power). If it was
 running any firmware with the stock bitstream, power it off completely first:
-hold POWER until "Goodbye", unplug USB, then plug it back in.
+hold POWER until "Goodbye", unplug USB, wait until the screen is dark, then plug
+it back in. The FPGA keeps its old design until then, and the scope screen says
+"Old FPGA design running" instead of drawing a trace.
 
-Peak detect is the **Acquire** key in the CH1 and CH2 menus. With it on, only Vpp
-is shown: frequency, Vrms and duty need evenly spaced samples.
+The **Acquire** key in the CH1 and CH2 menus picks how samples are made:
+
+- **Normal** keeps one converter reading per sample and drops the rest.
+- **Peak** keeps the smallest and largest, so short pulses show. Only Vpp is
+  shown: frequency, Vrms and duty need evenly spaced samples.
+- **Average** keeps the mean of 64 to 4,096 readings. Noise drops, and signals
+  smaller than one converter step become visible. Anything faster than about
+  half the sample rate fades out, and so do short pulses.
+  Readings of a signal only one converter step high can be off by 30%, because
+  the converter's steps are not equally wide.
+
+The same 100 mV sine, about five converter steps high:
+
+| Normal | Average |
+|---|---|
+| ![A ragged staircase](screenshots/scope-average-off.png) | ![A smooth sine](screenshots/scope-average-on.png) |
 
 ## How it fits together
 
@@ -108,13 +124,11 @@ something in it with a known right answer.
 
 ## Ideas to pick up
 
-About a third of the logic and two block RAMs are free, and each mode could load
+About half of the logic and two block RAMs are free, and each mode could load
 a design of its own. Nobody has built these yet.
 
 **For the scope**
 
-- Adjustable trigger position, to see more before or after the event
-- Averaging, to pull a signal out of noise at slow settings
 - Triggers on pulse width, missing pulses, or a serial pattern
 - Longer records, using the spare block RAMs
 - Faster sampling. The design takes 12.5 million samples a second today

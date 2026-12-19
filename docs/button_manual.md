@@ -101,7 +101,7 @@ the stage and a popup confirms it:
 |-------|---------|------------|
 | V/div (default) | V/div of the selected channel | Timebase |
 | Trig lvl | Trigger level (the dotted line) | Timebase |
-| Position | V/div | Trigger point across the screen |
+| Position | V/div | Trigger point across the screen. With our own FPGA design it keeps going off the screen: LEFT to look later than the trigger, RIGHT to look before it. The popup gives the time from the trigger to mid-screen |
 | Mask tol (only while a mask exists) | Mask vertical tolerance ±2 counts | Mask horizontal tolerance ±1 sample |
 
 While cursors are on they own the arrow keys (UP/DOWN move the active cursor,

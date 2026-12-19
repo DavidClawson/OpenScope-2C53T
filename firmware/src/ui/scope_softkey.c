@@ -160,8 +160,13 @@ static void skv_probe(char *b, uint8_t n)    { snprintf(b, n, "%s", probe_labels
 
 /* Value = the setting; lit = the FPGA is really doing it (the two differ for
  * as long as the scope is paused). One setting for both channels. */
-static void skv_acquire(char *b, uint8_t n) { snprintf(b, n, "%s", scope_key_peak_requested() ? "Peak" : "Normal"); }
-static bool ska_acquire(void) { return scope_key_peak_active(); }
+static void skv_acquire(char *b, uint8_t n)
+{
+    static const char *const name[] = { "Normal", "Peak", "Average" };
+    const uint8_t m = scope_key_acq_mode();
+    snprintf(b, n, "%s", m < 3u ? name[m] : "?");
+}
+static bool ska_acquire(void) { return scope_key_acq_active() != 0u; }
 
 #ifdef FEATURE_FFT
 static void skv_window(char *b, uint8_t n)
@@ -277,7 +282,7 @@ const softkey_bar_t *scope_softkey_bar(void)
     case SCOPE_MENU_MEASURE:
         return &bar_measure;
     case SCOPE_MENU_CHANNEL:
-        if (scope_key_peak_supported() && time_view())
+        if (scope_key_acq_supported() && time_view())
             return (active_channel == 0) ? &bar_ch1_acq : &bar_ch2_acq;
         return (active_channel == 0) ? &bar_ch1 : &bar_ch2;
     default: break;

@@ -24,6 +24,7 @@
 #include "scope_layout.h"
 #include "scope_cal.h"
 #include "../ui/scope_timebase.h"
+#include "../dsp/trig_pos.h"
 #include "signal_gen.h"
 #include "theme.h"
 #include "math_channel.h"
@@ -248,6 +249,16 @@ static void popup_and_redraw(QueueHandle_t q, const char *text)
     send_cmd(q, cmd);
 }
 
+/* Arrows > Position: move the trigger one step. The popup gives the time from
+ * the trigger to the middle of the screen; the marker at the top shows where
+ * the trigger actually landed. Off the screen only with our own FPGA design. */
+static void trig_position_move(int dir, char *pb, size_t n)
+{
+    scope_trig_x_set(trig_pos_step(scope_trig_x(), dir, fpga_acq_pos_supported()));
+    trig_pos_label(scope_trig_x(), scope_timebase_seconds_per_sample(scope_state_get()->timebase_idx),
+                   pb, (uint32_t)n);
+}
+
 /* CH1/CH2: DC <-> AC on the real relay. The label changes only if the relay
  * did (fpga_apply_coupling verifies by readback), so the popup and the info
  * bar can no longer say "AC" over a DC-coupled input -- which they did, on
@@ -435,17 +446,17 @@ void scope_key_probe(void)
     scope_show_popup(pb);
 }
 
-bool scope_key_peak_supported(void) { return fpga_acq_peak_supported(); }
-bool scope_key_peak_requested(void) { return fpga_acq_peak_requested(); }
-bool scope_key_peak_active(void)    { return fpga_acq_peak_active(); }
+bool    scope_key_acq_supported(void) { return fpga_acq_peak_supported(); }
+uint8_t scope_key_acq_mode(void)      { return (uint8_t)fpga_acq_mode_requested(); }
+uint8_t scope_key_acq_active(void)    { return (uint8_t)fpga_acq_mode_active(); }
 
-/* Peak detect on/off, both channels (the FPGA has one setting). Present only
+/* Normal -> peak detect -> average, both channels (the FPGA has one setting). Present only
  * where the bitstream supports it (scope_softkey.c). */
 void scope_key_acquire(void)
 {
-    const bool on = !fpga_acq_peak_requested();
-    if (!fpga_acq_peak_set(on)) { scope_show_popup("Peak: n/a"); return; }
-    scope_show_popup(on ? "Peak detect" : "Normal acquire");
+    static const char *const name[FPGA_ACQ_MODES] = { "Normal acquire", "Peak detect", "Averaging" };
+    const fpga_acquire_t m = (fpga_acquire_t)(((unsigned)fpga_acq_mode_requested() + 1u) % FPGA_ACQ_MODES);
+    scope_show_popup(fpga_acq_mode_set(m) ? name[m] : "Acquire: n/a");
 }
 
 /* The acquisition task reads trigger.mode on every poll (fpga.c), so the
@@ -948,6 +959,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
                     uint16_t n = fft_live_prepare((const uint8_t *)b,
                                                   FPGA_ADC_BUF_SIZE,
                                                   sbuf, FFT_SIZE);
+                    fft_live_add_frac(sbuf, (const int8_t *)fpga_acq_frac(b), n);
                     if (n > 0)
                         fft_auto_configure(sbuf, n);
                 }
@@ -1244,14 +1256,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_hpos_focus) {
-            /* Move the trigger point across the screen, 16 px per press.
-             * The popup reports the column it was ASKED for; the marker at
-             * the top shows where it actually landed. */
-            int tx = ss->trig_x + (-16);
-            if (tx < 8) tx = 8;
-            if (tx > 312) tx = 312;
-            ss->trig_x = (int16_t)tx;
-            snprintf(pb, sizeof(pb), "Trig at x=%d", tx);
+            trig_position_move(-1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {
@@ -1328,14 +1333,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_hpos_focus) {
-            /* Move the trigger point across the screen, 16 px per press.
-             * The popup reports the column it was ASKED for; the marker at
-             * the top shows where it actually landed. */
-            int tx = ss->trig_x + (16);
-            if (tx < 8) tx = 8;
-            if (tx > 312) tx = 312;
-            ss->trig_x = (int16_t)tx;
-            snprintf(pb, sizeof(pb), "Trig at x=%d", tx);
+            trig_position_move(+1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {
