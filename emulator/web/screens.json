@@ -1,0 +1,22 @@
+[
+  {"id": "scope",        "group": "Scope",     "name": "Time view",          "keys": ""},
+  {"id": "arrows",       "group": "Scope",     "name": "Arrows move the trigger", "keys": "move"},
+  {"id": "trigger",      "group": "Scope",     "name": "Trigger menu",       "keys": "trigger"},
+  {"id": "measure",      "group": "Scope",     "name": "Measure menu",       "keys": "select"},
+  {"id": "cursors",      "group": "Scope",     "name": "Cursors",            "keys": "select move"},
+  {"id": "ch1",          "group": "Scope",     "name": "CH1 menu",           "keys": "ch1"},
+  {"id": "ch2",          "group": "Scope",     "name": "CH2 menu",           "keys": "ch2"},
+  {"id": "fft",          "group": "Scope",     "name": "FFT",                "keys": "prm"},
+  {"id": "split",        "group": "Scope",     "name": "Split",              "keys": "prm prm"},
+  {"id": "waterfall",    "group": "Scope",     "name": "Waterfall",          "keys": "prm prm prm"},
+  {"id": "xy",           "group": "Scope",     "name": "X-Y",                "keys": "prm prm prm prm"},
+  {"id": "meter",        "group": "Meter",     "name": "DC volts",           "keys": "menu"},
+  {"id": "meter-graph",  "group": "Meter",     "name": "Graph view",         "keys": "menu prm"},
+  {"id": "meter-stats",  "group": "Meter",     "name": "Stats view",         "keys": "menu prm prm"},
+  {"id": "meter-limits", "group": "Meter",     "name": "Limits view",        "keys": "menu prm prm prm"},
+  {"id": "meter-fuse",   "group": "Meter",     "name": "Fuse view",          "keys": "menu prm prm prm prm"},
+  {"id": "meter-ohms",   "group": "Meter",     "name": "Resistance",         "keys": "menu move move move move move move"},
+  {"id": "siggen",       "group": "Generator", "name": "Signal generator",   "keys": "menu menu"},
+  {"id": "settings",     "group": "Settings",  "name": "Settings",           "keys": "menu menu menu"},
+  {"id": "settings-osc", "group": "Settings",  "name": "Oscilloscope",       "keys": "menu menu menu ok"}
+]
