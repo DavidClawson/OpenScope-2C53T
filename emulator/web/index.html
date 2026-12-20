@@ -14,11 +14,15 @@
   p { margin:4px 0; color:var(--dim); }
   a { color:#79b0ff; }
   canvas { display:block; width:100%; image-rendering:pixelated; background:#000; border:1px solid var(--edge); }
-  .keys { display:grid; gap:8px; margin-bottom:20px; grid-template-columns:repeat(4,1fr); }
-  .keys.soft { margin:0; gap:0; }
-  .keys.soft button { border-radius:0 0 6px 6px; }
+  .soft { display:grid; grid-template-columns:repeat(4,1fr); }
+  .soft button { border-radius:0 0 6px 6px; }
+  .pad { display:grid; grid-template-columns:1fr 2.6fr 1fr; gap:10px; margin-bottom:20px; max-width:420px; }
+  .pad > div { display:grid; gap:8px; grid-template-rows:repeat(3,58px); }
+  #arrows { grid-template-columns:repeat(3,1fr); grid-template-areas:'. up .' 'left ok right' '. down .'; gap:4px; grid-template-rows:repeat(3,1fr); }
+  .up { grid-area:up; } .left { grid-area:left; } .ok { grid-area:ok; } .right { grid-area:right; } .down-key { grid-area:down; }
+  .pad svg { display:block; margin:0 auto; }
   button, select { font:inherit; color:var(--text); background:var(--key); border:1px solid var(--edge); border-radius:6px; }
-  button { padding:8px 4px; cursor:pointer; touch-action:none; user-select:none; }
+  button { padding:6px 2px; cursor:pointer; touch-action:none; user-select:none; }
   button kbd { display:block; font:11px ui-monospace, monospace; color:var(--dim); }
   button:hover { border-color:var(--dim); }
   button.down { background:var(--lit); }
@@ -28,7 +32,34 @@
   aside select { display:block; width:100%; padding:6px; margin-top:2px; }
   aside > button { display:block; width:100%; margin-bottom:8px; }
   #status { min-height:1.5em; color:#e3b341; }
-  @media (max-width:760px) { main { grid-template-columns:minmax(0,1fr); } }
+  .lcd { position:relative; }
+  #mark { position:absolute; border:2px solid #ff5ccd; border-radius:3px; pointer-events:none; }
+  #words { grid-column:1/-1; border-top:1px solid var(--edge); padding-top:20px; }
+  h2 { font-size:17px; margin:0 0 4px; }
+  ol { margin:8px 0; padding-left:20px; color:var(--dim); }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; }
+  .bar button, .bar a, .bar select { padding:6px 12px; }
+  .bar a { border:1px solid var(--edge); border-radius:6px; background:var(--key); color:var(--text); text-decoration:none; }
+  .bar a:hover { border-color:var(--dim); }
+  input { font:inherit; color:var(--text); background:#0d1014; border:1px solid var(--edge); border-radius:6px; padding:5px 8px; }
+  input:focus-visible { outline:2px solid #79b0ff; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th { text-align:left; font-weight:500; color:var(--dim); position:sticky; top:0; background:var(--bg); }
+  th, td { padding:4px 8px 4px 0; border-bottom:1px solid #262c34; overflow-wrap:anywhere; }
+  td:first-child { white-space:pre-wrap; }
+  td input { width:100%; }
+  th:nth-child(3) { width:210px; } th:last-child { width:74px; }
+  td:nth-child(3) { color:var(--dim); font-size:13px; }
+  td button { padding:4px 10px; }
+  tr.warn td:nth-child(3) { color:#e3b341; } tr.bad td:nth-child(3) { color:#ff7b72; }
+  tr.mine td:first-child { box-shadow:inset 3px 0 var(--lit); padding-left:10px; }
+  body.english .tr { display:none; }
+  [hidden] { display:none !important; }
+  @media (max-width:760px) {
+    main { grid-template-columns:minmax(0,1fr); }
+    thead { display:none; } tr { display:block; padding:8px 0; border-bottom:1px solid var(--edge); }
+    td { display:block; border:0; padding:2px 0; } tr.mine td:first-child { padding-left:10px; }
+  }
 </style>
 </head>
 <body>
@@ -38,12 +69,13 @@
     <p>The firmware's own screens and key handling, running in your browser. The signals and meter readings are made up.</p>
   </header>
   <section>
-    <canvas id="lcd" width="320" height="240" role="img" aria-label="The instrument's screen"></canvas>
-    <div class="keys soft" id="soft"></div>
+    <div class="lcd"><canvas id="lcd" width="320" height="240" role="img" aria-label="The instrument's screen"></canvas><div id="mark" hidden></div></div>
+    <div class="soft" id="soft"></div>
     <p id="status" role="status">Loading…</p>
   </section>
   <aside>
-    <div class="keys" id="pad"></div>
+    <div class="pad"><div id="left"></div><div id="arrows"></div><div id="right"></div></div>
+    <label>Language <select id="lang"><option value="">English</option></select></label>
     <label>Go to screen <select id="screen"></select></label>
     <label>Signal on the inputs
       <select id="signal">
@@ -57,9 +89,39 @@
     <p id="build"></p>
     <p><a href="https://github.com/DavidClawson/OpenScope-2C53T">Project on GitHub</a></p>
   </aside>
+  <section id="words">
+    <h2>Every text on the screen</h2>
+    <div class="english-only"><p>Choose a language above to translate it, or to correct what's there. <b>Show</b> opens a screen with that text.</p></div>
+    <div class="tr">
+      <p id="draft" hidden>This is a first draft by AI. No native speaker has checked it yet, so please correct anything that sounds wrong.</p>
+      <ol>
+        <li>Type in the table. The screen above changes as you type, and each line says whether it fits. Your changes are kept in this browser.</li>
+        <li>Press <b>Copy file</b>, then <b>Open on GitHub</b> (you need a free account).</li>
+        <li>Replace everything in the file there with what you copied, and press <b>Commit changes</b>. GitHub then helps you send it as a pull request.</li>
+      </ol>
+      <p>Keep codes such as <code>%s</code> and <code>%u</code>: the firmware puts a number or a word there. If something doesn't fit, a short form is fine.</p>
+      <div class="bar">
+        <button id="copy">Copy file</button>
+        <a id="github" target="_blank" rel="noopener">Open on GitHub</a>
+        <button id="download">Download file</button>
+        <button id="discard">Undo my changes</button>
+        <span id="sent" role="status"></span>
+      </div>
+    </div>
+    <div class="bar">
+      <input id="find" type="search" placeholder="Find a text" aria-label="Find a text">
+      <select id="only" class="tr" aria-label="Which texts">
+        <option value="all">All texts</option><option value="todo">Not translated</option>
+        <option value="issues">Doesn't fit</option><option value="mine">My changes</option>
+      </select>
+      <span id="count"></span>
+    </div>
+    <table><thead><tr><th>English</th><th class="tr">Translation</th><th class="tr">Fits?</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  </section>
 </main>
 <script type="module">
 import createSim from './sim.js';
+import { apply, check, find } from './lang.js';
 
 // id = button_id_t in firmware/src/ui/ui.h. The soft row sits under the
 // screen in the same order as on the instrument.
@@ -67,36 +129,62 @@ const SOFT = [
   { id:3, name:'move', label:'MOVE', key:'v' },      { id:4, name:'select', label:'SELECT', key:' ', hint:'Space' },
   { id:5, name:'trigger', label:'TRIGGER', key:'t' }, { id:6, name:'prm', label:'PRM', key:'p' },
 ];
-const PAD = [
-  { id:1, name:'ch1', label:'CH1', key:'1', cls:'ch1' }, { id:2, name:'ch2', label:'CH2', key:'2', cls:'ch2' },
-  { id:7, name:'auto', label:'AUTO', key:'a' },          { id:8, name:'save', label:'SAVE', key:'s' },
-  { id:9, name:'menu', label:'MENU', key:'m' },          { id:10, name:'up', label:'▲', key:'ArrowUp', hint:'↑', rep:1, aria:'Up' },
-  { id:14, name:'ok', label:'OK', key:'Enter', hint:'Enter' }, { id:15, name:'power', label:'POWER', key:null, hint:'hold' },
-  { id:12, name:'left', label:'◀', key:'ArrowLeft', hint:'←', rep:1, aria:'Left' },
-  { id:11, name:'down', label:'▼', key:'ArrowDown', hint:'↓', rep:1, aria:'Down' },
-  { id:13, name:'right', label:'▶', key:'ArrowRight', hint:'→', rep:1, aria:'Right' },
+// The keys beside it: two narrow columns with the arrow pad between them.
+const svg = d => `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">${d}</svg>`;
+const POWER = svg('<path d="M12 3v8M7 6.2a8 8 0 1 0 10 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>');
+const RUN_STOP = svg('<path d="M3 5h3v14H3zM8.5 5h3v14h-3zM14.5 5l8 7-8 7z" fill="currentColor"/>');
+const LEFT = [
+  { id:1, name:'ch1', label:'CH1', key:'1', cls:'ch1' },
+  { id:7, name:'auto', label:'AUTO', key:'a' },
+  { id:15, name:'power', label:'POWER', icon:POWER, key:null, hint:'hold' },
 ];
-const KEYS = [...SOFT, ...PAD];
+const ARROWS = [
+  { id:10, name:'up', label:'Up', icon:'▲', key:'ArrowUp', hint:'↑', rep:1 },
+  { id:12, name:'left', label:'Left', icon:'◀', key:'ArrowLeft', hint:'←', rep:1 },
+  { id:14, name:'ok', label:'OK, run or stop', icon:RUN_STOP, key:'Enter', hint:'Enter' },
+  { id:13, name:'right', label:'Right', icon:'▶', key:'ArrowRight', hint:'→', rep:1 },
+  { id:11, name:'down', label:'Down', icon:'▼', key:'ArrowDown', hint:'↓', rep:1 },
+];
+const RIGHT = [
+  { id:2, name:'ch2', label:'CH2', key:'2', cls:'ch2' },
+  { id:8, name:'save', label:'SAVE', key:'s' },
+  { id:9, name:'menu', label:'MENU', key:'m' },
+];
+const KEYS = [...SOFT, ...LEFT, ...ARROWS, ...RIGHT];
 const $ = id => document.getElementById(id);
 const ctx = $('lcd').getContext('2d');
 const image = ctx.createImageData(320, 240);
 let sim = null, last = 0, loading = 0, screens = [];
+let lang = null, texts = [], langs = [];
+let shown = null;                       // the text on show: the simulator waits while it is
+const published = {}, edits = {};       // per language: the file, and this browser's changes
+const map = () => lang ? { ...published[lang.code], ...edits[lang.code] } : {};
 
 function say(t) { if ($('status').textContent !== t) $('status').textContent = t; }
 
-// A restart is a new copy of the program, so nothing is left over.
-async function start(keys = '') {
+// A restart is a new copy of the program, so nothing is left over. With
+// `row`, it stops at the moment that text is on the screen and marks it.
+async function start(keys = '', row = null) {
   const mine = ++loading;
   const s = await createSim();
   if (mine !== loading) return;             // a newer start overtook this one
+  const use = row?.uses[0];
+  const path = keys.split(' ').filter(Boolean);
+  const signal = path[0]?.startsWith('signal=') ? path.shift().slice(7) : row ? '0' : $('signal').value;
+  $('signal').value = signal;
   s._sim_boot();
-  s._sim_signal(+$('signal').value);
+  apply(s, lang, map());
+  s._sim_signal(+signal);
   s._sim_step(2500);
-  for (const k of keys.split(' ').filter(Boolean)) {
+  path.forEach((k, i) => {
+    if (k === 'power') s._sim_power_held(1);
     s._sim_key(KEYS.find(x => x.name === k).id);
-    s._sim_step(150);
-  }
-  if (keys) s._sim_step(1500);
+    s._sim_step(use && i === path.length - 1 ? use.after : 150);
+  });
+  if (path.length && !use) s._sim_step(1500);
+  shown = row;
+  if (row) $('screen').selectedIndex = -1;
+  mark(s);
   sim = s;
   last = performance.now();
   say('');
@@ -106,7 +194,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!sim) return;
   // A hidden tab stops calling us: carry on from here, do not catch up.
-  sim._sim_step(Math.min(100, Math.max(0, Math.floor(now - last))));
+  if (!shown) sim._sim_step(Math.min(100, Math.max(0, Math.floor(now - last))));
   last += Math.floor(now - last);
   const p = sim._sim_frame();
   image.data.set(sim.HEAPU8.subarray(p, p + image.data.length));
@@ -117,6 +205,7 @@ function frame(now) {
 const held = new Map();
 function down(k) {
   if (held.has(k) || !sim) return;
+  letGo();
   k.el.classList.add('down');
   if (sim._sim_is_off()) { held.set(k, 0); restart(); return; }
   if (k.name === 'power') sim._sim_power_held(1);
@@ -136,9 +225,9 @@ function up(k) {
 function build(row, list) {
   for (const k of list) {
     const b = k.el = document.createElement('button');
-    b.textContent = k.label;
-    if (k.cls) b.className = k.cls;
-    if (k.aria) b.setAttribute('aria-label', k.aria);
+    b.innerHTML = k.icon ?? k.label;
+    b.className = `${k.name === 'down' ? 'down-key' : k.name} ${k.cls ?? ''}`;
+    if (k.icon) { b.setAttribute('aria-label', k.label); b.title = k.label; }
     const h = document.createElement('kbd');
     h.textContent = k.hint ?? k.key.toUpperCase();
     b.append(h);
@@ -148,10 +237,12 @@ function build(row, list) {
   }
 }
 build($('soft'), SOFT);
-build($('pad'), PAD);
+build($('left'), LEFT);
+build($('arrows'), ARROWS);
+build($('right'), RIGHT);
 
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'SELECT') return;
+  if (e.ctrlKey || e.metaKey || e.altKey || /SELECT|INPUT|^A$/.test(e.target.tagName)) return;
   // Enter and Space on a focused button that is not an instrument key act on it.
   const own = KEYS.find(k => k.el === e.target);
   if (e.target.tagName === 'BUTTON' && !own && (e.key === 'Enter' || e.key === ' ')) return;
@@ -176,13 +267,152 @@ $('signal').addEventListener('change', e => { sim?._sim_signal(+e.target.value);
 $('restart').addEventListener('click', restart);
 $('save').addEventListener('click', () => {
   const a = document.createElement('a');
-  a.download = `openscope-${$('screen').value}.png`;
+  a.download = `openscope-${$('screen').value || 'screen'}.png`;
   a.href = $('lcd').toDataURL();
   a.click();
 });
 
+// ---- translating -----------------------------------------------------------
+const REPO = 'https://github.com/DavidClawson/OpenScope-2C53T';
+const FONT_H = [12, 16, 24];
+
+function mark(s) {
+  const u = shown?.uses[0], at = shown && find(s, u.in ?? shown.en);
+  $('mark').hidden = !at;
+  if (!at) return;
+  const pc = (v, of) => `${100 * v / of}%`;
+  Object.assign($('mark').style, { left: pc(at.x - 3, 320), top: pc(at.y - 2, 240),
+    width: pc(Math.min(at.w + 6, 323 - at.x), 320), height: pc(FONT_H[u.font] + 4, 240) });
+}
+function letGo() { if (shown) { shown = null; $('mark').hidden = true; last = performance.now(); } }
+const show = row => start(row.uses[0].keys, row);
+
+// A change is on the screen at once: replay to the same moment, or redraw.
+let later = 0;
+function refresh(row) {
+  clearTimeout(later);
+  later = setTimeout(() => {
+    if (row?.uses.length) show(row);
+    else if (sim) { apply(sim, lang, map()); sim._sim_redraw(); }
+  }, 120);
+}
+
+const store = () => { try { localStorage.setItem('openscope-texts', JSON.stringify(edits)); } catch { /* private window */ } };
+
+function judge(row) {
+  const m = map(), text = m[row.en] ?? '', r = check(sim, lang, row, text, m);
+  row.el.classList.toggle('bad', r.errors.length > 0);
+  row.el.classList.toggle('warn', !r.errors.length && !!r.warning);
+  row.el.classList.toggle('mine', row.en in edits[lang.code]);
+  row.note.textContent = r.errors.join('; ') || (r.warning ? `${r.warning} (${r.size})` : r.size || (text ? 'not measured' : ''));
+  row.state = { todo: !text, issues: r.errors.length > 0 || !!r.warning, mine: row.en in edits[lang.code] };
+}
+
+function filter() {
+  const q = $('find').value.trim().toLowerCase(), only = lang ? $('only').value : 'all', m = map();
+  let n = 0;
+  for (const row of texts) {
+    const on = (only === 'all' || row.state[only]) && (!q || row.en.toLowerCase().includes(q) || (m[row.en] ?? '').toLowerCase().includes(q));
+    row.el.hidden = !on;
+    n += on;
+  }
+  $('count').textContent = lang ? `${n} shown. ${texts.filter(t => m[t.en]).length} of ${texts.length} translated.` : `${n} of ${texts.length} texts`;
+}
+
+function edit(row, text) {
+  const mine = edits[lang.code], was = published[lang.code][row.en] ?? '';
+  if (text === was) delete mine[row.en]; else mine[row.en] = text;
+  store();
+  judge(row);
+  $('count').textContent = `${texts.filter(t => map()[t.en]).length} of ${texts.length} translated.`;
+  refresh(row);
+}
+
+function buildRows() {
+  for (const row of texts) {
+    const tr = row.el = document.createElement('tr'), cell = () => tr.appendChild(document.createElement('td'));
+    cell().textContent = row.en;
+    const box = row.box = document.createElement('input');
+    box.lang = '';
+    box.setAttribute('aria-label', `Translation of ${row.en}`);
+    const td = cell();
+    td.className = 'tr';
+    td.append(box);
+    row.note = cell();
+    row.note.className = 'tr';
+    const b = document.createElement('button');
+    b.textContent = 'Show';
+    b.setAttribute('aria-label', `Show ${row.en}`);
+    b.hidden = !row.uses.length;
+    cell().append(b);
+    b.addEventListener('click', async () => { await show(row); $('lcd').scrollIntoView({ block: 'nearest' }); });
+    box.addEventListener('focus', () => { if (row.uses.length && shown !== row) show(row); });
+    box.addEventListener('input', () => edit(row, box.value));
+    $('rows').append(tr);
+  }
+}
+
+async function setLanguage(code) {
+  const l = langs.find(x => x.code === code) ?? null;
+  if (l && !published[code]) {
+    const f = await fetch(`lang/${code}.json`);
+    published[code] = f.ok ? await f.json() : {};
+    l.exists = f.ok;
+    edits[code] ??= {};
+  }
+  lang = l;
+  $('lang').value = code;
+  document.body.classList.toggle('english', !lang);
+  document.querySelector('.english-only').hidden = !!lang;
+  try { localStorage.setItem('openscope-lang', code); } catch { /* private window */ }
+  apply(sim, lang, map());
+  if (lang) {
+    $('draft').hidden = !lang.draft;
+    $('github').href = lang.exists ? `${REPO}/edit/main/translations/${code}.json` : `${REPO}/new/main/translations?filename=${code}.json`;
+    for (const row of texts) { row.box.value = map()[row.en] ?? ''; row.box.lang = code; judge(row); }
+  }
+  filter();
+  if (shown) show(shown); else sim._sim_redraw();
+}
+
+// The whole file, so it can be pasted over the one on GitHub.
+function file() {
+  const m = map(), out = {};
+  for (const k of Object.keys(m).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) if (m[k]) out[k] = m[k];
+  return JSON.stringify(out, null, 2) + '\n';
+}
+function told(t) { $('sent').textContent = t; setTimeout(() => { if ($('sent').textContent === t) $('sent').textContent = ''; }, 6000); }
+function download() {
+  const a = document.createElement('a');
+  a.download = `${lang.code}.json`;
+  a.href = URL.createObjectURL(new Blob([file()], { type: 'application/json' }));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(file()); told(`${lang.code}.json copied. Now open it on GitHub.`); }
+  catch { download(); told('This browser would not copy, so the file was downloaded.'); }
+});
+$('download').addEventListener('click', download);
+$('discard').addEventListener('click', () => {
+  const n = Object.keys(edits[lang.code]).length;
+  if (!n) return told('There are no changes to undo.');
+  if (!confirm(`Undo your ${n} change${n > 1 ? 's' : ''} in ${lang.name}? This cannot be undone.`)) return;
+  edits[lang.code] = {};
+  store();
+  setLanguage(lang.code);
+});
+$('find').addEventListener('input', filter);
+$('only').addEventListener('change', filter);
+$('lang').addEventListener('change', e => setLanguage(e.target.value));
+
 try {
-  screens = await (await fetch('screens.json')).json();
+  [screens, texts, langs] = await Promise.all(['screens.json', 'texts.json', 'lang/languages.json'].map(async f => (await fetch(f)).json()));
+  for (const l of langs) $('lang').append(new Option(l.name, l.code));
+  // Show the tightest place first.
+  for (const t of texts) t.uses.sort((a, b) => (a.room - a.w) - (b.room - b.w));
+  try { Object.assign(edits, JSON.parse(localStorage.getItem('openscope-texts') ?? '{}')); } catch { /* start afresh */ }
+  buildRows();
   for (const g of new Set(screens.map(s => s.group))) {
     const og = document.createElement('optgroup');
     og.label = g;
@@ -190,6 +420,8 @@ try {
     $('screen').append(og);
   }
   await fromHash();
+  const want = new URLSearchParams(location.search).get('lang');
+  await setLanguage(want ?? (() => { try { return localStorage.getItem('openscope-lang') ?? ''; } catch { return ''; } })());
   requestAnimationFrame(frame);
   $('build').textContent = 'Firmware ' + (await (await fetch('version.txt')).text()).trim();
 } catch (e) {

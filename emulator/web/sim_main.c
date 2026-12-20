@@ -76,6 +76,21 @@ EXPORT void sim_power_held(int held)
 EXPORT int  sim_is_off(void)        { return off; }
 EXPORT void sim_signal(int preset)  { sim_hw_set_signal(preset); }
 
+/* Translations (sim_text.c). Strings come and go through one buffer: the first
+ * at 0, the second at 512, both NUL-terminated. */
+static char text_buf[1024];
+EXPORT char *sim_text_buf(void)         { return text_buf; }
+EXPORT void  sim_lang_clear(int page)   { sim_text_clear(page); }
+EXPORT void  sim_lang_add(void)         { sim_text_add(text_buf, text_buf + 512); }
+EXPORT int   sim_lang_width(int font)   { return sim_text_width(text_buf, font); }
+/* Where the English text in the buffer is on the screen: x | y << 9 | w << 17, or -1. */
+EXPORT int   sim_lang_find(void)        { return sim_text_find(text_buf); }
+EXPORT void  sim_redraw(void)
+{
+    const uint8_t cmd = DCMD_REDRAW_ALL;
+    xQueueSend(xDisplayQueue, &cmd, 0);
+}
+
 static uint8_t rgba[LCD_HEIGHT * LCD_WIDTH * 4];
 EXPORT const uint8_t *sim_frame(void)   /* 320x240 RGBA */
 {

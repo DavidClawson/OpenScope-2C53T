@@ -1,0 +1,9 @@
+[
+  {"code": "es", "name": "Español",    "page": "windows-1252", "draft": true},
+  {"code": "ru", "name": "Русский",    "page": "windows-1251", "draft": true},
+  {"code": "de", "name": "Deutsch",    "page": "windows-1252"},
+  {"code": "fr", "name": "Français",   "page": "windows-1252"},
+  {"code": "it", "name": "Italiano",   "page": "windows-1252"},
+  {"code": "pt", "name": "Português",  "page": "windows-1252"},
+  {"code": "uk", "name": "Українська", "page": "windows-1251"}
+]

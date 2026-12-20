@@ -7,10 +7,10 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ['emulator/web/**', 'firmware/src/**', 'firmware/include/**', '.github/workflows/pages.yml']
+    paths: ['translations/**', 'emulator/web/**', 'firmware/src/**', 'firmware/include/**', '.github/workflows/pages.yml']
   pull_request:
     branches: [main]
-    paths: ['emulator/web/**', 'firmware/src/**', 'firmware/include/**', '.github/workflows/pages.yml']
+    paths: ['translations/**', 'emulator/web/**', 'firmware/src/**', 'firmware/include/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

@@ -11,10 +11,10 @@ B     = build
 # Hardware drivers are replaced by sim_hw.c; list a new UI source here if the
 # link says it is missing.
 FW_C  = $(filter-out %/charge_screen.c,$(wildcard $(SRC)/ui/*.c)) \
-        $(wildcard $(SRC)/fonts/*.c) $(wildcard $(SRC)/dsp/*.c) $(wildcard $(SRC)/tasks/*.c) \
+        $(filter-out %/font.c,$(wildcard $(SRC)/fonts/*.c)) $(wildcard $(SRC)/dsp/*.c) $(wildcard $(SRC)/tasks/*.c) \
         $(SRC)/util/auto_off.c \
         $(addprefix $(SRC)/drivers/,meter_data.c meter_auto.c meter_autoselect.c fpga_meter_plan.c)
-SIM_C = sim_main.c sim_rtos.c sim_lcd.c sim_hw.c
+SIM_C = sim_main.c sim_rtos.c sim_lcd.c sim_text.c sim_hw.c
 
 # The release image's flags (guest-coldtrace in firmware/Makefile), plus
 # FPGA_METER_SUBMODES so every meter function can be looked at.
@@ -22,14 +22,16 @@ DEFS  = -DFEATURE_FFT -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILE
         -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_METER_SUBMODES=1
 INC   = -Ishim -I. -I$(B) -I$(FW)/include -I$(SRC) \
         $(addprefix -I$(SRC)/,ui drivers dsp tasks util decode modules fonts)
-CF    = -std=gnu11 -O2 -Wall -Wno-unused $(DEFS) $(INC)
+CF    = -std=gnu11 -O2 -Wall -Wno-unused -include sim_text.h $(DEFS) $(INC)
 LIBS  = -lm
 
 WEB_O    = $(addprefix $(B)/web/,$(notdir $(FW_C:.c=.o) $(SIM_C:.c=.o)))
 NATIVE_O = $(addprefix $(B)/native/,$(notdir $(FW_C:.c=.o) $(SIM_C:.c=.o) shots.o))
 vpath %.c $(sort $(dir $(FW_C)))
 
-all: $(B)/site/sim.js $(B)/site/index.html $(B)/site/screens.json $(B)/site/version.txt
+LANGS = $(wildcard ../../translations/*.json)
+all: $(addprefix $(B)/site/,sim.js index.html lang.js screens.json texts.json version.txt) \
+     $(LANGS:../../translations/%=$(B)/site/lang/%)
 
 $(B)/main_ui.c: $(SRC)/main.c Makefile | $(B)/web $(B)/native
 	@grep -q '^int main(void)$$' $< || { echo "main() not found in $<"; exit 1; }
@@ -45,6 +47,10 @@ $(B)/site/sim.js: $(WEB_O) | $(B)/site
 	  -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=262144 -sEXPORTED_RUNTIME_METHODS=HEAPU8
 $(B)/site/%: % | $(B)/site
 	cp $< $@
+$(B)/site/lang/%: ../../translations/% | $(B)/site
+	cp $< $@
+$(B)/site/texts.json: $(B)/shots find_texts.py | $(B)/site
+	python3 find_texts.py $@
 $(B)/site/version.txt: FORCE | $(B)/site
 	git describe --always --dirty --exclude='*' > $@
 FORCE:
@@ -55,11 +61,13 @@ $(B)/shots: $(NATIVE_O)
 
 test: native
 	python3 test_sim.py
+	@if [ -f $(B)/site/sim.js ]; then node check_translations.mjs; \
+	else echo "translations NOT CHECKED: no browser build"; fi
 serve: all
 	python3 -m http.server -b 127.0.0.1 -d $(B)/site 8253
 
 $(B)/web $(B)/native $(B)/site:
-	mkdir -p $@
+	mkdir -p $@ $(B)/site/lang
 clean:
 	rm -rf $(B)
 .PHONY: all native test serve clean FORCE

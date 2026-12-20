@@ -1,5 +1,6 @@
 /* PC build of the simulator: press keys, write what is on the screen.
  *   shots out.ppm [signal=N] [key ...]
+ *   shots texts [signal=N] [key ...]     the texts seen after the last key, as JSON lines
  * A key is a button name, or a number of milliseconds to let pass. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 #include "ui.h"
 
 void sim_boot(void); void sim_step(int); int sim_key(int); void sim_signal(int);
+void sim_text_dump(FILE *f);
 void sim_power_held(int); int sim_is_off(void); const unsigned char *sim_frame(void);
 
 int main(int argc, char **argv)
@@ -26,8 +28,18 @@ int main(int argc, char **argv)
         if (!id) { fprintf(stderr, "unknown key '%s'\n", argv[a]); return 2; }
         if (id == BTN_POWER) sim_power_held(1);
         if (!sim_key(id)) { fprintf(stderr, "key '%s' was not taken\n", argv[a]); return 1; }
-        sim_step(id == BTN_POWER ? 5000 : 150);
+        const int wait = id == BTN_POWER ? 5000 : 150;
+        if (!strcmp(argv[1], "texts") && a == argc - 1) { sim_step(50); break; }   /* POWER stays held */
+        sim_step(wait);
         sim_power_held(0);
+    }
+    if (!strcmp(argv[1], "texts")) {        /* popups come and go: look often */
+        for (int i = 0; i < 20; i++) {
+            sim_text_dump(stdout);
+            printf("\n");
+            sim_step(100);
+        }
+        return 0;
     }
     sim_step(2000);
     FILE *f = fopen(argv[1], "wb");
