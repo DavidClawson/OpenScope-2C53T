@@ -853,16 +853,19 @@ static void cmd_status(void)
     usb_debug_printf(
         "PC0 edges: %lu\r\n"
         "acq latency: %lu ms (strobe -> commit, last cycle); poll reads before it: %lu (total %lu)\r\n"
-        "acq edge filter: %s  kept %lu  dropped %lu  unclassified %lu  shown-in-AUTO %lu\r\n"
-        "acq held records dropped after RUN/SINGLE/mask resume: %lu\r\n"
-        "acq rotation: %ld samples (seam of the last strobed record; -1 = none)\r\n"
-        "acq hdr CH1: %02X %02X %02X  CH2: %02X %02X %02X\r\n",
+        "acq edge filter: %s  kept %lu  dropped %lu  unclassified %lu  shown-in-AUTO %lu\r\n",
         (unsigned long)fpga.pc0_edges,
         (unsigned long)fpga.acq_last_latency_ms, (unsigned long)fpga.acq_polls_last, (unsigned long)fpga.acq_poll_reads,
         fpga_acq_edge_filter_get() ? "ON" : "OFF", (unsigned long)fpga.acq_edge_kept,
         (unsigned long)fpga.acq_edge_dropped, (unsigned long)fpga.acq_edge_unknown,
-        (unsigned long)fpga.acq_edge_starved,
-        (unsigned long)fpga.acq_held_dropped,
+        (unsigned long)fpga.acq_edge_starved);
+    /* A second print: one is cut off at 255 characters, and the last lines were. */
+    usb_debug_printf(
+        "acq held records dropped after RUN/SINGLE/mask resume: %lu\r\n"
+        "acq records made on request (AUTO, no trigger): %lu\r\n"
+        "acq rotation: %ld samples (seam of the last strobed record; -1 = none)\r\n"
+        "acq hdr CH1: %02X %02X %02X  CH2: %02X %02X %02X\r\n",
+        (unsigned long)fpga.acq_held_dropped, (unsigned long)fpga.acq_forced,
         (long)fpga.acq_last_rot,
         fpga.acq_hdr_ch1[0], fpga.acq_hdr_ch1[1], fpga.acq_hdr_ch1[2],
         fpga.acq_hdr_ch2[0], fpga.acq_hdr_ch2[1], fpga.acq_hdr_ch2[2]

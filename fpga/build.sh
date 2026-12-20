@@ -32,7 +32,7 @@ sim tb_fast +fastonly & T3=$!
 # 1824 LUTs against 1099 when measured on 2026-12-18, and slower.
 "$B/yosys" -q -p "read_verilog rtl/cap3_top.v; synth_gowin -top cap3_top -noalu -nowidelut -json out/synth.json"
 NEXTPNR_GOWIN_NO_SEGMENTS=1 NEXTPNR_GOWIN_PLL_SPINES="TRPLL0CLK1:SPINE18,SPINE26;TRPLL0CLK2:SPINE21,SPINE29" \
-"$NP" --device GW1N-UV1P5QN48XFC7/I6 --vopt family=GW1N-2 --vopt sspi_as_gpio --vopt cst=cap3.cst --sdc clocks.sdc --seed 3 --timing-allow-fail --detailed-timing-report \
+"$NP" --device GW1N-UV1P5QN48XFC7/I6 --vopt family=GW1N-2 --vopt sspi_as_gpio --vopt cst=cap3.cst --sdc clocks.sdc --seed 5 --timing-allow-fail --detailed-timing-report \
     --json out/synth.json --write out/pnr.json --report out/report.json > out/pnr.log 2>&1 || { tail -20 out/pnr.log; exit 1; }
 "$PY" tools/check_timing.py out/pnr.json out/report.json
 "$PY" tools/stock_pll.py inject "$STOCK" out/pnr.json

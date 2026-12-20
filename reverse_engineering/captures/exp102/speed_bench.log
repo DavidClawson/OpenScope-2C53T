@@ -1,0 +1,62 @@
+version
+OpenScope 2C53T
+Build: Dec 19 2026 17:42:00, gcc 14.2.1 20241119
+FPGA payload: openscope-scope (ALT — not the stock scope design)
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+>
+>
+  12.5 MS/s yardstick CH1: amplitude 47.2 counts, residual 0.54, wild 0
+  PASS CH1's data bits are in order
+  12.5 MS/s yardstick CH2: amplitude 46.8 counts, residual 0.53, wild 0
+  PASS CH2's data bits are in order
+  PASS both channels carry the generator
+  CH1 on the rising edge: residual 7.14 counts, 84 of 6144 off by more than 16
+  CH2 on the rising edge: residual 14.03 counts, 173 of 6144 off by more than 16
+  CH1 on the falling edge: residual 0.68 counts, 0 of 6144 off by more than 16
+  CH2 on the falling edge: residual 0.77 counts, 0 of 6144 off by more than 16
+  PASS CH1 is clean at 125 MS/s as it boots
+  PASS CH2 is clean at 125 MS/s as it boots
+  PASS 0x00 is 125 MS/s                             +0.0005 / +0.0001 / -0.0054 / +0.0021%, 0 wild
+  PASS 0x01 is 125 MS/s                             +0.0001 / +0.0008 / -0.0019 / -0.0068%, 0 wild
+  PASS 0x02 is 125 MS/s                             +0.0010 / +0.0008 / -0.0035 / -0.0050%, 0 wild
+  PASS 0x03 is 125 MS/s                             +0.0009 / +0.0010 / +0.0051 / +0.0066%, 0 wild
+  PASS 0x04 is 125 MS/s                             +0.0017 / -0.0002 / +0.0101 / -0.0008%, 0 wild
+  PASS 0x05 is 62.5 MS/s                            -0.0006 / +0.0016 / -0.0027 / +0.0047%, 0 wild
+  PASS 0x06 is 25 MS/s                              +0.0005 / +0.0013 / -0.0011 / +0.0004%, 0 wild
+  PASS 0x07 is 12.5 MS/s                            -0.0009 / +0.0010 / -0.0001 / +0.0162%, 0 wild
+  PASS 0x08 is 5 MS/s                               -0.0015 / -0.0011 / +0.0037 / +0.0111%, 0 wild
+  PASS 0x09 is 2.5 MS/s                             +0.0004 / -0.0004 / +0.0011 / +0.0054%, 0 wild
+  PASS 0x0A is 1.25 MS/s                            -0.0015 / -0.0013 / -0.0059 / -0.0051%, 0 wild
+  PASS 0x0B is 0.5 MS/s                             -0.0017 / +0.0004 / +0.0002 / +0.0033%, 0 wild
+  PASS 0x0C is 0.25 MS/s                            +0.0020 / -0.0007 / +0.0046 / +0.0048%, 0 wild
+  PASS 0x0D is 0.125 MS/s                           +0.0009 / +0.0014 / +0.0019 / +0.0003%, 0 wild
+  PASS 0x0E is 0.05 MS/s                            +0.0009 / -0.0012 / +0.0021 / +0.0027%, 0 wild
+  PASS 0x0F is 0.025 MS/s                           -0.0000 / +0.0004 / -0.0047 / +0.0029%, 0 wild
+  PASS 0x10 is 0.0125 MS/s                          -0.0013 / -0.0003 / +0.0007 / +0.0003%, 0 wild
+  PASS 0x11 is 0.005 MS/s                           -0.0002 / +0.0000 / -0.0021 / +0.0091%, 0 wild
+  PASS 0x12 is 0.0025 MS/s                          -0.0005 / -0.0000 / -0.0159 / +0.0027%, 0 wild
+  PASS 0x13 is 0.00125 MS/s                         +0.0008 / -0.0001 / -0.0046 / +0.0039%, 0 wild
+  PASS 0x14 is 0.0005 MS/s                          +0.0009 / +0.0002 / -0.0010 / -0.0053%, 0 wild
+  PASS 0x04 starts with its own samples, column 160 0 of 40 records, up to 0
+  PASS 0x04 starts with its own samples, column 280 0 of 40 records, up to 0
+  PASS 0x04 starts with its own samples, column 400 0 of 40 records, up to 0
+  PASS 0x05 starts with its own samples, column 160 0 of 12 records, up to 0
+  PASS 0x06 starts with its own samples, column 160 0 of 12 records, up to 0
+  PASS 0x08 starts with its own samples, column 160 0 of 12 records, up to 0
+  PASS 0x07 starts with its own samples, column 160 0 of 12 records, up to 0
+  PASS 0x04 triggers on rising edges                8 of 8
+  PASS 0x04 triggers on falling edges               8 of 8
+  PASS 0x05 triggers on rising edges                8 of 8
+  PASS 0x05 triggers on falling edges               8 of 8
+  PASS 0x06 triggers on rising edges                8 of 8
+  PASS 0x06 triggers on falling edges               8 of 8
+  PASS 0x08 triggers on rising edges                8 of 8
+  PASS 0x08 triggers on falling edges               8 of 8
+  PASS 0x07 triggers on rising edges                8 of 8
+  PASS 0x07 triggers on falling edges               8 of 8
+  PASS 0x0B triggers on rising edges                8 of 8
+  PASS 0x0B triggers on falling edges               8 of 8
+  PASS peak only where it works                     [True, True, True, False, False]
+  PASS average only where it works                  [True, True, False, False, False]
+47/47

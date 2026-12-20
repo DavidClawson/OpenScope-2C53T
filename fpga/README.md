@@ -6,6 +6,8 @@ replaces FNIRSI's bitstream, and it does things stock's doesn't:
 
 - **Edge trigger in the FPGA.** It captures the edge you asked for. Stock fires
   on both edges and the firmware throws the wrong ones away.
+- **Whole records without a trigger.** When the level misses the signal, AUTO asks
+  for a record instead of reading the memory while it is being written.
 - **No pause after a capture.** Stock waits about 200 ms each time.
 - **Peak detect.** At slow settings it keeps the lowest and highest of every ADC
   reading, so short pulses stay visible and can trigger.
@@ -41,7 +43,7 @@ testbenches beside the build and leaves no bitstream if one fails.
 `./build.sh` should print this checksum for an unchanged design:
 
 ```
-487a7bbc4e2d0fa5ce2b08c4e1d7b683a80e2a7d1483f8fbd78350b40d2c864c
+e5fe1c7980d15e5e3a3e309f95f1084a7a490a0086d52392d6646bf23e2dc838
 ```
 
 To run it on a scope, put the result into the firmware and build that:
@@ -84,6 +86,7 @@ Stock's own registers keep their meaning; the rest are ours.
 | `09 xx` | bits 1..0: 0 either edge, 1 rising, 2 falling. Bits 7..4: hysteresis in ADC counts, or in eighths of a count while averaging |
 | `0A xx` | bit 0: peak detect. Bit 1: send records in time order. Bit 2: averaging. Changing bit 0 or 2 restarts the fill |
 | `0B hh ll` | trigger position: samples from the trigger to the end of the record, even, 2 to 65534, boots 512. The trigger is at index 1024 minus this; above 1024 the record starts after the trigger. Restarts the fill |
+| `0C xx` | no trigger came: fire as soon as the fill is long enough. The record is whole and held as usual, but byte 2 of its `04`/`05` reads has bit 7 set. A trigger that came first wins |
 | `0F xx` | fast rates only, boots 03. Bits 0 and 1: take CH1 / CH2 on the falling clock edge |
 | `0D xx` | bits 2..0: ADC clock, 0 = 12.5 MHz at the slow rates, 4 = 125 MHz always, 3 = stopped. Bit 3: raw capture. Bit 4: stock's ~200 ms pause |
 
@@ -119,7 +122,7 @@ Before this, the design knew only codes `0D` to `12` and ran every other one at
 
 ## Size
 
-1658 of 2304 LUTs (72%), 1120 of 1728 flip-flops, and all 4 block RAMs.
+1725 of 2304 LUTs (75%), 1133 of 1728 flip-flops, and all 4 block RAMs.
 
 ## Open questions
 
