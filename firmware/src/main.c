@@ -858,6 +858,19 @@ static void vDisplayTask(void *pvParameters)
                     ui_scope_skipped++;
                 else
                     scope_render(frame, act);
+            } else if (scope_popup_active()
+#ifdef FEATURE_FFT
+                       && scope_view == SCOPE_VIEW_TIME
+#endif
+                       ) {
+                /* Stopped, nothing above redraws, and the popup is counted in
+                 * draws: "STOP" used to cover the trace until RUN. Count it
+                 * here, then repaint the held record once, without the box. */
+                scope_popup_overlay_tick();
+                if (!scope_popup_active()) {
+                    scope_render(frame, REDRAW_FULL);    /* keeps the STOP label */
+                    redraw_gate_mark(&scope_gate, scope_ui_epoch(ss_anim), frame, REDRAW_FULL);
+                }
             }
         } else if (current_mode == MODE_SIGNAL_GEN) {
             /* Siggen UI is static: no animation, no live data. It is

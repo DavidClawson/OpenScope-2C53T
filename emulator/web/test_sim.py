@@ -2,8 +2,9 @@
 """Check every demo screen of the web simulator.
 
 For each entry in screens.json: the PC build runs it, it draws something, a
-second run gives the same pixels, and no two entries give the same screen (a
-key script that stopped working would show the screen it started from). If the
+second run gives the same pixels, no popup is left over it, and no two entries
+give the same screen (a key script that stopped working would show the screen it
+started from). If the
 browser build exists, its pixels must match the PC build's.
 """
 import json
@@ -31,6 +32,12 @@ def pixels(path):
     return data
 
 
+def popup_left(px):
+    """The scope popup's orange border, seconds after the last key."""
+    row = [px[(102 * 320 + x) * 3:][:3] for x in range(62, 258)]
+    return all(r > 200 and 100 < g < 190 and b < 60 for r, g, b in row)
+
+
 def check(screen, tmp):
     keys, sid = screen["keys"].split(), screen["id"]
     try:
@@ -46,6 +53,8 @@ def check(screen, tmp):
     bad = []
     if len({a[i:i + 3] for i in range(0, SIZE, 3)}) < 4:
         bad.append("nearly blank")
+    if popup_left(a):
+        bad.append("a popup never went away")
     if a != b:
         bad.append("two runs differ")
     if web is not None and web != a:
