@@ -275,6 +275,48 @@ bool usb_debug_connected(void)
 #endif
 }
 
+/* Raw CDC for the pre-scheduler backup image (usb_debug.h). No FreeRTOS calls:
+ * waits are spins that feed the watchdog. */
+#ifndef EMULATOR_BUILD
+#define USB_RAW_POLL_US       50u
+#define USB_RAW_TIMEOUT_POLLS (1000000u / USB_RAW_POLL_US)
+
+void usb_debug_raw_attach(void)
+{
+    usbd_disconnect(&usb_core_dev);
+    usb_delay_ms(50);
+    usbd_connect(&usb_core_dev);
+}
+
+uint16_t usb_debug_raw_read(uint8_t *buf)
+{
+    return usb_debug_connected() ? usb_vcp_get_rxdata(&usb_core_dev, buf) : 0;
+}
+
+bool usb_debug_raw_write(const uint8_t *data, uint32_t len)
+{
+    while (len > 0) {
+        uint16_t chunk = (len > USBD_CDC_IN_MAXPACKET_SIZE) ?
+                         USBD_CDC_IN_MAXPACKET_SIZE : (uint16_t)len;
+        uint32_t polls = 0;
+
+        for (;;) {
+            if (!usb_debug_connected()) return false;
+            if (s_usb.dtr_opened && !s_usb.dtr) return false;   /* port closed */
+            cdc_struct_type *pcdc = (cdc_struct_type *)usb_core_dev.class_handler->pdata;
+            if (pcdc->g_tx_completed) break;
+            if (++polls > USB_RAW_TIMEOUT_POLLS) return false;
+            wdt_counter_reload();
+            usb_delay_us(USB_RAW_POLL_US);
+        }
+        if (usb_vcp_send_data(&usb_core_dev, (uint8_t *)data, chunk) != SUCCESS) return false;
+        data += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+#endif
+
 /* USB CDC half of the console output (also the remote protocol's writer). */
 static void cdc_send_bytes(const uint8_t *data, uint16_t len)
 {

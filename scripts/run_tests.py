@@ -64,6 +64,7 @@ SUITES = (
     "test_config_persist.py",
     "test_cal_backup.py",
     "test_cal_page_decode.py",
+    "test_cal_usb_backup.py",
     "test_factory_iap_archive.py",
     "test_flash_switcher.py",
     "test_flash_preflight.py",

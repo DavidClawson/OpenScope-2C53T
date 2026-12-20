@@ -2,10 +2,12 @@
  * cal_dump.c — read-only report on MCU flash 0x08006000..0x08006FFF.
  *
  * See cal_dump.h for why this exists and why it is safe. Short version: it
- * reads 4 KB and draws them. It writes nothing, anywhere, ever.
+ * reads 4 KB, draws them, and hands them to a PC that asks over USB
+ * (cal_serve.h). It writes nothing to flash, ever.
  *
  * Runs BEFORE the scheduler, so: no FreeRTOS calls, no queues, no tasks. Just
- * the LCD, the font renderer, and a busy-wait that feeds the watchdog.
+ * the LCD, the font renderer, the USB interrupt, and a busy-wait that feeds the
+ * watchdog and answers USB commands.
  */
 
 #include "cal_dump.h"
@@ -17,6 +19,8 @@
 #include "lcd.h"
 #include "font.h"
 #include "theme.h"
+#include "cal_serve.h"
+#include "usb_debug.h"
 
 #ifndef EMULATOR_BUILD
 #include "at32f403a_407.h"
@@ -34,23 +38,80 @@
 #define LINE_H    13
 #define PAGE_MS   5000u
 
-/* ────────────────────────────────────────────────────────────────────
- * Pre-scheduler delay. The IWDG may already be running (it cannot be
- * stopped once started and survives a system reset), so a long wait must
- * feed it or the device resets mid-report.
- * ──────────────────────────────────────────────────────────────────── */
-static void diag_delay_ms(uint32_t ms)
-{
-    while (ms--) {
+/* Free line at the bottom of the summary page. */
+#define USB_LINE_Y  222
+
+static cal_serve_t s_serve;
+
 #ifndef EMULATOR_BUILD
+#define MCU_UID_BASE  0x1FFFF7E8u   /* 96-bit unique device ID */
+
+/* Only the USB interrupt may run in this image. Guest images are entered by a
+ * jump from the factory bootloader, not a reset, so whatever it left enabled
+ * would land in FreeRTOS handlers that have no scheduler behind them. */
+static void usb_start(void)
+{
+    __disable_irq();
+    SysTick->CTRL = 0;
+    for (unsigned i = 0; i < 8u; i++) {
+        NVIC->ICER[i] = 0xFFFFFFFFu;
+        NVIC->ICPR[i] = 0xFFFFFFFFu;
+    }
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+    usb_debug_init();
+    __set_BASEPRI(0);   /* EXP-100: a raised BASEPRI masks the USB interrupt */
+    __enable_irq();
+    usb_debug_raw_attach();
+}
+
+static void usb_poll(void)
+{
+    uint8_t buf[64];
+    uint16_t n = usb_debug_raw_read(buf);
+    if (n > 0) cal_serve_feed(&s_serve, buf, n);
+}
+#endif
+
+/* "sent" is all the device can know. Whether the file is good is for the PC
+ * script to say, after it has read the page twice and checked the CRC32. */
+static void draw_usb_line(bool force)
+{
+    static int32_t shown;
+    int32_t now = s_serve.dumps_sent > 0 ? (int32_t)s_serve.dumps_sent
+                                         : (usb_debug_connected() ? 0 : -1);
+    if (!force && now == shown) return;
+    shown = now;
+
+    char buf[48];
+    if (now > 0)
+        snprintf(buf, sizeof(buf), "USB: page sent %ldx, see the PC    ", (long)now);
+    else
+        snprintf(buf, sizeof(buf), "%s", now == 0 ? "USB: connected, ready to back up   "
+                                                  : "USB: plug into a PC to back up     ");
+    font_draw_string(4, USB_LINE_Y, buf, now >= 0 ? GOOD : WARN, BG, &font_small);
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * Pre-scheduler wait that answers USB. The IWDG may already be running (it
+ * cannot be stopped once started and survives a system reset), so a long wait
+ * must feed it or the device resets mid-report. On a hex page, returns early
+ * once a dump has been sent, so the summary can say so.
+ * ──────────────────────────────────────────────────────────────────── */
+static void wait_serving(uint32_t ms, bool on_summary)
+{
+#ifndef EMULATOR_BUILD
+    uint32_t sent = s_serve.dumps_sent;
+    while (ms--) {
         wdt_counter_reload();
+        usb_poll();
+        if (on_summary) draw_usb_line(false);
+        else if (s_serve.dumps_sent != sent) return;
         /* ~240 MHz, ~4 cycles per iteration of this empty volatile loop. */
         for (volatile uint32_t i = 0; i < 60000u; i++) { }
-#else
-        (void)ms;
-        break;
-#endif
     }
+#else
+    (void)ms; (void)on_summary;
+#endif
 }
 
 /* ── CRC32 (IEEE 802.3, reflected) — computed bitwise to avoid a 1 KB table
@@ -267,14 +328,24 @@ void cal_dump_run(void)
     cal_stats_t s;
     cal_scan(p, &s);
 
+#ifndef EMULATOR_BUILD
+    cal_serve_init(&s_serve, p, CAL_DUMP_LEN, CAL_DUMP_BASE,
+                   (const volatile uint8_t *)MCU_UID_BASE, usb_debug_raw_write);
+    usb_start();
+#endif
+
     for (;;) {
+        uint32_t sent = s_serve.dumps_sent;
+
         draw_summary(&s);
-        diag_delay_ms(PAGE_MS);
+        draw_usb_line(true);
+        wait_serving(PAGE_MS, true);
 
         for (int c = 0; c < 16; c++) {
             if (!s.chunk_used[c]) continue;   /* skip erased chunks */
+            if (s_serve.dumps_sent != sent) break;   /* back to the summary */
             draw_hex_chunk(p, c);
-            diag_delay_ms(PAGE_MS);
+            wait_serving(PAGE_MS, false);
         }
     }
 }

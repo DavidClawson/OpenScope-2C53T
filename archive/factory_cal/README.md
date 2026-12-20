@@ -146,7 +146,8 @@ constant factory table flashed to every device. Only a second unit's page decide
 that distinction is the whole question of whether this data is irreplaceable.
 
 `make guest-caldump` reads this page on a live unit and prints its CRC32 — read-only, no
-case opening. Two never-flashed units reporting the *same* CRC means a constant table;
+case opening. Since 2026-12-18 it also sends the 4096 bytes over USB
+(`scripts/cal_usb_backup.py`). Two never-flashed units reporting the *same* CRC means a constant table;
 different CRCs means per-device trim. See `firmware/src/util/cal_dump.h`.
 
 ## Caveat on the archive generally

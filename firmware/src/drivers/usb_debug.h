@@ -55,4 +55,17 @@ int usb_debug_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)))
  */
 bool usb_debug_connected(void);
 
+/*
+ * Raw CDC bytes without FreeRTOS, for the backup image (cal_dump.c), which
+ * never starts the scheduler. Call usb_debug_init() first. Not for images that
+ * run the shell task: it owns the endpoints.
+ *
+ *   attach  - drop the pull-up, then raise it, so the host enumerates us
+ *   read    - bytes received, 0 if none; buf holds at least 64
+ *   write   - false if the host closed the port or took nothing for 1 s
+ */
+void usb_debug_raw_attach(void);
+uint16_t usb_debug_raw_read(uint8_t *buf);
+bool usb_debug_raw_write(const uint8_t *data, uint32_t len);
+
 #endif /* USB_DEBUG_H */
