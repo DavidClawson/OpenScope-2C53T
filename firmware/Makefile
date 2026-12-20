@@ -96,6 +96,7 @@ C_SOURCES += src/dsp/mask_pf.c
 C_SOURCES += src/ui/scope_mask.c
 C_SOURCES += src/util/config.c
 C_SOURCES += src/util/cal_dump.c
+C_SOURCES += src/util/cal_serve.c
 C_SOURCES += src/util/cal_backup_core.c
 C_SOURCES += src/util/cal_backup.c
 C_SOURCES += src/util/cal_reference.c
@@ -1236,7 +1237,8 @@ guest-configB-arm: clean all
 # can do what the debugger cannot.
 # Writes NOTHING. Links at 0x08007000 so it cannot overlap the region it reads.
 # Runs immediately after LCD bring-up and never returns — no FPGA init, no
-# scheduler. Report the CRC32 it prints. See src/util/cal_dump.h.
+# scheduler. Shows the CRC32 and serves the 4096 bytes over USB for
+# scripts/cal_usb_backup.py. See src/util/cal_dump.h and cal_serve.h.
 guest-caldump: CFLAGS += -DGUEST_BUILD -DCAL_DUMP_MODE=1
 guest-caldump: LDSCRIPT = ld/at32f403a_guest.ld
 guest-caldump: clean all

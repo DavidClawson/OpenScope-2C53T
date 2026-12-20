@@ -24,6 +24,11 @@
  *   - The CRC32 gives every user a single number to report, so "do units differ"
  *     becomes answerable without anyone shipping a 4 KB dump around.
  *
+ * THE BACKUP (2026-12-18)
+ *   A photo of the hex pages cannot be written back. The image also serves the
+ *   4096 bytes over USB CDC: `cal info` and `cal dump` (cal_serve.h), saved and
+ *   checked on the PC by scripts/cal_usb_backup.py.
+ *
  * SAFETY — the entire point of this module
  *   - It performs NO writes, of any kind, to anything. No erase, no program, no
  *     option bytes, not to MCU flash and not to the W25Q.
@@ -31,6 +36,9 @@
  *     here that could modify it.
  *   - It is only built into `make guest-caldump`, which links at 0x08007000 and
  *     therefore cannot overlap 0x08006000-0x08006FFF even accidentally.
+ *   - USB offers those two read commands only. It is not the debug shell, which
+ *     can write; scripts/test_cal_usb_backup.py fails if any flash erase or
+ *     program function is linked into this image.
  *   - It never returns, so no later init (FPGA, settings store, scheduler) runs.
  *     A diagnostic image should do one thing.
  *
