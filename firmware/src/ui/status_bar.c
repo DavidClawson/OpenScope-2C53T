@@ -222,10 +222,7 @@ void draw_info_bar(void)
     uint16_t ib = th->status_bar_bg;
     switch (current_mode) {
     case MODE_SIGNAL_GEN:
-        font_draw_string(4, LCD_HEIGHT - 14, "Sine 1.000kHz",
-                         th->ch1, ib, &font_small);
-        font_draw_string(200, LCD_HEIGHT - 14, "3.3Vpp",
-                         th->success, ib, &font_small);
+        draw_siggen_hints();
         break;
     case MODE_SETTINGS:
         font_draw_string(4, LCD_HEIGHT - 14, "MENU/SELECT to navigate",

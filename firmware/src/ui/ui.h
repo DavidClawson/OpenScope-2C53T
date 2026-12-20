@@ -278,6 +278,7 @@ void startup_mode_adjust(int dir);
 
 /* siggen_ui.c */
 void draw_siggen_screen(uint32_t frame);
+void draw_siggen_hints(void);      /* in the bottom bar */
 
 /* settings_ui.c */
 void draw_settings_screen(void);
