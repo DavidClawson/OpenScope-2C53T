@@ -188,6 +188,7 @@ extern fft_result_t     fft_result;
 
 /* status_bar.c */
 void draw_status_bar(void);
+void draw_gen_sign(void);
 void status_bar_invalidate(void);
 void draw_info_bar(void);
 void draw_splash(void);

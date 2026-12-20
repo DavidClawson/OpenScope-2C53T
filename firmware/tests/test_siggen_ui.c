@@ -6,6 +6,8 @@
  *   1. stay inside its area (the panel's rows 16-223, or the bottom bar);
  *   2. not touch another string, or the waveform.
  *
+ * And the top bar's generator sign must be redrawn with the screen.
+ *
  * Build: make test-siggen-ui
  */
 #include <stdio.h>
@@ -37,6 +39,9 @@ void lcd_write_data(uint16_t d) { (void)d; }
 void lcd_blit_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *p) { (void)x; (void)y; (void)w; (void)h; (void)p; }
 void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t c) { (void)x; (void)y; (void)w; (void)h; (void)c; }
 
+static int signs;
+void draw_gen_sign(void) { signs++; }
+
 static unsigned checks, fails;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -46,10 +51,11 @@ int main(void)
         for (int on = 0; on < 2; on++) {
             siggen_config_t cfg = { (siggen_waveform_t)wave, 25000.0f, 3.3f, 0.0f, 90, on };
             siggen_init(&cfg);
-            boxes = 0;
+            boxes = signs = 0;
             wave_bottom = 0;
             draw_siggen_screen(0);
             int panel = boxes;
+            CHECK(signs == 1, "wave %d: generator sign drawn %d times, want 1", wave, signs);
             CHECK(panel == 9, "wave %d: %d strings on the panel, want 9", wave, panel);
             draw_siggen_hints();
             CHECK(boxes == panel + 1, "wave %d: no key hints", wave);

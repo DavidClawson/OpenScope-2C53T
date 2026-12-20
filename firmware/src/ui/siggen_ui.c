@@ -138,6 +138,7 @@ void draw_siggen_screen(uint32_t frame)
         font_draw_string(value_x, param_y + 86, "OUTPUT OFF",
                          th->warning, th->background, &font_large);
     }
+    draw_gen_sign();        /* now, not at the status bar's next second */
 }
 
 /* The keys, in the bottom bar. What they set is on the panel above. */
