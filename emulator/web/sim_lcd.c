@@ -3,7 +3,23 @@
 #include <stdint.h>
 #include "sim.h"
 #define LCD_HOST_BUS 1
+#define lcd_fill_rect fw_fill_rect
+#define lcd_clear     fw_clear
 #include "../../firmware/src/drivers/lcd.c"
+#undef lcd_fill_rect
+#undef lcd_clear
+
+/* The text layer keeps a list of what is on the screen. */
+void lcd_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
+{
+    sim_text_wiped(x, y, w, h);
+    fw_fill_rect(x, y, w, h, color);
+}
+void lcd_clear(uint16_t color)
+{
+    sim_text_wiped(0, 0, LCD_WIDTH, LCD_HEIGHT);
+    fw_clear(color);
+}
 
 uint16_t sim_panel[LCD_HEIGHT][LCD_WIDTH];
 static uint16_t xs, xe = LCD_WIDTH - 1, ys, ye = LCD_HEIGHT - 1, cx, cy, param[4];

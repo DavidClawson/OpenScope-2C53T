@@ -15,6 +15,7 @@ is the hardware:
 |---|---|
 | `sim_rtos.c` | FreeRTOS: the tasks run as coroutines on a millisecond clock |
 | `sim_lcd.c` | the ST7789 panel behind `drivers/lcd.c` |
+| `sim_text.c` | nothing: it wraps `fonts/font.c` to swap in translations |
 | `sim_hw.c` | the FPGA, the meter chip, the battery: made-up signals and readings |
 | `sim_main.c` | `main()`, and the functions the page calls |
 | `shim/` | the FreeRTOS and AT32 headers |
@@ -48,9 +49,29 @@ build/shots out.ppm trigger             # press TRIGGER, save the screen
 build/shots out.ppm signal=3 menu 2000  # nothing connected, MENU, wait 2 s
 ```
 
+## Languages
+
+The page can show the instrument in another language, and has a table for
+writing one. How to help with that: [translations/](../../translations/README.md).
+
+The firmware itself is English only for now (issue #124). Here `sim_text.c` swaps
+each text as it is drawn, so no firmware file knows about it:
+
+- **The key is the English text** in the source, or its `snprintf` format, until
+  the firmware has text ids.
+- **`find_texts.py`** makes the list at build time. It presses keys until no
+  screen shows anything new, and notes each text's font and the room it has.
+- **`glyphs.h`** has the letters beyond ASCII, for Windows-1252 and Windows-1251.
+  They come from Noto Sans, fitted to the firmware's font heights, so they are a
+  good guide to widths but not the final lettering. `gen_glyphs.py` makes it.
+- **`check_translations.mjs`** (part of `make test`) fails on a missing `%s` or a
+  letter the fonts don't have. Texts that are too wide are only listed.
+
 ## Adding things
 
 - **A demo screen:** a line in `screens.json`, with the keys that lead to it
   from a fresh start. Its `id` is also its link: `#trigger`.
+- **A language:** a line in `translations/languages.json`. Its letters must be in
+  one of the two code pages; a third needs a run of `gen_glyphs.py`.
 - **The link step says a function is missing:** the UI now calls something new
   in a hardware driver. Add a stand-in to `sim_hw.c`.
