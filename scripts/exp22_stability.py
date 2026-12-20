@@ -106,6 +106,17 @@ STATUS_RE = dict(edges=r"PC0 edges: (\d+)", ok=r"SPI3 OK: (\d+)",
                  latency=r"acq latency: (\d+) ms", polls=r"poll reads before it: (\d+)",
                  kept=r"acq edge filter: \w+  kept (\d+)", dropped=r"dropped (\d+)  unclassified",
                  unclassified=r"unclassified (\d+)")
+# Only images with our own FPGA design count these; 0 when the line is absent.
+REQUESTED_RE = r"made on request \(AUTO, no trigger\): (\d+)"
+
+
+def untriggered_ok(edges, kept, requested):
+    """AUTO with the level off the signal: no record may come from a trigger.
+    The stock design strobes nothing. Ours strobes one complete record per
+    request (reg 0x0C), so every strobe must be a request; the two counters
+    are read a moment apart, hence the 1."""
+    return kept == 0 and abs(edges - requested) <= (1 if requested else 0)
+
 
 def load_gain(range_idx):
     """Volts per count per channel on one range, straight out of scope_cal.c
@@ -347,6 +358,8 @@ def read_status(sc):
         if not m:
             raise BenchError("status: no '%s' line" % k)
         out[k] = int(m.group(1))
+    m = re.search(REQUESTED_RE, t)
+    out["requested"] = int(m.group(1)) if m else 0
     return out
 
 
@@ -396,7 +409,7 @@ def centre_ch1_host(sc, target=114.0, tol=4.0, dac=2400, slope=0.125, iters=8):
 def trigger_scenarios():
     """Each entry: what to drive, which mode/level/timebase, and what a
     correct acquisition loop does. `expect`: advance | hold | single |
-    advance-negctl (AUTO fallback: advances with zero strobes)."""
+    advance-negctl (AUTO fallback: advances, and no record has a trigger)."""
     base = dict(wave="sine", f=201.2, amp=2.0, off=0.0, tb=0x10, mode="normal",
                 level=0, expect="advance", n=5, gap=0.4, settle=1.5,
                 body=False, negctl=False, auto_window=0.0,
@@ -580,8 +593,10 @@ def eval_trigger_scenario(scen, run, fs):
     elif scen["expect"] == "advance-negctl":
         chk(state != "held", "negctl-hold",
             "AUTO above the level ADVANCES (fallback) -- the hold metric can fail")
-        chk(edges == 0, "negctl-strobe",
-            "and strobes nothing (PC0 edges +%d): the advance is the fallback, not a trigger" % edges)
+        kept, requested = (st1[k] - st0[k] for k in ("kept", "requested"))
+        chk(untriggered_ok(edges, kept, requested), "negctl-strobe",
+            "no trigger made a record: PC0 edges +%d, all on request (+%d); through the edge filter +%d"
+            % (edges, requested, kept))
 
     if scen["check_hpos"]:
         R = state_level_record(scen)
@@ -894,6 +909,11 @@ def selftest():
     chk(gens_state([10, 10, 10, 10, 10]) == "held", "gens 10x5 -> held")
     chk(gens_state([10, 12, 12, 14, 16]) == "advancing", "gens 10,12,12,14,16 -> advancing")
     chk(gens_state([10, 10, 10, 10, 12]) == "ambiguous", "gens one new of five -> ambiguous (not 'advancing')")
+
+    for e, k, q, want in ((0, 0, 0, True), (51, 0, 51, True), (51, 0, 50, True), (51, 0, 0, False),
+                          (1, 0, 0, False), (51, 51, 0, False), (51, 3, 48, False), (51, 0, 40, False)):
+        chk(untriggered_ok(e, k, q) == want, "strobes %d, kept %d, requested %d -> %s"
+            % (e, k, q, "no trigger" if want else "a trigger, or unexplained"))
 
     print("selftest: %s" % ("ALL PASS" if fails == 0 else "%d FAILED" % fails))
     return fails == 0

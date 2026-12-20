@@ -173,6 +173,8 @@ int main(void)
         CHECK(n == ACQ_FOREIGN_LIMIT, "stock's design named, and the count does not wrap");
         CHECK(acq_foreign_step(0, ff, ff) == 0, "a dead bus is not a foreign design");
         CHECK(acq_foreign_step(0, a4, a4) == 1, "the 05 read is checked too");
+        const uint8_t r4[3] = { 0x00, 0xC3, 0x84 }, r5[3] = { 0x7F, 0xC3, 0x85 };
+        CHECK(acq_foreign_step(2, r4, r5) == 0, "a record made on request is ours too");
     }
 
     printf("test_acq_gate: %d/%d checks passed\n", checks - fails, checks);

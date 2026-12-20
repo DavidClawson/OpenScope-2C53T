@@ -40,6 +40,10 @@
 //       converter clock, so a record must climb by exactly 1, 2, 5 or 25 per
 //       sample, with the trigger where the position says; pair, strobe, edge,
 //       source, level, position, both clock edges, dropped records, and back
+//   T21 request ("0C xx") with the level off the signal: one whole record from
+//       one fill, marked; at any moment of the fill, at every rate, position
+//       and format; a trigger that came first is neither marked nor cut short;
+//       a request does not outlive its record
 //   T7  raw mode (with a position set, which it must ignore) still gives cap2's linear record
 `timescale 1ns/1ps
 module tb;
@@ -109,12 +113,13 @@ module tb;
     endtask
     // read a 04/05 pair; samples are rx[3..1026]
     integer s0, s1, s2;
+    reg [7:0] h4, h5;                                    // T21: byte 2 of each read
     task pair;
         integer i;
         begin
-            s0 = drdy_falls; window(8'h04, 8'hFF, 1027); s1 = drdy_falls;
+            s0 = drdy_falls; window(8'h04, 8'hFF, 1027); s1 = drdy_falls; h4 = rx[2];
             for (i = 0; i < 1024; i++) r1[i] = rx[i + 3];
-            window(8'h05, 8'hFF, 1027); s2 = drdy_falls;
+            window(8'h05, 8'hFF, 1027); s2 = drdy_falls; h5 = rx[2];
             for (i = 0; i < 1024; i++) r2[i] = rx[i + 3];
         end
     endtask
@@ -361,6 +366,75 @@ module tb;
             else $display("T20 converter clock: every %0d ns, antiphase%0s", ns, ns == 80 ? "" : " (125 MHz)");
         end
     endtask
+    // T21. `early`: ask right after the last record was taken, not once armed
+    task ask_check(input integer n, input integer early, input integer fst, input [8*16-1:0] tag);
+        integer i, bad, st, ix, nx;
+        begin
+            window3(8'h0B, n[15:8], n[7:0]); pair; tries = 0;
+            if (!early) begin
+                if (fst) #400000; else #15000000;
+                pair;
+                if (s1 != s0) begin errors++; $display("FAIL T21 %0s N=%0d: a record nobody asked for", tag, n); end
+            end
+            window(8'h0C, 8'h01, 2);
+            // the mark is for 04 and 05: any other read still echoes its own opcode
+            wait (dut.full); #2000; window(8'h0E, 8'hFF, 10);
+            if (rx[1] !== 8'hC3 || rx[2] !== 8'h0E) begin errors++; $display("FAIL T21 %0s N=%0d: 0E answers %h %h", tag, n, rx[1], rx[2]); end
+            wait_strobed(40); bad = 0; nx = (n > 1024 && !fst) ? 1024 : n;
+            ix = fst ? ftix : tix; st = ix + nx - 1024;
+            for (i = 0; i < 1024; i++)
+                if (fst ? r1[i] !== fl[(st + i) & 20'hFFFFF] : (r1[i] !== lg1[st + i] || r2[i] !== lg2[st + i])) bad++;
+            if (s1 == s0 || s2 != s1 || bad || st < (fst ? frix : rix) || h4 !== 8'h84 || h5 !== 8'h85) begin errors++;
+                $display("FAIL T21 %0s N=%0d early %0d: strobe %0d, %0d wrong, starts %0d after the fill began, marks %h %h", tag, n, early, s1 - s0, bad, st - (fst ? frix : rix), h4, h5); end
+            else $display("T21 %0s N=%0d%0s: whole record, marked, %0d samples after the fill began", tag, n, early ? " early" : "", st - (fst ? frix : rix));
+            // and the next one needs its own request
+            if (fst) #400000; else #15000000;
+            pair; if (s1 != s0) begin errors++; $display("FAIL T21 %0s N=%0d: the request outlived its record", tag, n); end
+        end
+    endtask
+    task ask_tests(input integer fst);
+        integer c;
+        begin
+        counter_mode = 0; noisy = 0; shape = 0;
+        window(8'h06, 8'h00, 2); window(8'h09, 8'h41, 2); window(8'h0A, 8'h02, 2);
+        window(8'h01, fst ? 8'h04 : 8'h0D, 2); window(8'h08, 8'hF0, 2); #20000;
+        for (c = 0; c < 2; c++) begin
+            ask_check(512, c, fst, "plain"); ask_check(16, c, fst, "plain"); ask_check(1008, c, fst, "plain");
+            ask_check(1024, c, fst, "plain"); ask_check(3000, c, fst, "plain");
+        end
+        if (fst) begin
+            window(8'h01, 8'h05, 2); ask_check(512, 0, 1, "62.5 MS/s"); window(8'h01, 8'h06, 2); ask_check(512, 1, 1, "25 MS/s");
+            window(8'h01, 8'h08, 2); ask_check(512, 0, 1, "5 MS/s");
+        end else begin
+            // a pulse narrower than a sample, below the level: the pairs must stay min, max
+            shape = 1; window(8'h0A, 8'h03, 2); ask_check(664, 0, 0, "peak"); ask_check(512, 1, 0, "peak");
+            good = 0; window3(8'h0B, 8'h02, 8'h00); pair; window(8'h0C, 8'h01, 2); wait_strobed(40);
+            for (sl = 0; sl < 1024; sl = sl + 2) if (r1[sl] === 60 && (r1[sl+1] === 60 || r1[sl+1] === 200)) good++;
+            if (good != 512) begin errors++; $display("FAIL T21 peak: %0d/512 pairs are min, max", good); end
+            shape = 0; window(8'h0A, 8'h06, 2); ask_check(512, 0, 0, "average");
+            window(8'h0A, 8'h02, 2); window(8'h01, 8'h07, 2); ask_check(512, 1, 0, "12.5 MS/s"); window(8'h01, 8'h0D, 2);
+        end
+        // a trigger first, then the request: not marked, its own N, nothing carried over
+        noisy = 0; window3(8'h0B, 8'h02, 8'h00); counter_mode = fst; window(8'h08, 8'h80, 2); pair;
+        wait (fst ? dut.u_fast.hit : dut.hit); window(8'h0C, 8'h01, 2); wait_strobed(40);
+        if (s1 == s0 || h4 !== 8'h04 || h5 !== 8'h05 || !(r1[511] < 128 && r1[512] >= 128)) begin errors++;
+            $display("FAIL T21 trigger then request: strobe %0d, marks %h %h, %0d -> %0d", s1 - s0, h4, h5, r1[511], r1[512]); end
+        if (fst) #100000; else #15000000;            // now one is held: ask, read, move the level off
+        window(8'h0C, 8'h01, 2);
+        if (!fst) begin
+            pair; if (s1 == s0 || h4 !== 8'h04) begin errors++; $display("FAIL T21 held record: strobe %0d, mark %h", s1 - s0, h4); end
+        end
+        window(8'h08, 8'hF0, 2); counter_mode = 0; #400000; pair; pair;
+        if (fst) #400000; else #15000000;
+        pair; if (s1 != s0) begin errors++; $display("FAIL T21 a request survived the record it was for"); end
+        // a request dropped with the fill it was made in
+        window(8'h0C, 8'h01, 2); window3(8'h0B, 8'h02, 8'h00); if (fst) #400000; else #15000000;
+        pair; if (s1 != s0) begin errors++; $display("FAIL T21 a request survived a new fill"); end
+        else $display("T21 %0s: a trigger wins over a request, requests do not carry over", fst ? "fast" : "slow");
+        window(8'h08, 8'h80, 2); lvl = 128; window(8'h0A, 8'h00, 2); window(8'h09, 8'h00, 2);
+        #10000000; wait_strobed(30); if (!fst) begin #15000000; wait_strobed(30); end
+        end
+    endtask
     task fast_tests;
         integer c, st;
         begin
@@ -477,11 +551,17 @@ module tb;
         window(8'h0E, 8'hFF, 10);
         if (rx[8][4] !== 1'b0) begin errors++; $display("FAIL hold is on at boot"); end
         if ($test$plusargs("fastonly")) begin        // quick look at T18/T19
-            window(8'h08, 8'h80, 2); lvl = 128; #10000000; wait_strobed(30); rate_tests; fast_tests;
+            window(8'h08, 8'h80, 2); lvl = 128; #10000000; wait_strobed(30); rate_tests; fast_tests; ask_tests(1);
             if (errors == 0) $display("PASS: every slow rate, the fast engine"); else $display("FAILED: %0d errors", errors);
             $finish;
         end
         window(8'h0D, 8'h10, 2);                     // hold on for T1-T6
+        if ($test$plusargs("askonly")) begin         // quick look at T21
+            window(8'h0D, 8'h00, 2); window(8'h08, 8'h80, 2); lvl = 128; #10000000; wait_strobed(30);
+            ask_tests(!$test$plusargs("nofast"));
+            if (errors == 0) $display("PASS: requests"); else $display("FAILED: %0d errors", errors);
+            $finish;
+        end
         if ($test$plusargs("avgonly")) begin         // quick look at T15/T16; lvl as the full run leaves it
             window(8'h0D, 8'h00, 2); window(8'h08, 8'h80, 2); lvl = 128;
             window(8'h0A, 8'h02, 2); window(8'h09, 8'h41, 2); #10000000; wait_strobed(30);
@@ -606,8 +686,8 @@ module tb;
         pos_check(664, 1); pos_check(1500, 1);
         shape = 0; window(8'h0A, 8'h00, 2); window(8'h09, 8'h00, 2); window3(8'h0B, 8'h02, 8'h00);
         #10000000; wait_strobed(30);
-        avg_tests; fine_tests;
-        if (!$test$plusargs("nofast")) begin rate_tests; fast_tests; end   // build.sh runs these with +fastonly
+        avg_tests; fine_tests; window(8'h01, 8'h0D, 2); ask_tests(0);
+        if (!$test$plusargs("nofast")) begin rate_tests; fast_tests; ask_tests(1); end   // build.sh runs these with +fastonly
         // timebase 0x0F (25 kS/s, /500): one record ~41 ms
         window(8'h01, 8'h0F, 2); maxstep = 8;      // 0x0F: ~7.8 counts/sample
         #45000000; wait_strobed(90);                 // flush one begun at 0x0D

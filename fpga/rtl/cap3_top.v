@@ -61,6 +61,12 @@
 //     Simple steps only: counters of 3 bits with registered carries, compares
 //     over 3 clocks. With ordinary ones (3.4 ns according to nextpnr) single
 //     bits of the pre-trigger count came out wrong on the chip at 8 ns.
+//   * Request (M74), "0C xx": no trigger came, fire at the next sample once the
+//     fill is long enough. For AUTO, which used to read the buffer while it was
+//     being written. The record is a normal one, complete and held, but byte 2
+//     of its 04/05 reads has bit 7 set. A trigger that came first wins, and the
+//     request is dropped with the record. It also cuts a delay short: past
+//     N = 1024 the slow engine records 1024 samples from the request, not N.
 //   * Source (M66), "06 xx" bit 0: 0 = CH1, 1 = CH2 (stock's register).
 //   * Raw mode ("0D" bit 3) keeps cap2's linear records: waddr restarts at 0
 //     and the trigger fires on the first armed sample.
@@ -175,6 +181,10 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
 
     reg [6:0] sr;
     reg [7:0] op, reg01, reg08;
+    reg       op7;                                // M74: bit 7 of the opcode's echo, or "requested"
+    reg       rq_tog;                             // M74: toggles with every "0C xx"
+    reg       got4;                               // M74: the last 04 read returned a held record
+    initial begin got4 = 1'b0; op7 = 1'b0; rq_tog = 1'b0; end
     reg [3:0] reg08f;                             // M70: sixteenths of the level
     reg [3:0] mode;                               // M64: {raw, src[2:0]}, "0D xx"
     reg       holden;                             // M65d: "0D xx" bit 4
@@ -206,6 +216,9 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
     reg [9:0]  pre;
     reg [15:0] post;
     reg        armed, hit;
+    reg        rq1, rq2, rq3, rqp, asked;         // M74: rqp = request waiting, asked = it fired
+    wire       f_asked;
+    initial begin rq1 = 1'b0; rq2 = 1'b0; rq3 = 1'b0; rqp = 1'b0; asked = 1'b0; end
     reg [11:0] prev1;
     reg [9:0]  waddr, base3;
     initial base3 = 10'h3FD;
@@ -227,6 +240,8 @@ module cap3_top #(parameter WBITS = 20, parameter HOLD = 4950000) (
             // M65: a record handed over by a 05 read stays invalid until the osc
             // domain has acknowledged the refill (it clears `full` in the same cycle)
             fvalid <= full_s2 && (ack_s2 == rd_tog);
+            // M74: 04 and 05 only; the echo of 0E is how software knows this design
+            op7    <= sr[6] || (sr == 7'h02 && full_s2 && (ack_s2 == rd_tog) && (fast ? f_asked : asked));
             if ({sr, si} == 8'h04) frames <= frames + 7'd1;
         end
         if (!csn && cnt == 16'd15 && op == 8'h01)
@@ -246,6 +261,8 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
             src   <= si;
         if (!csn && cnt == 16'd15 && op == 8'h09)
             reg09 <= {sr, si};
+        if (!csn && cnt == 16'd15 && op == 8'h0C)
+            rq_tog <= ~rq_tog;
         if (!csn && cnt == 16'd15 && op == 8'h0A)
             reg0a <= {sr[1:0], si};
         // M68: the osc domain may use a half-written value; pos_tog then
@@ -265,8 +282,12 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
             drdy <= 1'b0;
         else if (!csn && cnt == LAST_BIT && (op == 8'h04 || op == 8'h05) && fvalid) begin
             if (op == 8'h04) drdy   <= 1'b1;      // M65d: one strobe per pair, on the 04
-            else             rd_tog <= ~rd_tog;   // M65: handover ends after the 05
+            else if (got4)   rd_tog <= ~rd_tog;   // M65: handover ends after the 05
         end
+        // M74: a record completed between the two reads is not the 04's: until
+        // 2026-12-19 the 05 ended its handover all the same, and it was lost.
+        if (!csn && cnt == LAST_BIT && (op == 8'h04 || op == 8'h05))
+            got4 <= op == 8'h04 && fvalid;
     end
     assign drdy_n = ~drdy;
 
@@ -319,13 +340,13 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
                  13'd26:  diag_q <= {5'b10000, reg0a};
                  13'd27:  diag_q <= reg08;
                  13'd28:  diag_q <= {reg08f, 4'd0};
-                 13'd29:  diag_q <= {1'b1, f_armed, f_hit, f_full, fast, 1'b0, reg0f};
+                 13'd29:  diag_q <= {1'b1, f_armed, f_hit, f_full, fast, fast ? f_asked : asked, reg0f};
                  default: diag_q <= 8'h80;
     endcase
     always @* begin
         if (bidx == 13'd0)      bval = {1'b0, frames};
         else if (bidx == 13'd1) bval = 8'hC3;
-        else if (bidx == 13'd2) bval = op;
+        else if (bidx == 13'd2) bval = {op7, op[6:0]};
         else case (op)
             8'h04, 8'h14: bval = rdata;
             8'h05, 8'h15: bval = rdata2;
@@ -503,13 +524,17 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
     wire [15:0] nn      = raw ? 16'd512 : {npost, 1'b0};
     wire [9:0]  prelast = (|nn[15:10]) ? 10'd0 : ~nn[9:0];    // 1023 - N, not below 0
     wire [15:0] postn   = post + 16'd1;
-    wire        last    = we && hit && postn == nn;           // writing the record's last sample
+    wire [15:0] ne      = (asked && (|nn[15:10])) ? 16'd1024 : nn;
+    wire        last    = we && hit && postn == ne;           // writing the record's last sample
+    wire        trig    = raw || (pk ? (fl && !waddr[0]) : fire);
 
     always @(posedge osc) begin
         pt1  <= pos_tog; pt2 <= pt1; pt3 <= pt2;
         tb1  <= reg01;  tb2  <= tb1;              // quasi-static; 2-flop sync
         lv1  <= {reg08, reg08f};  lv2  <= lv1;
         tog1 <= rd_tog; tog2 <= tog1; tog3 <= tog2;
+        rq1  <= rq_tog; rq2  <= rq1;  rq3  <= rq2;
+        if (rq3 != rq2) rqp <= 1'b1;
         he1  <= holden; he2  <= he1;
         eg1  <= reg09;  eg2  <= eg1;
         src1 <= src;    src2 <= src1;
@@ -532,6 +557,7 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
             full_r <= 1'b0; div <= 15'd0; ack_tog <= tog2;
             if (raw) waddr <= 10'd0;              // M65: ring continues (stock); raw stays linear
             pre <= 10'd0; post <= 16'd0; armed <= 1'b0; hit <= 1'b0;
+            rqp <= 1'b0; asked <= 1'b0;
             qlo <= 1'b0; qhi <= 1'b0; pv <= 1'b0;
             seen1 <= 8'h00; seen0 <= 8'h00; fills <= fills + 8'd1;
             seen1b <= 8'h00; seen0b <= 8'h00;
@@ -554,7 +580,7 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
                     pre <= pre + 10'd1;
                     if (pre == prelast) armed <= 1'b1;        // enough fresh pre-trigger samples
                 end else if (!hit) begin
-                    if (raw || (pk ? (fl && !waddr[0]) : fire)) begin hit <= 1'b1; post <= 16'd1; end
+                    if (trig || (rqp && !(pk && waddr[0]))) begin hit <= 1'b1; asked <= !trig; post <= 16'd1; end
                 end else begin
                     post <= postn;
                     if (last) full_r <= 1'b1;                 // trigger + N-1 more
@@ -602,9 +628,9 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
 
     fastcap u_fast (
         .clk(clkoutd), .run(fast), .code(reg01[3:0]), .nn({npost, 1'b0}), .edge_sel(reg09[1:0]),
-        .src(src), .lvl(lv2), .lo(lo), .hi(hi), .chg(lv_tog), .pos(pos_tog), .rd(rd_tog),
+        .src(src), .lvl(lv2), .lo(lo), .hi(hi), .chg(lv_tog), .pos(pos_tog), .rd(rd_tog), .rq(rq_tog),
         .adc1(adc2), .adc2(adc_d), .neg(reg0f),
-        .full(f_full), .hit(f_hit), .armed(f_armed), .waddr(f_waddr),
+        .full(f_full), .hit(f_hit), .armed(f_armed), .asked(f_asked), .waddr(f_waddr),
         .rclk(sclk), .raddr(raddr), .q1(f_rd1), .q2(f_rd2));
 
     // ======================= PLL + frequency counters =======================
@@ -674,9 +700,11 @@ module fastcap (
     input  wire        src,
     input  wire [11:0] lvl, lo, hi,               // 8.4, from the osc domain, quasi-static
     input  wire        chg, pos, rd,              // toggles: each restarts the fill
+    input  wire        rq,                        // M74, toggle: no trigger came, fire
     input  wire [7:0]  adc1, adc2,
     input  wire [1:0]  neg,
     output reg         full, hit, armed,
+    output reg         asked,                     // it was the request that fired
     output reg  [9:0]  waddr,
     input  wire        rclk,
     input  wire [9:0]  raddr,
@@ -771,6 +799,13 @@ module fastcap (
     // registered a step ahead, so it has 8 steps to settle. The wait before
     // arming is rounded up to 8: a longer fill does no harm, a shorter one
     // leaves the end of the previous record in this one.
+    reg  [2:0]  q;                                // M74: the request, then waiting
+    reg         qp;
+    initial begin q = 3'd0; qp = 1'b0; asked = 1'b0; end
+    always @(posedge clk) begin
+        q <= {q[1:0], rq};
+        qp <= !restart && (qp || q[2] != q[1]);
+    end
     reg  [2:0]  wl, pl, rl;
     reg  [6:0]  wh;
     reg  [7:0]  pre;
@@ -792,14 +827,15 @@ module fastcap (
         if (st) wl <= wl + 3'd1;
         if (wc) wh <= wh + 7'd1;
         if (restart) begin
-            full <= 1'b0; hit <= 1'b0; armed <= 1'b0;
+            full <= 1'b0; hit <= 1'b0; armed <= 1'b0; asked <= 1'b0;
         end else if (!go) begin
             pl <= 3'd0; pc <= 1'b0; pre <= pre0;
             rl <= rem0[2:0]; rz <= rem0[2:0] == 3'd0; rh <= rem0[15:3];
         end else if (st) begin
             pl <= pl + 3'd1; pc <= pl == 3'd6;
             if (pc) begin if (pz) armed <= 1'b1; else pre <= pre - 8'd1; end
-            if (fr && armed) hit <= 1'b1;
+            if ((fr || qp) && armed) hit <= 1'b1;
+            if (!fr && qp && armed && !hit) asked <= 1'b1;
             if (hit) begin
                 rl <= rl - 3'd1; rz <= rl == 3'd1;
                 if (rz) rh <= rh - 13'd1;

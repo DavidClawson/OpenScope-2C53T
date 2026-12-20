@@ -23,6 +23,7 @@
 
 #include "fpga.h"
 #include "acq_gate.h"
+#include "acq_force.h"
 #include "avg_sample.h"
 #include "fpga_cal_table.h"
 #include "fpga_meter_plan.h"
@@ -4162,6 +4163,12 @@ static void fpga_warmtest_acq_task(void *pv)
     /* Set while a hold below reads nothing (STOP, SINGLE done, a mask
      * failure held); the first read after it drops a handover as stale. */
     bool held = false;
+#if FPGA_HW_EDGE_SELECT
+    bool asked = false;                /* reg 0x0C written since the last read */
+    uint32_t asked_ready = 0;          /* and when that record should be whole */
+    bool asked_again = false;          /* asked since the last handover */
+    bool free_run = false;             /* the last handover had no trigger */
+#endif
     for (;;) {
         if (!fpga.initialized || fpga.bus_released) {
             vTaskDelay(pdMS_TO_TICKS(100));
@@ -4278,6 +4285,46 @@ static void fpga_warmtest_acq_task(void *pv)
          * This also fixes NORMAL freezing on slow signals: the single arming
          * read of EXP-47/50 landed before the crossing and nothing read again. */
         uint32_t now = xTaskGetTickCount();
+#if FPGA_HW_EDGE_SELECT
+        /* Our design finishes a record on request when no trigger comes, so
+         * AUTO need not read the buffer while it is written (EXP-101,
+         * acq_force.h). One go round the loop per step, 50 ms at most: a
+         * pause, a mode change or STOP is seen while a slow fill runs. */
+        const bool may_force = auto_mode && !acq_gate_enable;
+        if (!auto_mode) free_run = false;
+        if (capture_in_flight) {
+            const float fs = scope_timebase_sample_rate(acq_rate_idx);
+            const int32_t n_after = acq_hw_pos < 0 ? (int32_t)TRIG_POS_N_STOCK : acq_hw_pos;
+            uint32_t next = last_read_tick + acq_poll_gap_ms;
+            if (asked) {
+                next = asked_ready;
+            } else {
+                const uint32_t earliest = last_handover_tick + fpga_acq_post_edge_get();
+                if ((int32_t)(earliest - next) > 0) next = earliest;
+                if (may_force) {
+                    const uint32_t ask_at = last_handover_tick +
+                        acq_force_wait_ms(fs, n_after, free_run, acq_auto_wait_ms);
+                    if ((int32_t)(now - ask_at) >= 0) {
+                        fpga_scope_write_reg(0x0C, 0x01);
+                        asked = true;
+                        asked_ready = now + acq_force_record_ms(fs, n_after);
+                        /* Asked before and nothing came: back to the poll's pace. */
+                        if (asked_again && (int32_t)(next - asked_ready) > 0) asked_ready = next;
+                        asked_again = true;
+                        continue;
+                    }
+                    /* Nor poll just before asking: the record asked for is the
+                     * next thing to read (16 records a second instead of 32). */
+                    if ((int32_t)(ask_at - next) < (int32_t)acq_poll_gap_ms) next = ask_at;
+                }
+            }
+            if ((int32_t)(next - now) > 0) {
+                vTaskDelay(pdMS_TO_TICKS(next - now > 50u ? 50u : next - now));
+                continue;
+            }
+        }
+        asked = false;                           /* asked again if this read finds nothing */
+#else
         if (capture_in_flight) {
             uint32_t earliest = last_handover_tick + fpga_acq_post_edge_get();
             if ((int32_t)(earliest - now) > 0) {
@@ -4290,6 +4337,7 @@ static void fpga_warmtest_acq_task(void *pv)
             if ((int32_t)(next_poll - now) > 0)
                 vTaskDelay(pdMS_TO_TICKS(next_poll - now));
         }
+#endif
 #if FPGA_HW_EDGE_SELECT
         {   /* this task owns SPI3 here; also rewritten after any re-prime */
             uint8_t want = 0;
@@ -4315,9 +4363,9 @@ static void fpga_warmtest_acq_task(void *pv)
                 fpga_scope_write_reg(0x0A, want);
                 if (acq_hw_fmt >= 0 && ((acq_hw_fmt ^ (int16_t)want) & 5)) {
                     /* Until that fill completes the buffer is part old format.
-                     * AUTO's free-run fallback showed it once (bench,
+                     * AUTO's old free-run fallback showed it once (bench,
                      * 2026-12-18: first record after the switch, 202 of 512
-                     * pairs old). Count its budget from the switch. */
+                     * pairs old). Count AUTO's wait from the switch. */
                     last_handover_tick = last_commit_tick = xTaskGetTickCount();
                     capture_in_flight = true;
                 }
@@ -4386,6 +4434,16 @@ static void fpga_warmtest_acq_task(void *pv)
             triggered = (fpga.pc0_edges != edges_before);
         }
         edges_consumed = fpga.pc0_edges;
+        /* A complete record was handed over; `triggered` below also means a
+         * trigger made it. */
+        const bool handover = triggered;
+#if FPGA_HW_EDGE_SELECT
+        if (handover) {
+            asked_again = false;
+            free_run = (fpga.acq_hdr_ch1[2] & 0x80u) != 0;
+            if (free_run) { triggered = false; fpga.acq_forced++; }
+        }
+#endif
         /* The FPGA does not stop with us. A record it completed during a
          * hold is HELD until a read (EXP-53/54), so the first read after
          * RUN, a SINGLE re-arm or a mask resume hands over a record from
@@ -4397,7 +4455,7 @@ static void fpga_warmtest_acq_task(void *pv)
          * record proves nothing was held, and the loop goes on as usual. */
         if (held) {
             held = false;
-            if (triggered) {
+            if (handover) {
                 fpga.acq_held_dropped++;
                 last_handover_tick = last_read_tick;
                 polls_since_handover = 0;
@@ -4407,8 +4465,8 @@ static void fpga_warmtest_acq_task(void *pv)
         }
         bool first_read = !capture_in_flight;
         capture_in_flight = true;
-        if (triggered || first_read) {
-            if (triggered && !first_read && acq_holdlog_on && acq_holdlog_n < FPGA_HOLDLOG_N) {
+        if (handover || first_read) {
+            if (handover && !first_read && acq_holdlog_on && acq_holdlog_n < FPGA_HOLDLOG_N) {
                 uint32_t dt = last_read_tick - last_handover_tick;
                 uint32_t ne = fpga.pc0_edges - edges_before;
                 fpga_holdlog_ent_t *e = &acq_holdlog[acq_holdlog_n];
@@ -4434,6 +4492,11 @@ static void fpga_warmtest_acq_task(void *pv)
                 acq_gate_skips++;                /* GATE ON: never show the roll */
                 continue;
             }
+#if FPGA_HW_EDGE_SELECT
+            /* Only whole records. One asked for in AUTO can still arrive after
+             * a change to NORMAL or SINGLE: not a trigger, so not theirs. */
+            if (!handover || !auto_mode) continue;
+#else
             uint32_t since = acq_auto_live ? (last_read_tick - last_handover_tick)
                                            : (last_read_tick - last_commit_tick);
             bool budget_up = (int32_t)since >= (int32_t)fpga_acq_auto_wait_get();
@@ -4444,6 +4507,7 @@ static void fpga_warmtest_acq_task(void *pv)
             }
             /* AUTO fallback: no handover for a whole budget — show the
              * free-running buffer so a quiet or off-level input still moves. */
+#endif
         }
         /* Edge filter (2026-09-22). A strobed record whose trigger crossing
          * runs the wrong way is handled like a read that found the roll:
