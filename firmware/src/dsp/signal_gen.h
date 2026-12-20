@@ -31,6 +31,26 @@ void siggen_init(const siggen_config_t *cfg);
 /* Generate num_samples into a 16-bit DAC buffer (for preview or actual output) */
 void siggen_fill_buffer(int16_t *buffer, uint16_t num_samples, float sample_rate);
 
+/* The GEN output's timing. One cycle of the waveform is `samples` DAC codes, one
+ * every (div + 1) * (pr + 1) ticks of the 240 MHz timer. At most 1 MS/s, the
+ * DAC's rated update rate, so fast signals get fewer samples per cycle. */
+#define SIGGEN_TIMER_HZ     240000000.0
+#define SIGGEN_MAX_SPS      1000000.0
+#define SIGGEN_MAX_SAMPLES  256u
+
+typedef struct {
+    uint16_t samples;
+    uint16_t div;
+    uint16_t pr;
+} siggen_timing_t;
+
+/* Find the timing closest to freq_hz. Returns the frequency it really plays. */
+float siggen_timing(float freq_hz, siggen_timing_t *out);
+
+/* One cycle of the current waveform as DAC codes (0-4095), from phase 0. Does
+ * not touch the preview's phase, which the display task is using. */
+void siggen_fill_dac(uint16_t *codes, uint16_t samples);
+
 /* Configuration API */
 void siggen_set_frequency(float freq_hz);
 void siggen_set_waveform(siggen_waveform_t wave);

@@ -1,0 +1,58 @@
+1 kHz sine: TMR7 div 0 pr 959 -> 250000.0 updates/s
+  code 0x0D 125000 S/s
+    CH1 -0.001% j  1@935 | GEN -0.847% j 40@125 | src1 soft1 ord0
+    CH1 +0.002% j  1@595 | GEN +0.002% j  0@500 | src1 soft1 ord1
+    CH1 -0.001% j  0@425 | GEN -0.010% j  0@875 | src1 soft1 ord1
+    CH1 -0.002% j  1@510 | GEN +0.005% j  0@750 | src1 soft1 ord1
+    CH1 -0.001% j  1@85 | GEN +0.002% j  0@375 | src1 soft1 ord1
+    CH1 +0.001% j  0@935 | GEN +0.000% j  0@500 | src1 soft1 ord1
+    CH1 +0.001% j  0@935 | GEN +0.001% j  0@625 | src1 soft1 ord1
+    CH1 -0.003% j  0@425 | GEN -0.003% j  0@375 | src1 soft1 ord1
+    CH1 -0.001% j  0@510 | GEN -0.005% j  0@375 | src1 soft1 ord1
+    CH1 +0.005% j  0@850 | GEN +0.007% j  0@625 | src1 soft1 ord1
+10 kHz sine: TMR7 div 0 pr 239 -> 1000000.0 updates/s
+  code 0x0A 1.25e+06 S/s
+    CH1 -0.007% j  0@425 | GEN -0.605% j 28@125 | src1 soft1 ord0
+    CH1 -0.006% j  1@340 | GEN +0.004% j  0@500 | src1 soft1 ord1
+    CH1 -0.001% j  0@765 | GEN -0.553% j 25@125 | src1 soft1 ord0
+    CH1 -0.006% j  0@85 | GEN +0.004% j  0@250 | src1 soft1 ord1
+    CH1 -0.005% j  1@595 | GEN -0.009% j  1@125 | src1 soft1 ord0
+    CH1 -0.004% j  0@595 | GEN -0.572% j 25@125 | src1 soft1 ord0
+    CH1 -0.006% j  0@425 | GEN +0.022% j  1@250 | src1 soft1 ord1
+    CH1 -0.008% j  0@340 | GEN +0.003% j  1@250 | src1 soft1 ord1
+    CH1 -0.007% j  0@680 | GEN +0.007% j  0@875 | src1 soft1 ord1
+    CH1 -0.000% j  1@340 | GEN -0.004% j  0@125 | src1 soft1 ord1
+  code 0x0B 500000 S/s
+    CH1 +0.001% j  0@935 | GEN +0.041% j  0@768 | src1 soft1 ord1
+    CH1 -0.003% j  0@765 | GEN -0.004% j  0@128 | src1 soft1 ord0
+    CH1 +0.000% j  1@680 | GEN -0.001% j  0@768 | src1 soft1 ord1
+    CH1 +0.005% j  1@85 | GEN +0.001% j  0@128 | src1 soft1 ord1
+    CH1 -0.005% j  0@255 | GEN +0.006% j  0@64 | src1 soft1 ord1
+    CH1 -0.010% j  1@170 | GEN +0.004% j  0@128 | src1 soft1 ord1
+    CH1 +0.016% j  0@340 | GEN -0.002% j  1@512 | src1 soft1 ord1
+    CH1 -0.000% j  1@170 | GEN -0.059% j 10@64 | src1 soft1 ord0
+    CH1 -0.008% j  1@170 | GEN -0.003% j  0@960 | src1 soft1 ord1
+    CH1 +0.006% j  0@595 | GEN -0.002% j  0@384 | src1 soft1 ord1
+  code 0x09 2.5e+06 S/s
+    CH1 +0.006% j  1@255 | GEN -0.011% j  0@500 | src1 soft1 ord1
+    CH1 -0.004% j  1@170 | GEN +0.030% j  0@250 | src1 soft1 ord1
+    CH1 -0.001% j  0@850 | GEN +0.028% j  0@250 | src1 soft1 ord1
+    CH1 +0.002% j  0@255 | GEN +0.016% j  0@250 | src1 soft1 ord1
+    CH1 -0.007% j  1@595 | GEN -0.017% j  0@250 | src1 soft1 ord1
+    CH1 +0.002% j  0@595 | GEN -0.003% j  0@500 | src1 soft1 ord1
+    CH1 -0.006% j  0@595 | GEN +0.003% j  0@500 | src1 soft1 ord1
+    CH1 +0.001% j  1@595 | GEN -1.260% j 15@250 | src1 soft1 ord0
+    CH1 -0.003% j  1@935 | GEN +0.022% j  0@750 | src1 soft1 ord1
+    CH1 -0.006% j  1@425 | GEN +0.016% j  0@750 | src1 soft1 ord1
+10 kHz sine, NORMAL trigger: TMR7 div 0 pr 239 -> 1000000.0 updates/s
+  code 0x0A 1.25e+06 S/s
+    CH1 +0.001% j  1@595 | GEN +0.009% j  0@125 | src1 soft1 ord1
+    CH1 +0.011% j  1@765 | GEN -0.004% j  0@250 | src1 soft1 ord1
+    CH1 +0.008% j  1@850 | GEN +0.010% j  0@375 | src1 soft1 ord1
+    CH1 -0.008% j  1@255 | GEN -0.006% j  0@750 | src1 soft1 ord1
+    CH1 +0.006% j  0@935 | GEN -0.569% j 25@125 | src1 soft1 ord0
+    CH1 -0.002% j  1@765 | GEN +0.007% j  0@125 | src1 soft1 ord1
+    CH1 -0.002% j  1@595 | GEN +0.002% j  0@250 | src1 soft1 ord1
+    CH1 -0.010% j  1@935 | GEN +0.010% j  0@125 | src1 soft1 ord1
+    CH1 +0.002% j  0@85 | GEN +0.008% j  0@875 | src1 soft1 ord1
+    CH1 -0.004% j  1@425 | GEN +0.002% j  0@500 | src1 soft1 ord1

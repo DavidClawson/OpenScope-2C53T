@@ -1,8 +1,7 @@
 /*
  * Native host tests for the DDS signal generator engine.
  *
- * Build: gcc -o test_siggen test_siggen.c ../src/dsp/signal_gen.c -lm -I../src/dsp
- * Or from firmware/: gcc -o tests/test_siggen tests/test_siggen.c src/dsp/signal_gen.c -lm -Isrc/dsp
+ * Run: make test-siggen
  */
 
 #include <stdio.h>
@@ -96,6 +95,7 @@ static void test_square_wave(void)
         .frequency_hz = 1000.0f,
         .amplitude_vpp = 3.3f,
         .offset_v = 0.0f,
+        .duty_cycle_pct = 50,
         .output_enabled = true
     };
     siggen_init(&cfg);
@@ -232,6 +232,11 @@ static void test_waveform_cycle(void)
     w = siggen_cycle_waveform();
     ASSERT(w == SIGGEN_SAWTOOTH, "After cycling: Sawtooth");
 
+    while (w + 1 < SIGGEN_WAVEFORM_COUNT) {
+        siggen_waveform_t prev = w;
+        w = siggen_cycle_waveform();
+        ASSERT(w == prev + 1, "After cycling: the next waveform");
+    }
     w = siggen_cycle_waveform();
     ASSERT(w == SIGGEN_SINE, "After cycling: wraps back to Sine");
 }
@@ -279,6 +284,76 @@ static void test_triangle_sawtooth(void)
     ASSERT(buf[249] > 30000, "Sawtooth ends near maximum");
 }
 
+/* What the 240 MHz timer plays for a timing, worked out from the registers. */
+static double played_hz(const siggen_timing_t *t)
+{
+    return 240e6 / ((double)t->samples * (t->div + 1.0) * (t->pr + 1.0));
+}
+
+static void test_timing(void)
+{
+    printf("\n[Test 8] GEN timing\n");
+    static const float presets[] = { 1, 10, 100, 1000, 10000, 25000 };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof presets / sizeof presets[0]; i++) {
+        siggen_timing_t t;
+        float said = siggen_timing(presets[i], &t);
+        printf("  %7.0f Hz: %3u samples, div %u, pr %u -> %.6f Hz\n", (double)presets[i],
+               t.samples, t.div, t.pr, played_hz(&t));
+        if (played_hz(&t) != (double)presets[i] || said != presets[i]) bad++;
+    }
+    ASSERT(bad == 0, "Every frequency the keys offer is exact");
+
+    double worst = 0, most_sps = 0;
+    unsigned least = 999, most = 0;
+    bad = 0;
+    for (double f = 0.1; f <= 25000.0; f *= 1.0007) {
+        siggen_timing_t t;
+        double said = siggen_timing((float)f, &t), got = played_hz(&t);
+        double err = fabs(got / f - 1.0);
+        if (err > worst) worst = err;
+        if (got * t.samples > most_sps) most_sps = got * t.samples;
+        if (t.samples < least) least = t.samples;
+        if (t.samples > most) most = t.samples;
+        if (fabs(said / got - 1.0) > 1e-6) bad++;
+    }
+    printf("  0.1 Hz-25 kHz: worst error %.4f%%, %u-%u samples, up to %.0f S/s\n",
+           worst * 100, least, most, most_sps);
+    ASSERT(worst < 0.001, "Within 0.1% everywhere");
+    ASSERT(most <= SIGGEN_MAX_SAMPLES && least >= 20, "20 to 256 samples per cycle");
+    ASSERT(most_sps <= SIGGEN_MAX_SPS * 1.005, "The DAC is never driven past 1 MS/s");
+    ASSERT(bad == 0, "The returned frequency is the one the registers play");
+}
+
+static void test_dac_codes(void)
+{
+    printf("\n[Test 9] GEN codes\n");
+    siggen_config_t cfg = { .waveform = SIGGEN_SINE, .frequency_hz = 1000.0f,
+                            .amplitude_vpp = 3.3f, .duty_cycle_pct = 50 };
+    uint16_t c[256];
+    siggen_init(&cfg);
+    siggen_fill_dac(c, 240);
+    printf("  sine: %u at 0, %u at 1/4, %u at 1/2, %u at 3/4\n", c[0], c[60], c[120], c[180]);
+    ASSERT(c[0] == 2048 && c[60] >= 4090 && c[120] == 2048 && c[180] <= 5, "One full sine cycle");
+
+    int16_t preview[8];
+    siggen_fill_buffer(preview, 3, 250000.0f);      /* the preview moves its own phase */
+    uint16_t again[256];
+    siggen_fill_dac(again, 240);
+    int same = 1;
+    for (int i = 0; i < 240; i++) if (again[i] != c[i]) same = 0;
+    ASSERT(same, "Drawing the preview doesn't change the output");
+
+    cfg.waveform = SIGGEN_SQUARE; cfg.duty_cycle_pct = 20; cfg.amplitude_vpp = 1.0f;
+    siggen_init(&cfg);
+    siggen_fill_dac(c, 40);
+    int high = 0; unsigned lo = 9999, hi = 0;
+    for (int i = 0; i < 40; i++) { if (c[i] > 2048) high++; if (c[i] < lo) lo = c[i]; if (c[i] > hi) hi = c[i]; }
+    printf("  square 20%%, 1.0 V: %d of 40 high, codes %u-%u\n", high, lo, hi);
+    ASSERT(high == 8, "20% duty at 40 samples per cycle");
+    ASSERT(abs((int)(hi - lo) - 1241) <= 2, "1.0 V is 1241 codes");
+}
+
 int main(void)
 {
     printf("=== DDS Signal Generator Tests ===\n");
@@ -290,6 +365,8 @@ int main(void)
     test_low_frequency();
     test_waveform_cycle();
     test_triangle_sawtooth();
+    test_timing();
+    test_dac_codes();
 
     printf("\n=== Results: %d/%d passed ===\n",
            tests_total - tests_failed, tests_total);

@@ -31,8 +31,8 @@
 | PA1 | Unknown | -- | -- | -- | No references found | |
 | PA2 | USART2 TX | AF | AF push-pull | 50 MHz | `FPGA_BOOT_SEQUENCE.md` step 9; `usart_tx_frame_builder` | MCU to FPGA commands |
 | PA3 | USART2 RX | Input | Floating | -- | `FPGA_BOOT_SEQUENCE.md` step 9; `usart2_isr` at 0x080277B4 | FPGA to MCU responses; same signal on debug UART RX pad |
-| PA4 | Unknown | -- | -- | -- | | Possible DAC1 output |
-| PA5 | Unknown | -- | -- | -- | | Possible DAC2 output |
+| PA4 | CH1 vertical-offset ref | DAC1 | -- | -- | Analog | Set by `fpga scope center`. Not the generator, which is DAC2 on PA5 |
+| PA5 | Signal generator (GEN jack) | DAC2 | -- | -- | Analog | Clocked by TMR7, fed by DMA2 CH4. Measured on two units (#68) |
 | PA6 | CH2 vertical-offset ref (TMR13_CH1 PWM-DAC) — **CONFIRMED** (EXP-07 2026-08-17, EXP-21 2026-08-21) | AF-PP | -- | -- | master_init TMR13 init flash 0x0802B0FE; C1DT write 0x08008C3A; ripcord contract 38 | TMR13_CH1 default pin (tmr13_mux=0, stock never remaps). PWM-DAC → RC → CH2 offset injector, the CH2 analog of DAC1/PA4 (an offset, not a trigger threshold — the trigger is SPI3 reg 0x08). Centering code ≈2544 at range 5, not 2048. Armed at boot by default since 2026-09-14 (`FPGA_CH2_TRIGGER`) |
 | PA7 | Button matrix row | Input | Pull-up | -- | `peripheral_map.md`; `input_and_housekeeping` at 0x08039188 | CH2 button row pin |
 | PA8 | Button matrix row | Input | Pull-up | -- | `peripheral_map.md`; `input_and_housekeeping` | Right button row pin |
@@ -224,7 +224,7 @@ After switching, both functions compute a floating-point calibration value and w
 | Signal | Pin | Evidence |
 |--------|-----|----------|
 | DAC CH1 output | PA4 (assumed) | `siggen_configure` at 0x08001C60; DAC_CTL at 0x40007404 |
-| DAC CH2 output | PA5 (assumed) | `gpio_mux_portc_porte` writes calibration to 0x40007408 |
+| DAC CH2 output | PA5 | Signal generator, GEN jack (#68). 0x40007408 is DAC1's data register, CH1's offset on PA4 |
 
 DAC register accesses confirmed: `DAC_CTL` (0x40007404) read/written by `siggen_configure`, both MUX functions, and `FUN_080018A4`. `DAC_CH2_DATA` (0x40007408) written after every analog MUX switch.
 
@@ -630,7 +630,7 @@ This sets the SWJ_CFG field (bits [26:24] in the actual register, represented as
 
 The following MCU pins have no identified function from decompilation or hardware probing:
 
-**GPIOA:** PA0, PA1, PA4, PA5, PA6 (PA4/PA5 may be DAC outputs)
+**GPIOA:** PA0, PA1, PA4, PA5, PA6 (PA4 = DAC1, CH1 offset; PA5 = DAC2, GEN jack)
 **GPIOB:** PB1, PB2
 **GPIOC:** PC1, PC2, PC4, PC11, PC13, PC15
 **GPIOD:** PD2, PD3, PD6

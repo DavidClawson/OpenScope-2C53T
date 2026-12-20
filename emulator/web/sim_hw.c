@@ -311,7 +311,8 @@ bool settings_store_flush(uint32_t t)       { (void)t; return false; }
 
 static uint16_t dac_buf[4096];
 uint16_t *dac_output_get_buffer(void)    { return dac_buf; }
-void     dac_output_start(uint32_t rate) { (void)rate; }
+void     dac_output_pause(void)          {}
+void     dac_output_start(uint16_t n, uint16_t div, uint16_t pr) { (void)n; (void)div; (void)pr; }
 void     dac_output_stop(void)           {}
 void     scope_trigger_dac_init(void)           {}
 void     scope_trigger_dac_raw(uint16_t c)      { (void)c; }
