@@ -1,0 +1,36 @@
+version
+OpenScope 2C53T
+Build: Dec 19 2026 21:25:55, gcc 14.2.1 20241119
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+> 
+>
+Off
+  PASS DAC2 holds code 0                  control 0001003D
+  PASS CH2 is flat                        0.50 counts RMS around 106.1
+On, 1 kHz sine
+  PASS DAC2 plays from TMR7 by DMA        control 1015003D
+  PASS CH1's DAC half is unchanged        003D
+  PASS CH1's trace hasn't moved           54.9 then 54.9
+       GEN runs from 1.42 to 1.94 V above its OFF level
+Frequency
+  PASS 1000 Hz                            1000.0691 Hz, 0.48 Vpp, 8.2 cycles seen
+  PASS 10000 Hz                           9996.9478 Hz, 0.52 Vpp, 8.2 cycles seen
+  PASS 25000 Hz                           24995.8989 Hz, 0.52 Vpp, 10.2 cycles seen
+  PASS 1 Hz                               0.9988 Hz, 0.48 Vpp, 2.0 cycles seen
+  FAIL 10 Hz                              24.9938 Hz, 0.48 Vpp, 8.2 cycles seen
+  PASS 100 Hz                             99.9967 Hz, 0.48 Vpp, 8.2 cycles seen
+Waveform, changed while it plays
+  PASS sine                               RMS/pp 0.352, expected 0.354, 999.82 Hz
+  FAIL square                             RMS/pp 0.455, expected 0.500, 1000.15 Hz
+  PASS triangle                           RMS/pp 0.285, expected 0.289, 1000.31 Hz
+  FAIL sawtooth                           RMS/pp 0.315, expected 0.289, 999.15 Hz
+Amplitude
+  FAIL 3.3 Vpp                            0.48 Vpp
+  FAIL 2.0 Vpp                            0.20 Vpp
+  FAIL 1.0 Vpp                            0.16 Vpp
+  FAIL 0.5 Vpp                            0.12 Vpp
+Off again
+  PASS back at the OFF level              106.1, was 106.1
+  PASS CH1's trace hasn't moved           54.9, was 54.9
+14 of 21 passed; 2 records skipped, not in time order

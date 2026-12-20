@@ -25,7 +25,7 @@ runs come in.
 | F05 | S1 | Top-right trigger badge is fixed text per mode. "Trig'd" in NORMAL even when nothing triggered. | read | `scope_ui.c:249-260` |
 | F06 | S2 | **STOP only freezes the display.** Capture keeps running, and any button press while stopped redraws with the newest capture. | read | `fpga.c` (acq loop never reads `running`) |
 | F07 | S2 | Startup on Boot does nothing in release (always Scope), shows "Meter" by default, and erases MCU flash on every change | read | `main.c:1032-1033, 126-163` |
-| F08 | S2 | Signal generator OK does nothing and stays "OUTPUT OFF" with no explanation | read | `signal_gen.c:269-277` |
+| F08 | S2 | Signal generator OK does nothing and stays "OUTPUT OFF" with no explanation. **Fixed 2026-12-19:** the generator has its own converter (DAC2), so OK works in every image ([EXP-103](../experiments/2026-12-19-103-generator-dac2.md)) | fixed | `signal_gen.c`, `dac_output.c` |
 | F09 | S2 | SigGen info bar always says "Sine 1.000kHz 3.3Vpp"; "Offset 0.0 V" is fixed text | read | `status_bar.c:174-178`, `siggen_ui.c:126-129` |
 | F10 | S1 | Meter "Range:" label and bar-graph full scale are fixed per function, not the live range. Stats mix Ω with kΩ and V with mV. | predicted | `meter_ui.c:66-89, 1163`; `meter_data.c:312-324` |
 | F11 | S1 | Fuse tester treats the reading as mV whatever the unit (1000× low on a V reading). Detail view prints the unit twice ("mA mA"). | read | `meter_ui.c:1405-1408`, `fuse_ui.c:178-182` |

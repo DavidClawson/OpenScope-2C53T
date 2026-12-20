@@ -4778,7 +4778,8 @@ static void cfg_trace_capture(const fpga_cfg_seq_opts_t *opt, unsigned idx)
  *   PB3/PB4/PB5/PB6  SPI3 — the bus under test
  *   PA13/PA14        SWD
  *   PA2/PA3          USART2
- *   PA4/PA5          DAC analog outputs (siggen)
+ *   PA4              DAC1: CH1 offset
+ *   PA5              DAC2: signal generator (GEN jack)
  *   PB8              LCD backlight — safe, but its function is known and
  *                    pulsing it just flickers the screen
  *   PD*, PE7-PE15    EXMC/LCD bus
@@ -6300,9 +6301,7 @@ void fpga_init(void)
      * comparator loses its reference, and every capture reads flat zeros
      * until it is restored. Arm mid-scale. Touches only MCU-internal state
      * (CRM clocks, PA4 analog, DAC registers) — cannot disturb the FPGA.
-     * Ordering: main() ran dac_output_init() (siggen) before fpga_init(), so
-     * this write is not clobbered at boot; do NOT start siggen output in
-     * this build, it shares DAC1 and would drop the reference. */
+     * The signal generator is DAC2 and leaves this alone. */
     scope_trigger_dac_raw(2048);
 
 #if FPGA_CH2_TRIGGER
@@ -7065,13 +7064,6 @@ void fpga_enter_scope_mode(void)
 #endif
     if (!fpga.initialized) return;
 
-    /* Stop DAC output if signal gen was running */
-    {
-        extern void dac_output_stop(void);
-        extern bool dac_output_is_running(void);
-        if (dac_output_is_running()) dac_output_stop();
-    }
-
     fpga_stock_diag_seed_base2();
     fpga_scope_reinit();
 
@@ -7080,55 +7072,15 @@ void fpga_enter_scope_mode(void)
      * before kicking the first acquisition. */
 }
 
+/* The GEN jack is the MCU's own DAC2 (dac_output.c) and needs nothing from the
+ * FPGA or the scope's relays. Only the meter input is switched off. */
 void fpga_enter_siggen_mode(void)
 {
 #if FPGA_WARM_HANDOFF_TEST
-    /* Warm-handoff: siggen shares DAC1 with the trigger reference this build
-     * depends on; entering it would drop the reference and kill capture. */
-    return;
+    return;                     /* leave the running scope as it is */
 #endif
     if (!fpga.initialized) return;
-
-    /* Send signal generator init command sequence.
-     * Stock firmware mode init dispatcher (FUN_0800b908, case 2) sends:
-     *   0x02, 0x03, 0x04, 0x05, 0x06, 0x08
-     * Then falls through to case 9 tail: 0x14, 0x09, [0x07/0x0A]
-     *
-     * 0x02-0x06 = siggen setup (freq, wave, amplitude, offset, duty)
-     * 0x08 = shared meter configure/setup byte; not a recovered DMM range
-     *        selector or low-DCV correction source
-     * 0x14 = meter variant setup
-     * 0x09 = meter start measurement
-     * 0x07/0x0A = stock PC7 command tail, not a DMM range state */
-    /* Unobeyed: this block has always gone out 00 00 and the SoC's reaction
-     * to AA 55 frames with a 0x00 high byte has never been measured. */
-    fpga_send_cmd_unobeyed(0x00, 0x02);  /* Siggen: frequency */
-    fpga_send_cmd_unobeyed(0x00, 0x03);  /* Siggen: waveform */
-    fpga_send_cmd_unobeyed(0x00, 0x04);  /* Siggen: amplitude */
-    fpga_send_cmd_unobeyed(0x00, 0x05);  /* Siggen: offset */
-    fpga_send_cmd_unobeyed(0x00, 0x06);  /* Siggen: duty cycle */
-    fpga_send_cmd_unobeyed(0x00, 0x08);  /* Shared meter configure/setup byte */
-
-    /* Case 9 tail: meter variant + stock PC7 command tail */
-    fpga_send_cmd_unobeyed(0x00, 0x14);
-    fpga_send_cmd_unobeyed(0x00, FPGA_CMD_METER_START);
-
-    /* Stock PC7 command tail: high -> 0x07, low -> 0x0A. */
-    if (GPIOC->idt & (1U << 7)) {
-        fpga_send_cmd_unobeyed(0x00, 0x07);
-    } else {
-        fpga_send_cmd_unobeyed(0x00, FPGA_CMD_METER_NOPROBE);
-    }
-
-    /* Switch analog MUX for signal gen output.
-     * In meter mode: PC12=HIGH routes probe→meter IC, PE4/5/6 set range.
-     * For signal gen: try reversing PC12 to route DAC→BNC output.
-     * PC11 LOW (meter MUX off — not measuring). */
-    GPIOC->clr = (1U << 11);  /* PC11 LOW — meter MUX off */
-    GPIOC->clr = (1U << 12);  /* PC12 LOW — try routing DAC to BNC */
-    GPIOE->clr = (1U << 4);   /* PE4 LOW — clear range select */
-    GPIOE->clr = (1U << 5);   /* PE5 LOW */
-    GPIOE->clr = (1U << 6);   /* PE6 LOW */
+    GPIOC->clr = (1U << 11);    /* PC11 LOW: meter MUX off */
 }
 
 /*
@@ -7336,13 +7288,6 @@ void fpga_set_meter_mode(uint8_t submode)
     return;
 #endif
     if (!fpga.initialized) return;
-
-    /* Stop DAC output if signal gen was running */
-    {
-        extern void dac_output_stop(void);
-        extern bool dac_output_is_running(void);
-        if (dac_output_is_running()) dac_output_stop();
-    }
 
     fpga_apply_meter_transition(submode, false);
 }

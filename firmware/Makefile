@@ -941,6 +941,15 @@ $(BUILD_DIR)/test_fmt_float: tests/test_fmt_float.c src/ui/fmt_float.h | $(BUILD
 test-fmt-float: $(BUILD_DIR)/test_fmt_float
 	$<
 
+# Signal generator: waveforms, the GEN jack's timing and its DAC codes.
+$(BUILD_DIR)/test_siggen: tests/test_siggen.c src/dsp/signal_gen.c src/dsp/signal_gen.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -DEMULATOR_BUILD -Isrc/dsp \
+	    $< src/dsp/signal_gen.c -lm -o $@
+
+.PHONY: test-siggen
+test-siggen: $(BUILD_DIR)/test_siggen
+	$<
+
 # Signal generator screen: every line of text stays inside the panel and off
 # the other lines, for every waveform.
 $(BUILD_DIR)/test_siggen_ui: tests/test_siggen_ui.c src/ui/siggen_ui.c \

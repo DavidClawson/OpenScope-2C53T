@@ -34,11 +34,13 @@ Steps, before you flash anything else:
    The script reads the page twice and saves it only if both reads match each other and the device's own CRC32. Check that the CRC32 it prints is the one on the screen, then keep a second copy of the file somewhere else. If it says `SUSPECT` or `No backup made`, stop and open an issue before you flash anything else.
 
    The `caldump` images up to v0.6.0-rc2 have no USB. They only show the page on the screen, so flash a newer one to get a file.
-4. Re-enter upgrade mode and flash the scope image. The caldump image shows its pages in a loop and does not read the buttons. **Power** does not turn it off. To start upgrade mode from caldump:
+4. Flash the scope image. The caldump image doesn't read the buttons, so **Power** does not turn it off. To get from caldump to upgrade mode:
    1. Disconnect the USB cable.
-   2. Hold **MENU**.
-   3. Push the pinhole reset. Hold **MENU** for 2–3 seconds more.
+   2. Push the pinhole reset. On battery this turns the unit off, and the screen goes dark.
+   3. Hold **MENU** and tap **Power**. The LCD shows "Firmware upgrade". **Power** without **MENU** starts caldump again.
    4. Connect the USB cable. The unit shows a drive named `IAP`.
+
+   If that doesn't work, leave the USB cable connected, hold **MENU**, push the pinhole reset, and hold **MENU** for a few seconds more.
 
 To put your own page back later, enter ROM DFU (open case, BOOT0 + pinhole reset; see the [DFU Mode Guide](dfu_mode_guide.md)) and run:
 
