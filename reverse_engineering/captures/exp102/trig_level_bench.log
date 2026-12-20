@@ -1,0 +1,10 @@
+  PASS normal: a press moves it 16/16 of a code         [16, 16, -16]
+  PASS average: a press moves it 2/16 of a code         [2, 2, -2]
+  PASS 100 mV sine, rising: fires at the level          36 of 36 records
+  PASS ... and not at the nearest whole code            0 records
+  PASS 100 mV sine, falling: fires at the level         36 of 36 records
+  PASS ... and not at the nearest whole code            0 records
+  PASS 30 mV sine: 50%, then NORMAL                     10 records at 141.12
+  PASS ... which plain samples can't do                 0 records
+  PASS no signal: no captures 1.5 codes away
+9/9

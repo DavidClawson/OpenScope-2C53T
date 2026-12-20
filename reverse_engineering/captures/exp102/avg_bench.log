@@ -1,0 +1,31 @@
+version
+OpenScope 2C53T
+Build: Dec 19 2026 17:42:00, gcc 14.2.1 20241119
+FPGA payload: openscope-scope (ALT — not the stock scope design)
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+>
+>
+  PASS mode peak                                      >
+  PASS mode average                                   >
+  PASS mode normal                                    >
+  PASS mode average                                   >
+  PASS quiet input at 0x0D                            7.81 mV plain, 1.19 mV averaged (7x lower)
+  PASS quiet input at 0x0E                            8.21 mV plain, 0.91 mV averaged (9x lower)
+  PASS quiet input at 0x0F                            7.62 mV plain, 0.71 mV averaged (11x lower)
+  PASS quiet input at 0x10                            8.22 mV plain, 0.65 mV averaged (13x lower)
+  PASS quiet input at 0x11                            7.65 mV plain, 0.50 mV averaged (15x lower)
+  PASS quiet input at 0x12                            7.76 mV plain, 0.50 mV averaged (16x lower)
+  PASS 2 V sine at 0x0D                               702.4 mV plain, 702.0 mV averaged
+  PASS 2 V sine at 0x10                               702.2 mV plain, 702.4 mV averaged
+  PASS 2 V sine at 0x12                               712.1 mV plain, 711.9 mV averaged
+  PASS 100 mV sine, 5 counts high                     36.0 mV averaged, want 35.4
+  PASS 100 mV sine, one count high, 6 positions       34.1 mV averaged (27 to 46), want 35.4
+  PASS ... where the plain mode is further off        50.4 mV plain (43 to 65)
+  PASS 100195 Hz sampled at 12.5 kS/s                 730 mV plain (an alias), 18 mV averaged
+  PASS 100 mV triggers steadily at 3 levels           26 rec/0.8 smp  26 rec/1.3 smp  27 rec/1.3 smp
+  PASS ... which the plain mode cannot                0 rec/-  0 rec/-  25 rec/8.6 smp
+  PASS ... and on the falling edge
+  PASS ... with the trigger off the screen            off by -0.5 samples
+  PASS back to normal
+22/22

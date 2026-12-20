@@ -1,0 +1,36 @@
+version
+OpenScope 2C53T
+Build: Dec 19 2026 17:42:00, gcc 14.2.1 20241119
+FPGA payload: openscope-scope (ALT — not the stock scope design)
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+>
+>
+JDS ch1 offset 0.00   normal: CH1 mean 111.08 sd 0.821 | CH2 mean 128.30 sd 0.743  average: CH1 mean 111.15 sd 0.757 | CH2 mean 128.41 sd 0.562
+JDS ch1 offset 0.04   normal: CH1 mean 111.12 sd 0.811 | CH2 mean 128.79 sd 0.666  average: CH1 mean 111.08 sd 0.768 | CH2 mean 128.68 sd 0.467
+JDS ch1 offset 0.08   normal: CH1 mean 111.16 sd 0.783 | CH2 mean 129.32 sd 0.620  average: CH1 mean 111.21 sd 0.731 | CH2 mean 129.37 sd 0.482
+JDS ch1 offset 0.12   normal: CH1 mean 111.19 sd 0.794 | CH2 mean 129.75 sd 0.615  average: CH1 mean 111.29 sd 0.676 | CH2 mean 129.65 sd 0.478
+JDS ch1 offset 0.16   normal: CH1 mean 111.18 sd 0.794 | CH2 mean 130.30 sd 0.608  average: CH1 mean 111.21 sd 0.744 | CH2 mean 130.39 sd 0.488
+JDS ch1 offset 0.20   normal: CH1 mean 111.16 sd 0.814 | CH2 mean 130.74 sd 0.579  average: CH1 mean 111.16 sd 0.767 | CH2 mean 130.66 sd 0.475
+JDS ch2 offset 0.00   normal: CH1 mean 111.13 sd 0.801 | CH2 mean 128.31 sd 0.745  average: CH1 mean 111.12 sd 0.777 | CH2 mean 128.39 sd 0.568
+JDS ch2 offset 0.04   normal: CH1 mean 111.15 sd 0.803 | CH2 mean 128.29 sd 0.736  average: CH1 mean 111.18 sd 0.759 | CH2 mean 128.43 sd 0.540
+JDS ch2 offset 0.08   normal: CH1 mean 111.09 sd 0.807 | CH2 mean 128.24 sd 0.755  average: CH1 mean 111.10 sd 0.776 | CH2 mean 128.31 sd 0.643
+JDS ch2 offset 0.12   normal: CH1 mean 111.11 sd 0.799 | CH2 mean 128.26 sd 0.735  average: CH1 mean 111.12 sd 0.769 | CH2 mean 128.42 sd 0.525
+JDS ch2 offset 0.16   normal: CH1 mean 111.14 sd 0.806 | CH2 mean 128.30 sd 0.729  average: CH1 mean 111.16 sd 0.756 | CH2 mean 128.41 sd 0.540
+JDS ch2 offset 0.20   normal: CH1 mean 111.11 sd 0.812 | CH2 mean 128.32 sd 0.734  average: CH1 mean 111.16 sd 0.742 | CH2 mean 128.39 sd 0.543
+measure 1 fpga scope measure 1
+badge sources: rng1=7 k1_uV=78550  rng2=7 k2_uV=78150  tb=0x10 inforce=0x10 fs=12500  probe1=x1 probe2=x1
+M  0 pp1=2 ppr1=2 Vpp1_uV=138997 Vrms1_uV=44614 duty1_pm=0 per1_smp100=- f1_mHz=49496 rise1_smp100=- fall1_smp100=- pp2=2 Vpp2_uV=128520 clip1=0 clip2=0 peak=0 avg=1
+>
+>
+measure 2 fpga scope measure 2
+badge sources: rng1=7 k1_uV=78550  rng2=7 k2_uV=78150  tb=0x10 inforce=0x10 fs=12500  probe1=x1 probe2=x1
+M  0 pp1=2 ppr1=2 Vpp1_uV=139917 Vrms1_uV=45282 duty1_pm=0 per1_smp100=- f1_mHz=49609 rise1_smp100=- fall1_smp100=- pp2=2 Vpp2_uV=125467 clip1=0 clip2=0 peak=0 avg=1
+M  1 pp1=2 ppr1=2 Vpp1_uV=142986 Vrms1_uV=45063 duty1_pm=0 per1_smp100=- f1_mHz=49821 rise1_smp100=- fall1_smp100=- pp2=1 Vpp2_uV=123025 clip1=0 clip2=0 peak=0 avg=1
+>
+>
+rate 0D: 23.88 records/s
+rate 0D: 23.88 records/s
+rate 0D: 23.78 records/s
+rate 0C: 26.37 records/s
+rate 0E: 18.41 records/s
