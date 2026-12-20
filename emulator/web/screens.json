@@ -1,5 +1,6 @@
 [
   {"id": "scope",        "group": "Scope",     "name": "Time view",          "keys": ""},
+  {"id": "stopped",      "group": "Scope",     "name": "Stopped",            "keys": "ok"},
   {"id": "arrows",       "group": "Scope",     "name": "Arrows move the trigger", "keys": "move"},
   {"id": "trigger",      "group": "Scope",     "name": "Trigger menu",       "keys": "trigger"},
   {"id": "measure",      "group": "Scope",     "name": "Measure menu",       "keys": "select"},
