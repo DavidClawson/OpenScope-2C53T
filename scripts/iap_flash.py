@@ -310,7 +310,7 @@ def print_device_status(d):
     if mode == "running":
         warn("Device is running normally (CDC), not in upgrade mode.")
         info("To start upgrade mode: disconnect USB. Hold MENU and tap Power. Connect USB.")
-        info("Or: hold MENU and push the pinhole reset.")
+        info("Or: with USB connected, hold MENU and push the pinhole reset.")
     elif mode == "romdfu":
         warn("Device is in ROM DFU mode (BOOT0+reset).")
         info("That's a different channel — use dfu-util / the first-time-setup path, not this tool.")
@@ -597,6 +597,32 @@ def _write_image_macos(dev, path):
             except OSError:
                 pass
 
+# What _write_image_linux says when the drive left before it had the whole image.
+LOST_WRITE = "the IAP drive went away before the whole image was written"
+
+def _flush_linux(fd, dev):
+    """True if everything written to the disk reached it. mcopy only fills the
+    page cache; a write that fails later shows up in fsync, not in mcopy's exit
+    code. `fd` was opened before the write: the disk may have no node by now."""
+    if fd is None:                       # not readable without root
+        return _run(["sudo", "sync", dev]).returncode == 0
+    try:
+        os.fsync(fd)
+        return True
+    except OSError:
+        return False
+
+def _wait_marker_linux(timeout_s=20):
+    """SUCCESS.TXT or READY.TXT from the drive once it is back, or ''."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        dev = find_iap_disk_linux()
+        marker = read_marker(dev) if dev else ""
+        if marker:
+            return marker
+        time.sleep(0.3)
+    return ""
+
 def _write_image_linux(dev, path):
     d = _mtools_with_fallback(["mdir", "-i", dev, "::/"], dev)
     label = mdir_volume_label(d.stdout)
@@ -605,10 +631,20 @@ def _write_image_linux(dev, path):
                        f"{label or 'missing'}, not {IAP_VOLUME_LABEL} "
                        "(not the 2C53T upgrade-mode drive) "
                        + (d.stderr or "").strip())
-    m = _mtools_with_fallback(["mcopy", "-o", "-i", dev, str(path), f"::/{path.name}"], dev)
-    if m.returncode != 0:
-        return (False, (m.stderr or m.stdout or "").strip())
-    subprocess.run(["sync"])
+    try:
+        fd = os.open(dev, os.O_RDONLY)
+    except OSError:
+        fd = None
+    try:
+        m = _mtools_with_fallback(["mcopy", "-o", "-i", dev, str(path), f"::/{path.name}"], dev)
+        if m.returncode != 0:
+            why = (m.stderr or m.stdout or "").strip()
+            return (False, why if Path(dev).exists() else LOST_WRITE)
+        if not _flush_linux(fd, dev):
+            return (False, LOST_WRITE)
+    finally:
+        if fd is not None:
+            os.close(fd)
     pre = [] if os.geteuid() == 0 else ["sudo"]
     subprocess.run(pre + ["blockdev", "--flushbufs", dev], capture_output=True)
     subprocess.run(["sync"])
@@ -665,6 +701,19 @@ def flash_image(dev, image):
         t = threading.Thread(target=_do_write); t.start(); t.join()
         wok, wmsg = result.get("r", (False, "no result"))
         bar.finish(success=wok)
+    if not wok and wmsg == LOST_WRITE:
+        # The bootloader may have had it all and rebooted. Only it can say so.
+        marker = _wait_marker_linux()
+        if marker == MARKER_SUCCESS:
+            hdr("Done")
+            ok("Firmware flashed — the bootloader wrote SUCCESS.TXT.")
+            return True
+        err(f"NOT flashed: {LOST_WRITE}.")
+        info("The scope may hold half an image, so it may not start. Upgrade mode still works.")
+        info("Check the USB cable. " + (
+            "The scope is still in upgrade mode: run this again." if marker == MARKER_READY
+            else "Start upgrade mode again, then run this again."))
+        return False
     if not wok:
         err("write failed:")
         info(wmsg)
@@ -720,7 +769,7 @@ GUIDE = f"""{C.BOLD}FNIRSI 2C53T — flashing over the stock IAP (upgrade-mode) 
      to confirm and reboot.
 
 {C.CYAN}3. Recovery — you can always get back to stock{C.RESET}
-   • Re-enter upgrade mode (MENU + tap pinhole reset) and flash a stock image:
+   • Re-enter upgrade mode (step 1) and flash a stock image:
      {C.DIM}archive/2C53T Firmware V1.2.0/APP_2C53T_V1.2.0_251015.bin{C.RESET}
    • A bad/garbled flash is never a brick — just reflash.
 

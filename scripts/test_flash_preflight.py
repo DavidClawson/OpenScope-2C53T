@@ -704,6 +704,78 @@ class IapFlashTests(unittest.TestCase):
         self.assertIn("not IAP", msg)
         self.assertEqual(calls, ["mdir"])
 
+    def linux_write(self, *, fsync=None, opens=True, sync_rc=0, mcopy_rc=0):
+        """_write_image_linux on a made-up disk. Returns (result, what it did in order)."""
+        did = []
+
+        def mtools(args, dev):
+            did.append(args[0])
+            return types.SimpleNamespace(
+                returncode=mcopy_rc if args[0] == "mcopy" else 0, stderr="Input/output error",
+                stdout=" Volume in drive : is IAP\n")
+
+        def fake_open(dev, flags):
+            did.append("open")
+            if not opens:
+                raise PermissionError(13, "Permission denied")
+            return 99
+
+        def fake_fsync(fd):
+            did.append("fsync")
+            if fsync:
+                raise fsync
+
+        def run(cmd, **kw):
+            did.append(" ".join(cmd))
+            return types.SimpleNamespace(returncode=sync_rc, stdout="", stderr="")
+
+        with mock.patch.object(iap_flash, "_mtools_with_fallback", mtools), \
+             mock.patch.object(iap_flash.os, "open", fake_open), \
+             mock.patch.object(iap_flash.os, "close", lambda fd: did.append("close")), \
+             mock.patch.object(iap_flash.os, "fsync", fake_fsync), \
+             mock.patch.object(iap_flash.subprocess, "run", run):
+            return iap_flash._write_image_linux("/dev/no-such-disk", Path("APP_test.bin")), did
+
+    def test_iap_linux_clean_write_is_flushed_through_a_disk_opened_before_it(self) -> None:
+        (ok, _), did = self.linux_write()
+        self.assertTrue(ok)
+        self.assertEqual(did[:5], ["mdir", "open", "mcopy", "fsync", "close"])
+
+    def test_iap_linux_disk_lost_after_mcopy_returned_is_not_success(self) -> None:
+        """2026-12-19: mcopy exited 0, the writes failed, "Firmware flashed" (EXP-103)."""
+        (ok, msg), did = self.linux_write(fsync=OSError(5, "Input/output error"))
+        self.assertEqual((ok, msg), (False, iap_flash.LOST_WRITE))
+        self.assertIn("close", did)
+
+    def test_iap_linux_disk_lost_during_mcopy_is_not_success(self) -> None:
+        (ok, msg), _ = self.linux_write(mcopy_rc=1)
+        self.assertEqual((ok, msg), (False, iap_flash.LOST_WRITE))
+
+    def test_iap_linux_disk_that_needs_root_is_flushed_with_sudo(self) -> None:
+        for rc in (0, 1):
+            (ok, _), did = self.linux_write(opens=False, sync_rc=rc)
+            self.assertEqual(ok, rc == 0)
+            self.assertIn("sudo sync /dev/no-such-disk", did)
+
+    def test_iap_linux_lost_write_believes_only_the_bootloader(self) -> None:
+        for marker, flashed, says in ((iap_flash.MARKER_SUCCESS, True, "SUCCESS.TXT"),
+                                      (iap_flash.MARKER_READY, False, "run this again"),
+                                      ("", False, "Start upgrade mode again")):
+            out = io.StringIO()
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "APP_test.bin"
+                path.write_bytes(bytes(4096))
+                with mock.patch.object(iap_flash, "MACOS", False), \
+                     mock.patch.object(iap_flash, "unmount", lambda dev: None), \
+                     mock.patch.object(iap_flash, "_write_image",
+                                       lambda dev, p: (False, iap_flash.LOST_WRITE)), \
+                     mock.patch.object(iap_flash, "_wait_marker_linux", lambda: marker), \
+                     mock.patch("builtins.input", lambda prompt="": "y"), redirect_stdout(out):
+                    result = iap_flash.flash_image("/dev/no-such-disk", {"path": path})
+            self.assertEqual(result, flashed, marker)
+            self.assertIn(says, out.getvalue())
+            self.assertEqual("Firmware flashed" in out.getvalue(), flashed)
+
     def test_iap_slot_capacity_is_740_kb_and_stock_fits(self) -> None:
         self.assertEqual(iap_flash.APP_SLOT_MAX, 757760)
         self.assertEqual(iap_flash.image_size_error(751232), "")      # stock V1.2.0
