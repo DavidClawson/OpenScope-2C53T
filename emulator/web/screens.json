@@ -17,6 +17,8 @@
   {"id": "meter-fuse",   "group": "Meter",     "name": "Fuse view",          "keys": "menu prm prm prm prm"},
   {"id": "meter-ohms",   "group": "Meter",     "name": "Resistance",         "keys": "menu move move move move move move"},
   {"id": "siggen",       "group": "Generator", "name": "Signal generator",   "keys": "menu menu"},
+  {"id": "scope-gen",    "group": "Generator", "name": "Scope, generator on", "keys": "menu menu ok menu menu"},
+  {"id": "meter-gen",    "group": "Generator", "name": "Meter, generator on", "keys": "menu menu ok menu menu menu"},
   {"id": "settings",     "group": "Settings",  "name": "Settings",           "keys": "menu menu menu"},
   {"id": "settings-osc", "group": "Settings",  "name": "Oscilloscope",       "keys": "menu menu menu ok"}
 ]
