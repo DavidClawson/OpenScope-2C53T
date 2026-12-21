@@ -133,6 +133,8 @@ teach spread. Tighten with `mask tol`.
 1. ~~**Button UI.**~~ Decided 2026-10-03: AUTO, which did nothing in the time
    view, is the mask key. MOVE gets a fourth stage while a mask exists. SAVE is
    left alone for real screenshots. Revisit if an autoset feature wants AUTO.
+   **Revisited 2026-12-21:** Autoset wants it (#68). The mask is Measure -> Mask
+   (softkey UI, 2026-12-15), and AUTO no longer touches it.
 2. ~~**Drawing the bounds.**~~ Done: `autofit_prep()` takes the band's channel
    and spans the mask extent, so trace, compositor and trigger marker share one
    scale.
