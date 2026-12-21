@@ -24,6 +24,7 @@
 #include "fpga.h"
 #include "acq_gate.h"
 #include "acq_force.h"
+#include "acq_seek.h"
 #include "avg_sample.h"
 #include "fpga_cal_table.h"
 #include "fpga_meter_plan.h"
@@ -3578,6 +3579,11 @@ static volatile bool       acq_holdlog_on;
 static volatile bool       acq_auto_live = true;
 void fpga_acq_auto_live_set(bool on) { acq_auto_live = on; }
 bool fpga_acq_auto_live_get(void)    { return acq_auto_live; }
+/* AUTO without a trigger on stock's design shows whole records (acq_seek.h).
+ * Off: the memory as it is read, as before 2026-12-19. */
+static volatile bool       acq_seek_on = true;
+void fpga_acq_seek_set(bool on) { acq_seek_on = on; }
+bool fpga_acq_seek_get(void)    { return acq_seek_on; }
 bool fpga_holdlog_start(void)
 {
     if (!acq_holdlog)
@@ -3844,6 +3850,15 @@ void fpga_acq_unrotate_offset_set(int16_t n)  { acq_unrotate_offset = n; }
 int16_t fpga_acq_unrotate_offset_get(void)    { return acq_unrotate_offset; }
 
 #if FPGA_WARM_HANDOFF_TEST
+static void fpga_acq_rotate(volatile uint8_t *buf, uint32_t k)
+{
+    static uint8_t tmp[FPGA_ADC_BUF_SIZE];
+    uint8_t *b = (uint8_t *)buf;
+    memcpy(tmp, b + k, FPGA_ADC_BUF_SIZE - k);
+    memcpy(tmp + (FPGA_ADC_BUF_SIZE - k), b, k);
+    memcpy(b, tmp, FPGA_ADC_BUF_SIZE);
+}
+
 /* Un-rotate a strobed record into time order (dev plan 2.3, 2026-09-22).
  *
  * The committed record is one continuous 1024-sample segment rotated so its
@@ -3859,14 +3874,13 @@ int16_t fpga_acq_unrotate_offset_get(void)    { return acq_unrotate_offset; }
  * Not applied when no seam stands out: for an integer number of periods the
  * wrap is already continuous; for a fast signal the pointer is not
  * recoverable and the record is left as read (and the soft trigger still
- * aligns the display). Free-run reads (not strobed) are left alone: the
- * rolling buffer has no trigger at 512 to put anywhere.
+ * aligns the display). Not for reads that found no record (not strobed):
+ * see fpga_acq_sort_roll().
  *
  * Returns the rotation applied (0..1023), or -1 when none was. */
-static int32_t fpga_acq_unrotate_staging(bool triggered)
+static int32_t fpga_acq_unrotate_staging(bool handover)
 {
-    static uint8_t tmp[FPGA_ADC_BUF_SIZE];
-    if (!triggered) return -1;
+    if (!handover) return -1;
     if (acq_hw_ordered()) return 0;              /* M67: arrived in time order */
     if (fpga_acq_peak_active()) return -1;       /* min/max pairs: no seam to find */
     volatile uint8_t *bufs[2] = { acq_write_ch1(), acq_write_ch2() };
@@ -3878,14 +3892,23 @@ static int32_t fpga_acq_unrotate_staging(bool triggered)
         return -1;
     if (!acq_unrotate) return (int32_t)k;        /* reported (status), not applied */
     if (k == 0) return 0;
-    for (int c = 0; c < 2; c++) {
-        uint8_t *b = (uint8_t *)bufs[c];
-        memcpy(tmp, b + k, FPGA_ADC_BUF_SIZE - k);
-        memcpy(tmp + (FPGA_ADC_BUF_SIZE - k), b, k);
-        memcpy(b, tmp, FPGA_ADC_BUF_SIZE);
-    }
+    for (int c = 0; c < 2; c++)
+        fpga_acq_rotate(bufs[c], k);
     return (int32_t)k;
 }
+
+#if !FPGA_HW_EDGE_SELECT
+/* The memory itself at 5 kS/s and below (acq_seek.h). CH2 is read after CH1,
+ * so the pointer has moved on 1 to 3 samples: each channel by its own seam. */
+static void fpga_acq_sort_roll(void)
+{
+    volatile uint8_t *bufs[2] = { acq_write_ch1(), acq_write_ch2() };
+    uint32_t k;
+    for (int c = 0; acq_unrotate && c < 2; c++)
+        if (trig_edge_find_seam_any(bufs[c], &k) && k != 0)
+            fpga_acq_rotate(bufs[c], k);
+}
+#endif
 #endif
 void fpga_acq_read_br_set(uint8_t br)     { acq_read_br = br; }
 uint8_t fpga_acq_read_br_get(void)      { return acq_read_br; }
@@ -4135,6 +4158,15 @@ static void fpga_read_fractions(uint8_t opcode, int8_t *out)
 }
 #endif
 
+#if !FPGA_HW_EDGE_SELECT
+/* The user's level and source, as they are in force for everyone else. */
+static void fpga_acq_user_level_write(void)
+{
+    fpga_scope_write_reg(0x06, acq_trig_src);
+    fpga_scope_write_reg(0x08, (uint8_t)(acq_trig_q4 >> 4));
+}
+#endif
+
 static void fpga_warmtest_acq_task(void *pv)
 {
     (void)pv;
@@ -4168,6 +4200,16 @@ static void fpga_warmtest_acq_task(void *pv)
     uint32_t asked_ready = 0;          /* and when that record should be whole */
     bool asked_again = false;          /* asked since the last handover */
     bool free_run = false;             /* the last handover had no trigger */
+#else
+    /* acq_seek.h. While `seek` the FPGA has AUTO's level, not the user's. */
+    bool seek = false;
+    uint32_t seek_tick = 0;
+    bool free_run = false;             /* the last handovers came from aiming */
+    uint8_t aimed_in_row = 0;
+    bool seek_failed = false;          /* and nothing crossed it: show the memory until */
+    uint32_t seek_retry = 0;
+    bool seek_stale = false;           /* aiming was cut short: its record may still come until */
+    uint32_t stale_until = 0;
 #endif
     for (;;) {
         if (!fpga.initialized || fpga.bus_released) {
@@ -4245,6 +4287,22 @@ static void fpga_warmtest_acq_task(void *pv)
             single_discard = true;
         }
         acq_single_done_pub = single_done;
+#if !FPGA_HW_EDGE_SELECT
+        {   /* This task owns SPI3 here. Only AUTO may hold a level of its own. */
+            const float fs = scope_timebase_sample_rate(acq_rate_idx);
+            const uint32_t t = xTaskGetTickCount();
+            if (seek && (!auto_mode || !acq_seek_on || acq_reprime_req || (ss_acq != NULL && !ss_acq->running))) {
+                fpga_acq_user_level_write();
+                seek = false;
+                seek_stale = true;
+                stale_until = t + acq_seek_stale_ms(fs);
+            }
+            if (!auto_mode || acq_reprime_req) {
+                free_run = seek_failed = false;
+                aimed_in_row = 0;
+            }
+        }
+#endif
         if (acq_reprime_req) {                 /* a register write dropped the capture */
             acq_reprime_req = false;
             capture_in_flight = false;
@@ -4325,17 +4383,18 @@ static void fpga_warmtest_acq_task(void *pv)
         }
         asked = false;                           /* asked again if this read finds nothing */
 #else
+        /* 50 ms at most per go round the loop, so a pause is seen. Until
+         * 2026-12-20 this slept a whole fill at once: 2.1 s at 500 S/s, twice
+         * what fpga_acq_pause() waits, and a level, source or timebase key in
+         * that time was refused. */
         if (capture_in_flight) {
-            uint32_t earliest = last_handover_tick + fpga_acq_post_edge_get();
-            if ((int32_t)(earliest - now) > 0) {
-                uint32_t d = earliest - now;
-                if (d > 5000u) d = 5000u;
-                vTaskDelay(pdMS_TO_TICKS(d));
-                now = xTaskGetTickCount();
+            uint32_t next = last_read_tick + acq_poll_gap_ms;
+            const uint32_t earliest = last_handover_tick + fpga_acq_post_edge_get();
+            if ((int32_t)(earliest - next) > 0) next = earliest;
+            if ((int32_t)(next - now) > 0) {
+                vTaskDelay(pdMS_TO_TICKS(next - now > 50u ? 50u : next - now));
+                continue;
             }
-            uint32_t next_poll = last_read_tick + acq_poll_gap_ms;
-            if ((int32_t)(next_poll - now) > 0)
-                vTaskDelay(pdMS_TO_TICKS(next_poll - now));
         }
 #endif
 #if FPGA_HW_EDGE_SELECT
@@ -4443,6 +4502,27 @@ static void fpga_warmtest_acq_task(void *pv)
             free_run = (fpga.acq_hdr_ch1[2] & 0x80u) != 0;
             if (free_run) { triggered = false; fpga.acq_forced++; }
         }
+#else
+        if (handover) {
+            aimed_in_row = seek ? (uint8_t)(aimed_in_row < 255u ? aimed_in_row + 1u : 255u) : 0u;
+            free_run = acq_seek_free_run(aimed_in_row);
+            if (seek) {                          /* whole, but not the user's trigger */
+                seek = false;
+                triggered = false;
+                fpga.acq_forced++;
+                fpga_acq_user_level_write();     /* the FPGA pauses now: it listens next */
+            }
+        }
+        const bool stale = seek_stale && (int32_t)(last_read_tick - stale_until) < 0;
+        if (handover || !stale) seek_stale = false;
+        if (handover && stale) {                 /* made at a level no longer in force */
+            fpga.acq_held_dropped++;
+            held = false;
+            last_handover_tick = last_read_tick;
+            polls_since_handover = 0;
+            capture_in_flight = true;
+            continue;
+        }
 #endif
         /* The FPGA does not stop with us. A record it completed during a
          * hold is HELD until a read (EXP-53/54), so the first read after
@@ -4497,16 +4577,43 @@ static void fpga_warmtest_acq_task(void *pv)
              * a change to NORMAL or SINGLE: not a trigger, so not theirs. */
             if (!handover || !auto_mode) continue;
 #else
+            const float fs = scope_timebase_sample_rate(acq_rate_idx);
+            if (auto_mode && acq_seek_on && !handover && !acq_roll_sorts(fs)) {
+                /* 0 = flat, or off: nothing to see a jump in. */
+                const uint8_t code1 = (ss_acq == NULL || ss_acq->ch1.enabled) ? acq_seek_code(w1) : 0;
+                const uint8_t code2 = (ss_acq == NULL || ss_acq->ch2.enabled) ? acq_seek_code(w2) : 0;
+                const bool other = (acq_trig_src ? code2 : code1) == 0;
+                const uint8_t src = other ? (uint8_t)!acq_trig_src : acq_trig_src;
+                const uint8_t code = src ? code2 : code1;
+                if (seek_failed && (int32_t)(last_read_tick - seek_retry) >= 0) seek_failed = false;
+                if (seek) {
+                    if (last_read_tick - seek_tick < acq_seek_limit_ms(fs)) continue;
+                    fpga_acq_user_level_write();
+                    seek = false;
+                    seek_failed = true;          /* the memory is all there is to show */
+                    seek_retry = last_read_tick + ACQ_SEEK_RETRY_MS;
+                    seek_stale = true;
+                    stale_until = last_read_tick + acq_seek_stale_ms(fs);
+                } else if (code != 0 && !seek_failed) {
+                    if (last_read_tick - last_handover_tick >= acq_seek_wait_ms(fs, free_run)) {
+                        if (src != acq_trig_src) fpga_scope_write_reg(0x06, src);
+                        fpga_scope_write_reg(0x08, code);
+                        seek = true;
+                        seek_tick = last_read_tick;
+                    }
+                    continue;                    /* keep the last whole record */
+                }
+            }
             uint32_t since = acq_auto_live ? (last_read_tick - last_handover_tick)
                                            : (last_read_tick - last_commit_tick);
             bool budget_up = (int32_t)since >= (int32_t)fpga_acq_auto_wait_get();
-            if (!(auto_mode && (budget_up || first_read))) {
+            if (!(auto_mode && (handover || budget_up || first_read))) {
                 /* NORMAL/SINGLE (or AUTO inside its budget): the rolling
                  * buffer is not a record. Hold the last trace, poll again. */
                 continue;
             }
-            /* AUTO fallback: no handover for a whole budget — show the
-             * free-running buffer so a quiet or off-level input still moves. */
+            /* AUTO fallback: a record made by aiming, or the memory itself (a
+             * flat or very slow input, 5 kS/s and below) so it still moves. */
 #endif
         }
         /* Edge filter (2026-09-22). A strobed record whose trigger crossing
@@ -4579,8 +4686,15 @@ static void fpga_warmtest_acq_task(void *pv)
          * which "varies" and would pass. If spi3_hw_timeouts moved during the
          * two reads, at least one byte is fabricated: reject. */
         if (live && fpga.spi3_hw_timeouts == hw_to_before) {
-            fpga.acq_last_rot = fpga_acq_unrotate_staging(triggered);   /* dev plan 2.3: seam-based */
-            acq_stage_ordered = acq_unrotate && fpga.acq_last_rot >= 0;
+            /* Dev plan 2.3: seam-based. Every record handed over is whole, so
+             * sort it, also one with no trigger at 512 to line up on: of the
+             * other edge (shown in AUTO) or made by aiming. */
+            fpga.acq_last_rot = fpga_acq_unrotate_staging(handover);
+            acq_stage_ordered = triggered && acq_unrotate && fpga.acq_last_rot >= 0;
+#if !FPGA_HW_EDGE_SELECT
+            if (!handover && acq_seek_on && acq_roll_sorts(scope_timebase_sample_rate(acq_rate_idx)))
+                fpga_acq_sort_roll();
+#endif
             acq_stage_peak = fpga_acq_peak_active();
             acq_stage_trig_idx = acq_hw_pos < 0 ? 512 : 1024 - acq_hw_pos;
             fpga_acq_frames_commit();

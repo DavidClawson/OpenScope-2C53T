@@ -2813,6 +2813,16 @@ static void cmd_fpga_autolive(const char *args)
     usb_debug_printf("acq AUTO live %s\r\n", fpga_acq_auto_live_get() ? "ON (every roll read once untriggered)" : "OFF (one roll read per budget)");
 }
 
+/* `fpga autoseek [on|off]` -- acq_seek.h: whole records in AUTO without a
+ * trigger, on stock's design. */
+static void cmd_fpga_autoseek(const char *args)
+{
+    while (*args == ' ') args++;
+    if (strncmp(args, "on", 2) == 0) fpga_acq_seek_set(true);
+    else if (strncmp(args, "off", 3) == 0) fpga_acq_seek_set(false);
+    usb_debug_printf("acq AUTO seek %s\r\n", fpga_acq_seek_get() ? "ON (whole records without a trigger)" : "OFF (the memory as read)");
+}
+
 /* `fpga holdlog [on|off]` -- EXP-72: per-handover interval log, recorded by
  * the acq task (no shell traffic in the window). No argument dumps it. */
 static void cmd_fpga_holdlog(const char *args)
@@ -8642,6 +8652,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga pollgap [ms]               Poll cadence after the poll start (EXP-54; default 30)\r\n"),
     CMD_A("fpga autolive", cmd_fpga_autolive, 0,
           "fpga autolive [on|off]          AUTO: show every untriggered read (EXP-72)\r\n"),
+    CMD_A("fpga autoseek", cmd_fpga_autoseek, 0,
+          "fpga autoseek [on|off]          AUTO: whole records without a trigger\r\n"),
     CMD_A("fpga holdlog", cmd_fpga_holdlog, 0,
           "fpga holdlog [on|off]           Per-handover interval log (EXP-72); no arg = dump\r\n"),
     CMD_A("fpga holdread", cmd_fpga_holdread, 0,

@@ -1,0 +1,46 @@
+spi3 opread 0E 8
+op 0E: s=80 00 00 nff=8/8 min=0 max=0 mean=0 span=0 first16: 00 00 00 00 00 00 00 00
+> 
+>
+version
+OpenScope 2C53T
+Build: Dec 19 2026 22:38:34, gcc 14.2.1 20241119
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+> 
+>
+CH1: 18 to 92 counts
+CH2: 67 to 143 counts
+trigger level -30 on the signal, 90 off it
+code       rate | NORMAL, on the level | AUTO, on the level        | AUTO, off the level
+00    125000 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 58 tr | breaks  5.1 in 100%, torn 100%, up to  9 pieces,    0 wild samples
+04    125000 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 57 tr | breaks  6.0 in 100%, torn 100%, up to 11 pieces,    0 wild samples
+05     50000 kS/s | breaks  0.0, torn   0% | breaks  0.2, torn   0%, 58 tr | breaks  9.2 in 100%, torn 100%, up to 12 pieces,    0 wild samples
+06     25000 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 59 tr | breaks  9.8 in 100%, torn 100%, up to 11 pieces,    0 wild samples
+07     12500 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 57 tr | breaks  4.8 in 100%, torn 100%, up to  6 pieces,    0 wild samples
+08      5000 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 58 tr | breaks  1.2 in 100%, torn  41%, up to  3 pieces,    0 wild samples
+09      2500 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 58 tr | breaks  0.2 in  25%, torn   0%, up to  1 pieces,    0 wild samples
+0A      1250 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 56 tr | breaks  0.3 in  33%, torn   0%, up to  1 pieces,    0 wild samples
+0B       500 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 58 tr | breaks  0.7 in  66%, torn   0%, up to  1 pieces,    0 wild samples
+0C       250 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 57 tr | breaks  0.8 in  75%, torn   0%, up to  1 pieces,    0 wild samples
+0D       125 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 56 tr | breaks  0.7 in  66%, torn   0%, up to  1 pieces,    0 wild samples
+0E        50 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 53 tr | breaks  0.8 in  75%, torn   0%, up to  1 pieces,    0 wild samples
+0F        25 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 49 tr | breaks  1.0 in 100%, torn   0%, up to  1 pieces,    0 wild samples
+10      12.5 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 42 tr | breaks  1.0 in 100%, torn   0%, up to  1 pieces,    0 wild samples
+11         5 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 30 tr | breaks  1.0 in 100%, torn   0%, up to  1 pieces,    0 wild samples
+12       2.5 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 11 tr | breaks  1.0 in 100%, torn   0%, up to  1 pieces,    0 wild samples
+13      1.25 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%,  6 tr | breaks  0.7 in  66%, torn   0%, up to  1 pieces,    0 wild samples
+Traceback (most recent call last):
+  File "scripts/auto_stock_check.py", line 163, in <module>
+    sys.exit(selftest() if args.selftest else main(args.out))
+                                              ~~~~^^^^^^^^^^
+  File "scripts/auto_stock_check.py", line 129, in main
+    sc.trigger_level(on_level); sc.trigger_mode("normal"); ref, s_ref = records(code, n)
+                                                                        ~~~~~~~^^^^^^^^^
+  File "scripts/auto_stock_check.py", line 95, in records
+    fresh_frame(sc, 3, wait)                         # past anything from the old setting
+    ~~~~~~~~~~~^^^^^^^^^^^^^
+  File "scripts/exp22_stability.py", line 378, in fresh_frame
+    raise BenchError("no fresh commit within %.0f s (gen stuck at %d)"
+                     % (timeout, fr["gen"]))
+bench.BenchError: no fresh commit within 28 s (gen stuck at 53730)

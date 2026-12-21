@@ -1,0 +1,31 @@
+fpga pollgap
+acq poll gap 30 ms; poll starts 181 ms after a handover (derived: fill + 100 ms); last handover after 4 poll reads, 41325 total
+> 
+>
+rep 1
+14 prior level  90  tb, level, normal            0 strobes in 12.1 s  STUCK
+      level written again: 2 strobes in  4.8 s
+14 prior level  90  tb, wait, level, normal      2 strobes in  4.7 s
+14 prior level  90  level, tb, normal            2 strobes in  3.6 s
+14 prior level  90  tb, level (stays AUTO)       0 strobes in 12.2 s  STUCK
+14 prior level -30  tb, level, normal            2 strobes in  3.4 s
+13 prior level  90  tb, level, normal            2 strobes in  2.2 s
+12 prior level  90  tb, level, normal            2 strobes in  1.1 s
+rep 2
+14 prior level  90  tb, level, normal            0 strobes in 12.1 s  STUCK
+      level written again: 2 strobes in  4.7 s
+14 prior level  90  tb, wait, level, normal      2 strobes in  4.4 s
+14 prior level  90  level, tb, normal            2 strobes in  5.7 s
+14 prior level  90  tb, level (stays AUTO)       0 strobes in 12.2 s  STUCK
+14 prior level -30  tb, level, normal            2 strobes in  3.4 s
+13 prior level  90  tb, level, normal            2 strobes in  2.2 s
+12 prior level  90  tb, level, normal            2 strobes in  1.1 s
+rep 3
+14 prior level  90  tb, level, normal            0 strobes in 12.2 s  STUCK
+      level written again: 2 strobes in  4.4 s
+14 prior level  90  tb, wait, level, normal      2 strobes in  4.6 s
+14 prior level  90  level, tb, normal            2 strobes in  3.6 s
+14 prior level  90  tb, level (stays AUTO)       0 strobes in 12.3 s  STUCK
+14 prior level -30  tb, level, normal            2 strobes in  3.7 s
+13 prior level  90  tb, level, normal            2 strobes in  2.2 s
+12 prior level  90  tb, level, normal            2 strobes in  1.1 s
