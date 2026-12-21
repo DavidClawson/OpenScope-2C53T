@@ -225,7 +225,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # On a v* tag: build the three images a release ships, from the tagged commit,
+  # On a v* tag: build the four images a release ships, from the tagged commit,
   # with the same pinned toolchain and vendor trees, and attach them to a DRAFT
   # release. Nothing is published; a human edits the notes and presses the
   # button. Asset names follow the v0.5.0 convention.
@@ -277,7 +277,7 @@ jobs:
           path: firmware/FreeRTOS
           persist-credentials: false
 
-      - name: Build coldtrace (scope), coldtrace-meter (full meter) and caldump (calibration backup)
+      - name: Build coldtrace (scope), coldtrace-meter (full meter), caldump (calibration backup) and ownfpga-coldtrace (our FPGA design, experimental)
         env:
           TAG: ${{ github.ref_name }}
         # Each into its own BUILD_DIR, as the gate does. The targets are
@@ -287,7 +287,7 @@ jobs:
           export SOURCE_DATE_EPOCH
           echo "building ${TAG} with SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
           mkdir -p dist
-          for image in coldtrace coldtrace-meter caldump; do
+          for image in coldtrace coldtrace-meter caldump ownfpga-coldtrace; do
             make -C firmware "guest-${image}" "BUILD_DIR=build-release-${image}"
             cp "firmware/build-release-${image}/firmware.bin" "dist/openscope-2c53t-${TAG}-${image}.bin"
             test -s "dist/openscope-2c53t-${TAG}-${image}.bin"
