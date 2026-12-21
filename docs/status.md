@@ -80,6 +80,7 @@ The short version; see [Feature maturity](#feature-maturity) above for how far e
 - **Live measurement badges** (about 4 updates a second), **STOP that holds the trace**, and a scope that no longer freezes on clipped, flat or wrong-edge inputs (v0.5.0)
 - **A scope you drive with softkeys**: Arrows, Measure (cursors, mask, readout), Trigger (mode, source + edge, level, 50%) and View along the bottom; CH1/CH2 turn a channel on, open its Coupling / Probe menu, and turn it off. A measurement strip under the trace shows four live values per channel (Basic, Levels or Timing), and the top bar shows what the trigger is doing (Auto, Trig'd, Wait, Ready, Done) (v0.6.0-rc1, a pre-release)
 - **Softkeys that hide for a full-height trace**, off by default ([v0.6.0-rc2](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc2), a pre-release)
+- **A signal generator in every image**, a **calibration backup over USB** (the `caldump` image), and an experimental image on **our own FPGA design**: 125 MS/s on both channels, peak detect and averaging ([v0.6.0-rc3](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc3), a pre-release)
 - **A meter you drive with softkeys**: Big, Limits, Graph, Stats and Fuse views, Hold and Relative; every function in `guest-coldtrace-meter`, checked against a reference DMM (v0.5.0)
 - **Charge screen on USB and stock-like power-off**, and **Startup on Boot** honoured (v0.5.0)
 - 4 navigable UI modes: oscilloscope, multimeter, signal generator, settings
