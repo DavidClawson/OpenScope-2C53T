@@ -1108,6 +1108,10 @@ uint32_t fpga_usart_baudr(void);
  * (1=CH1, 2=CH2, 3=BOTH) is a 2-bit code on PC1/PC2, NOT just SPI3 op 0x02;
  * leaving those pins floating routes CH1 into both converters. */
 void    fpga_set_channel_mask(uint8_t mask);
+/* Set PC1/PC2 from scope_state's channel enables: call after changing them. */
+void    fpga_apply_channel_routing(void);
+/* The routing as the pins read now, in words (not what was last written). */
+const char *fpga_channel_routing_read(void);
 void    fpga_set_meter_mux(bool enable);
 extern volatile bool fpga_meter_needs_activation;
 

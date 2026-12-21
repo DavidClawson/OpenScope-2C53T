@@ -912,6 +912,7 @@ static void cmd_status(void)
         fpga.acq_hdr_ch1[0], fpga.acq_hdr_ch1[1], fpga.acq_hdr_ch1[2],
         fpga.acq_hdr_ch2[0], fpga.acq_hdr_ch2[1], fpga.acq_hdr_ch2[2]
     );
+    usb_debug_printf("channel routing: %s\r\n", fpga_channel_routing_read());
     usb_print_last_tx_frame();
     usb_print_recent_tx_frames();
 

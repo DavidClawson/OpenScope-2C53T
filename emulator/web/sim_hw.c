@@ -175,6 +175,7 @@ bool fpga_apply_timebase(uint8_t code)     { rate_idx = code; return reprime(); 
 bool fpga_apply_trigger_source(uint8_t s)  { trig_src = s; return reprime(); }
 bool fpga_apply_vdiv(uint8_t ch, uint8_t i){ (void)ch; (void)i; return reprime(); }
 bool fpga_apply_coupling(uint8_t ch, uint8_t c) { (void)ch; (void)c; return reprime(); }
+void fpga_apply_channel_routing(void)      { }
 bool fpga_apply_trigger_q4(int32_t q4)
 {
     scope_state_t *ss = scope_state_get();
