@@ -76,7 +76,7 @@ BENCH_SHELL = (
     # acquisition knobs of the seam/poll experiments (EXP-29..54)
     "fpga postedge", "fpga pollgap", "fpga autowait", "fpga rearmwait", "fpga rearm",
     "fpga acqgate", "fpga acqbr", "fpga pairgap", "fpga unrotate", "fpga edgefilter",
-    "fpga holdread", "fpga diag clear", "fpga autolive", "fpga holdlog",
+    "fpga holdread", "fpga diag clear", "fpga autolive", "fpga autoseek", "fpga holdlog",
     # one FPGA read window, limited to the channel-read opcodes (BENCH_ARG_RULES)
     "spi3 opread",
     # measurements and reads

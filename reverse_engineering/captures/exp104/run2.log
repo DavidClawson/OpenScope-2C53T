@@ -1,0 +1,19 @@
+spi3 opread 0E 8
+op 0E: s=80 00 00 nff=8/8 min=0 max=0 mean=0 span=0 first16: 00 00 00 00 00 00 00 00
+> 
+>
+version
+OpenScope 2C53T
+Build: Dec 19 2026 22:38:34, gcc 14.2.1 20241119
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+> 
+>
+CH1: 18 to 92 counts
+CH2: 68 to 143 counts
+trigger level -30 on the signal, 90 off it
+code       rate | NORMAL, on the level | AUTO, on the level        | AUTO, off the level
+14       0.5 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%,  3 tr | breaks  1.0 in 100%, torn   0%, up to  1 pieces,    0 wild samples
+10      12.5 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 40 tr | breaks  1.0 in 100%, torn   0%, up to  1 pieces,    0 wild samples
+04    125000 kS/s | breaks  0.0, torn   0% | breaks  0.0, torn   0%, 58 tr | breaks  6.1 in 100%, torn 100%, up to 32 pieces,    0 wild samples
+controls held at 3 of 3 rates
