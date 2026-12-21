@@ -49,9 +49,10 @@
 
 /* Strip chart constants */
 #define CHART_X         10
-#define CHART_Y         80
+#define CHART_Y         88          /* frame at 87, under the Min/Max line (72..83); at 80
+                                     * the frame ran through it (fixed 2026-12-21) */
 #define CHART_W         300
-#define CHART_H         108         /* labels below end at y=202, clear of the softkey bar (210) */
+#define CHART_H         100         /* labels below end at y=202, clear of the softkey bar (210) */
 #define CHART_SAMPLES   300         /* One sample per pixel column */
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -641,7 +642,7 @@ static void draw_meter_chart(const meter_mode_info_t *m, uint8_t mode,
 
     /* Y-axis scale labels */
     fmt_float(val_buf, sizeof(val_buf), chart_max, 1);
-    font_draw_string_right(CHART_X + CHART_W, CHART_Y - 1, val_buf,
+    font_draw_string_right(CHART_X + CHART_W - 2, CHART_Y + 1, val_buf,
                            th->text_secondary, th->background, &font_small);
     fmt_float(val_buf, sizeof(val_buf), chart_min, 1);
     font_draw_string_right(CHART_X + CHART_W, CHART_Y + CHART_H + 2, val_buf,
