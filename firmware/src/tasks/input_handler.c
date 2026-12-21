@@ -347,9 +347,10 @@ static void mask_adjust_tol(int dv, int dh, char *pb, size_t n)
     snprintf(pb, n, "Mask V%u H%u", (unsigned)m.tol_v, (unsigned)m.tol_h);
 }
 
-/* AUTO in the scope time view: teach when there is no mask, cancel a teach
- * in progress, clear a finished mask. AUTO did nothing in the time view
- * before 2026-10-03 (it only acts in the FFT views). */
+/* Teach when there is no mask, cancel a teach in progress, clear a finished
+ * mask. From 2026-10-03 to 2026-12-21 this was AUTO in the scope time view;
+ * now only the Mask softkey (scope_key_mask) uses it, and AUTO is left for
+ * Autoset (#68). */
 static void mask_auto_key(char *pb, size_t n)
 {
     mask_pf_state_t st = scope_mask_state();
@@ -594,8 +595,7 @@ void scope_key_cursors(void)
 
 /* Mask: Off -> Teach -> Stop (stop on a fail, the default a teach starts
  * at) -> On (keep testing) -> Off. Teaching, a press cancels. The Stop -> On
- * step is what the "Stop fail" key did until 2026-12-16; AUTO
- * (mask_auto_key) still goes straight from a mask to Off. */
+ * step is what the "Stop fail" key did until 2026-12-16. */
 void scope_key_mask(void)
 {
     char pb[24];
@@ -992,9 +992,9 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
                 break;
             }
 #endif
-            /* Time view: the mask key (teach / cancel / clear). */
-            mask_auto_key(pb, sizeof(pb));
-            popup_and_redraw(dq, pb);
+            /* Time view: kept free for Autoset (#68). It was the mask key
+             * until 2026-12-21; the mask is Measure -> Mask. */
+            popup_and_redraw(dq, "No Autoset yet");
         }
         break;
 

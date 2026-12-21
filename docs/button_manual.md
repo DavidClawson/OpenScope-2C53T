@@ -113,7 +113,7 @@ turns them off and gives the arrows back to V/div.
 | Button | Action |
 |--------|--------|
 | **OK** | Toggle Run / Stop. In SINGLE after it has captured (**Done**): arm it again. While a mask failure is held: resume testing |
-| **AUTO** | Time view: the mask key (teach / cancel / clear, same as Measure -> Mask) until Autoset lands. FFT views: auto-configure the spectrum |
+| **AUTO** | Time view: kept free for Autoset, which isn't there yet (it says so). It was the mask key until 2026-12-21; the mask is **Measure -> Mask**. FFT views: auto-configure the spectrum |
 | **UP/DOWN** | FFT views: reference level ±5 dB |
 | **LEFT/RIGHT** | FFT views: zoom the frequency range |
 
@@ -123,7 +123,7 @@ provisional one carries `~`.
 
 ### Mask pass/fail (time view)
 
-Teach a mask with **Measure -> Mask** (or **AUTO**): the next 8 good captures
+Teach a mask with **Measure -> Mask**: the next 8 good captures
 become the mask. Press it again while teaching to cancel, or once a mask exists
 to turn it off. A mask taught from the buttons starts at **Stop** (hold the
 capture on a failure); one press on **Measure -> Mask** changes it to **On**
