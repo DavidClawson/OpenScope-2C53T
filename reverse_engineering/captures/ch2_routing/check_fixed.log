@@ -1,0 +1,14 @@
+Build: Dec 20 2026 20:35:40, gcc 14.2.1 20241119
+  both on                                CH1 span  73  CH2 span   3  | PC2 H PC1 L: CH1 and CH2 each on their own converter
+PASS start: CH1 sees the sine, CH2 is flat                PC2 H PC1 L: CH1 and CH2 each on their own converter
+  CONTROL: scope entered with CH2 off    CH1 span  73  CH2 span  73  | PC2 H PC1 H: CH1 into both converters
+PASS control: CH1 routed into both (the detector sees it) PC2 H PC1 H: CH1 into both converters
+  CH2 on by its key                      CH1 span  73  CH2 span   3  | PC2 H PC1 L: CH1 and CH2 each on their own converter
+PASS CH2 on by key: CH2 gets its own input                PC2 H PC1 L: CH1 and CH2 each on their own converter
+  CH1 off by its key                     CH1 span   4  CH2 span   3  | PC2 L PC1 L: CH2 into both converters
+PASS CH1 off by key: CH2 into both                        PC2 L PC1 L: CH2 into both converters
+  CH1 on by its key                      CH1 span  73  CH2 span   3  | PC2 H PC1 L: CH1 and CH2 each on their own converter
+PASS CH1 on by key: each on its own again                 PC2 H PC1 L: CH1 and CH2 each on their own converter
+  scope re-entered, both on              CH1 span  73  CH2 span   3  | PC2 H PC1 L: CH1 and CH2 each on their own converter
+PASS re-entry keeps it                                    PC2 H PC1 L: CH1 and CH2 each on their own converter
+6/6 passed

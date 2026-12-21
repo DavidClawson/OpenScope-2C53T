@@ -860,6 +860,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     case BTN_CH1:
         if (current_mode == MODE_OSCILLOSCOPE) {
             scope_channel_key(0, pb, sizeof(pb));
+            fpga_apply_channel_routing();
             trig_source_follow_channels();
             popup_and_redraw(dq, pb);
         } else {
@@ -870,6 +871,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     case BTN_CH2:
         if (current_mode == MODE_OSCILLOSCOPE) {
             scope_channel_key(1, pb, sizeof(pb));
+            fpga_apply_channel_routing();
             trig_source_follow_channels();
             popup_and_redraw(dq, pb);
         } else {

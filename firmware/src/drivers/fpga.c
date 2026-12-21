@@ -1773,6 +1773,15 @@ static void fpga_scope_frontend_enables(void)
 #endif
 }
 
+/* PC1/PC2 code for the enabled channels: 3 = each input on its own converter,
+ * 2 = CH2 into both, 1 = CH1 into both (also with both off). */
+static uint8_t fpga_routing_mask(const scope_state_t *ss)
+{
+    const bool c1 = (ss == NULL) || ss->ch1.enabled;
+    const bool c2 = (ss != NULL) && ss->ch2.enabled;
+    return (c1 && c2) ? 3u : (c2 ? 2u : 1u);
+}
+
 /* Apply BOTH channels from their own volts/div indices. */
 static void fpga_set_scope_frontend_ranges(const scope_state_t *ss)
 {
@@ -1780,11 +1789,7 @@ static void fpga_set_scope_frontend_ranges(const scope_state_t *ss)
      * so applying ranges before it just attenuates the wrong path. Left
      * floating this sits in mask 1 (CH1 into both buffers), which is what the
      * "CH2 is dead" symptom actually was. */
-    {
-        bool c1 = (ss == NULL) || ss->ch1.enabled;
-        bool c2 = (ss != NULL) && ss->ch2.enabled;
-        fpga_set_channel_mask((c1 && c2) ? 3u : (c2 ? 2u : 1u));
-    }
+    fpga_set_channel_mask(fpga_routing_mask(ss));
 
     uint8_t r1 = (ss->ch1.vdiv_idx < VDIV_COUNT) ? ss->ch1.vdiv_idx : (VDIV_COUNT - 1);
     uint8_t r2 = (ss->ch2.vdiv_idx < VDIV_COUNT) ? ss->ch2.vdiv_idx : (VDIV_COUNT - 1);
@@ -3400,6 +3405,30 @@ void fpga_set_channel_mask(uint8_t mask)
     default: GPIOC->scr = (1u << 2); GPIOC->clr = (1u << 1); break;  /* BOTH */
     }
     fpga.channel_mask = mask;
+}
+
+/* See fpga.h. Until 2026-12-21 only scope entry and a volts/div change set
+ * the routing, so CH2 switched on with its key, after scope mode was entered
+ * with CH2 off, showed CH1's signal until scope mode was entered again
+ * (sbarisic, #28; reproduced on unit #1: CH2 span 72 counts with nothing on
+ * CH2, 2-3 with the routing right). Plain GPIO, as fpga_apply_vdiv(): no
+ * SPI3 frame, so no acq park. */
+void fpga_apply_channel_routing(void)
+{
+    fpga_set_channel_mask(fpga_routing_mask(scope_state_get()));
+}
+
+const char *fpga_channel_routing_read(void)
+{
+    const uint32_t cfg = GPIOC->cfglr, idt = GPIOC->idt;
+    if (((cfg >> 4) & 0x3u) == 0u || ((cfg >> 8) & 0x3u) == 0u)
+        return "PC1/PC2 not outputs: CH1 into both";
+    switch (((idt >> 2) & 1u) << 1 | ((idt >> 1) & 1u)) {
+    case 2:  return "PC2 H PC1 L: CH1 and CH2 each on their own converter";
+    case 3:  return "PC2 H PC1 H: CH1 into both converters";
+    case 0:  return "PC2 L PC1 L: CH2 into both converters";
+    default: return "PC2 L PC1 H: not a stock code";
+    }
 }
 
 /* PC11 = meter MUX enable. Stock drives it HIGH in meter mode and LOW in scope
