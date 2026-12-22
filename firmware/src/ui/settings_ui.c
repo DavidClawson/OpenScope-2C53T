@@ -34,6 +34,7 @@ static const char *settings_items[SETTINGS_ITEM_COUNT] = {
     "FPGA SPI Scanner",
     "Firmware Update",
     "Factory Reset",
+    "Alternator Ripple",
 };
 
 /* Math / Persistence sub-menu items */
@@ -153,6 +154,7 @@ static void draw_settings_top(void)
         if (i == 6) value = ">";        /* Bode Plot */
         if (i == 7) value = startup_mode_name(startup_mode);
         if (i == 8) value = ">";        /* About: has detail screen */
+        if (i == 12) value = ">";       /* Alternator Ripple */
         if (i == 10) value = "DFU";     /* Firmware Update: reboot to bootloader */
 
         draw_menu_item(i, scroll, settings_selected, settings_items[i], value, th);
@@ -270,6 +272,7 @@ void draw_settings_screen(void)
     case 4:  draw_component_test_screen();     break;
     case 5:  draw_resistor_calc_screen();      break;
     case 6:  draw_bode_screen();              break;
+    case 7:  draw_alternator_screen();        break;
     default: draw_settings_top();              break;
     }
 }

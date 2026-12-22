@@ -88,7 +88,7 @@ extern volatile device_mode_t current_mode;
 extern volatile startup_mode_t startup_mode;
 extern volatile uint32_t      uptime_seconds;
 extern volatile int8_t        settings_selected;  /* Selected menu item index */
-extern volatile int8_t        settings_depth;      /* 0=top, 1=sub-menu, 2=about, 3=osc-math, 4=component */
+extern volatile int8_t        settings_depth;      /* 0=top, 1=sub-menu, 2=about, 3=osc-math, 4=component, 5=resistor, 6=Bode, 7=alternator */
 extern volatile int8_t        settings_sub_selected; /* Sub-menu selection */
 extern volatile uint8_t       active_channel;      /* 0=CH1, 1=CH2 (for scope adjustments) */
 extern volatile uint8_t       meter_submode;       /* 0-10: current meter sub-mode */
@@ -123,7 +123,7 @@ extern volatile bool          math_enabled;
 extern volatile uint8_t       math_op;        /* math_op_t cast */
 extern volatile bool          persist_enabled;
 
-#define SETTINGS_ITEM_COUNT     12
+#define SETTINGS_ITEM_COUNT     13
 #define SETTINGS_OSC_ITEM_COUNT 9
 #define SETTINGS_ABOUT_LINES    5
 #define METER_SUBMODE_COUNT     11
@@ -290,6 +290,15 @@ void draw_component_test_screen(void);
 
 /* bode_ui.c */
 void draw_bode_screen(void);
+
+/* alternator_ui.c. The service runs on every display tick, whatever is on the
+ * screen: it borrows the scope while the page is open and gives it back after.
+ * True when there is something new to draw. */
+bool alternator_ui_service(void);
+void alternator_ui_hold(void);
+void alternator_ui_report(char *out, uint32_t n);
+void draw_alternator_screen(void);
+void draw_alternator_values(void);
 
 /* resistor_calc_ui.c */
 void draw_resistor_calc_screen(void);

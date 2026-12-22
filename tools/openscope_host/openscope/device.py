@@ -86,7 +86,7 @@ BENCH_SHELL = (
     "cal status", "settings", "ui dump", "flash jedec", "flash read", "flash dump",
     # display timing (2026-12-16): read, or reset RAM counters / time a short
     # LCD burst with the scheduler suspended
-    "ui drawstat", "ui lcdbench", "ui flashbench",
+    "ui alternator", "ui drawstat", "ui lcdbench", "ui flashbench",
 )
 
 # At --level bench these commands also need their arguments (everything

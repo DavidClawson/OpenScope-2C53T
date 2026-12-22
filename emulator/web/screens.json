@@ -21,5 +21,7 @@
   {"id": "scope-gen",    "group": "Generator", "name": "Scope, generator on", "keys": "menu menu ok menu menu"},
   {"id": "meter-gen",    "group": "Generator", "name": "Meter, generator on", "keys": "menu menu ok menu menu menu"},
   {"id": "settings",     "group": "Settings",  "name": "Settings",           "keys": "menu menu menu"},
-  {"id": "settings-osc", "group": "Settings",  "name": "Oscilloscope",       "keys": "menu menu menu ok"}
+  {"id": "settings-osc", "group": "Settings",  "name": "Oscilloscope",       "keys": "menu menu menu ok"},
+  {"id": "alternator",   "group": "Tools",     "name": "Alternator ripple",  "keys": "signal=4 menu menu menu down down down down down down down down down down down down ok"},
+  {"id": "alternator-diode", "group": "Tools", "name": "Alternator, diode open", "keys": "signal=5 menu menu menu down down down down down down down down down down down down ok"}
 ]

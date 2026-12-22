@@ -113,6 +113,28 @@ scope_state_t *scope_state_get(void)
     return &g_scope;
 }
 
+static scope_state_t g_user;
+static volatile bool g_borrowed;
+
+void scope_state_borrow(void)
+{
+    if (g_borrowed) return;
+    g_user = g_scope;
+    g_borrowed = true;
+}
+
+void scope_state_give_back(void)
+{
+    if (!g_borrowed) return;
+    g_scope = g_user;
+    g_borrowed = false;
+}
+
+const scope_state_t *scope_state_user(void)
+{
+    return g_borrowed ? &g_user : &g_scope;
+}
+
 /* ═══════════════════════════════════════════════════════════════════
  * Mutators (cycle/adjust with bounds checking)
  * ═══════════════════════════════════════════════════════════════════ */

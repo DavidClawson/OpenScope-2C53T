@@ -254,8 +254,9 @@ your device is irreplaceable and a stray erase would destroy it.
 
 Earlier descriptions of this project mention "procedure modules" for automotive, HVAC, ham radio
 and education. To be exact: **`modules/` contains four empty directories.** There is no module
-loader in the firmware. Two automotive analysis routines (compression test, alternator test) are
-compiled in with no callers and no UI.
+loader in the firmware. The alternator ripple test has a first screen that has never run on hardware
+([spec](specs/modules/alternator-ripple.md)); the compression test is compiled in with no
+caller and no UI.
 
 The design is settled — modules will be *data plus a firmware-side interpreter*, not loadable
 binaries, because the MCU's execute-in-place flash window collides with the USB pins — but none of

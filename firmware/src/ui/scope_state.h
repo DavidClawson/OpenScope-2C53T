@@ -206,6 +206,13 @@ extern const char *trigger_source_labels[TRIG_SRC_COUNT];
 /* Initialize scope state with defaults */
 void scope_state_init(scope_state_t *s);
 
+/* While another screen borrows the scope (scope_loan.h) scope_state_get() is
+ * the borrowed setup and scope_state_user() the user's own, which is what gets
+ * saved. Otherwise both are the same. */
+void scope_state_borrow(void);
+void scope_state_give_back(void);
+const scope_state_t *scope_state_user(void);
+
 /* Get the global scope state (singleton, defined in scope_state.c) */
 scope_state_t *scope_state_get(void);
 

@@ -31,15 +31,31 @@ uint32_t        system_core_clock = 240000000u;
 
 /* ── signals on the inputs ──────────────────────────────────────────── */
 
-typedef enum { W_NONE, W_SINE, W_SQUARE, W_TRIANGLE } wave_t;
+typedef enum { W_NONE, W_SINE, W_SQUARE, W_TRIANGLE, W_ALT, W_ALT_OPEN } wave_t;
 typedef struct { wave_t w; double hz, vpp, dc; } src_t;
 static const src_t presets[][2] = {
     { { W_SINE, 2000, 10, 0 },      { W_SQUARE, 1000, 3, 0 } },
     { { W_SINE, 50, 12, 0 },        { W_NONE, 0, 0, 0 } },
     { { W_SQUARE, 10000, 5, 2.5 },  { W_TRIANGLE, 10000, 2, 0 } },
     { { W_NONE, 0, 0, 0 },          { W_NONE, 0, 0, 0 } },
+    /* An alternator at idle: hz is the electrical turn, six pulses each. */
+    { { W_ALT, 200, 0.08, 14.2 },   { W_NONE, 0, 0, 0 } },
+    { { W_ALT_OPEN, 200, 0.6, 14.0 }, { W_NONE, 0, 0, 0 } },
 };
 static int preset;
+
+/* Three-phase rectifier output, 0..1: the largest voltage between two phases.
+ * With a diode open, phase A never supplies the positive side. */
+static double rectifier(double p, bool open)
+{
+    double v[3], best = 0;
+    for (int i = 0; i < 3; i++) v[i] = sin(2 * M_PI * (p - i / 3.0));
+    for (int h = open ? 1 : 0; h < 3; h++)
+        for (int l = 0; l < 3; l++)
+            if (v[h] - v[l] > best) best = v[h] - v[l];
+    const double lo = open ? 0 : 1.5, hi = 1.7320508;
+    return (best - lo) / (hi - lo);
+}
 
 static double volts(const src_t *s, double t)
 {
@@ -49,6 +65,8 @@ static double volts(const src_t *s, double t)
     case W_SINE:     return s->vpp / 2 * sin(2 * M_PI * p);
     case W_SQUARE:   return p < 0.5 ? s->vpp / 2 : -s->vpp / 2;
     case W_TRIANGLE: return s->vpp * (p < 0.5 ? 2 * p - 0.5 : 1.5 - 2 * p);
+    case W_ALT:      return s->vpp * (rectifier(p, false) - 0.7);
+    case W_ALT_OPEN: return s->vpp * (rectifier(p, true) - 0.7);
     default:         return 0;
     }
 }
@@ -334,7 +352,8 @@ void sim_hw_init(void)
 void sim_hw_tick(void)
 {
     const uint32_t t = xTaskGetTickCount();
-    if (current_mode == MODE_OSCILLOSCOPE) capture();
+    /* The acquisition runs whatever is on the screen; screens can borrow it. */
+    if (current_mode == MODE_OSCILLOSCOPE || current_mode == MODE_SETTINGS) capture();
     if (current_mode == MODE_MULTIMETER && (int32_t)(t - next_meter) >= 0) {
         next_meter = t + 250;
         meter_frame();

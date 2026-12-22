@@ -979,6 +979,39 @@ static void test_live_settings_survive_a_power_cycle(void)
           config_load_result_name(settings_store_get_status()->load_result));
 }
 
+/* A screen that borrows the scope (scope_loan.h) must not get its range and
+ * timebase saved as the user's. */
+static void test_a_borrowed_scope_is_not_saved(void)
+{
+    fresh_device();
+    power_cycle();
+    settings_store_init();
+    scope_state_t *ss = scope_state_get();
+    ss->ch1.vdiv_idx = 8;
+    ss->timebase_idx = 12;
+    settings_store_note_change(1000);
+    settings_store_flush(1000);
+
+    scope_state_borrow();
+    ss->ch1.vdiv_idx = 4;
+    ss->ch1.coupling = COUPLING_AC;
+    ss->timebase_idx = 15;
+    scope_state_borrow();                       /* twice must not lose the user's */
+    const uint32_t programs = model.programs;
+    settings_store_note_change(2000);
+    settings_store_flush(9000);
+    CHECK(model.programs == programs, "borrowed settings reached the flash");
+
+    power_cycle();                              /* switched off while borrowed */
+    settings_store_init();
+    CHECK(scope_state_user()->ch1.vdiv_idx == 8, "range not the user's");
+
+    scope_state_give_back();
+    ss = scope_state_get();
+    CHECK(ss->ch1.vdiv_idx == 8 && ss->ch1.coupling == COUPLING_DC && ss->timebase_idx == 12,
+          "not given back: %u %u %u", ss->ch1.vdiv_idx, (unsigned)ss->ch1.coupling, ss->timebase_idx);
+}
+
 static void test_presses_that_change_nothing_never_write(void)
 {
     fresh_device();
@@ -2231,6 +2264,7 @@ int main(void)
         run("autosave survives a tick wrap", test_autosave_survives_tick_wrap);
 
         run("live settings survive a power cycle", test_live_settings_survive_a_power_cycle);
+        run("a borrowed scope is not saved", test_a_borrowed_scope_is_not_saved);
         run("presses that change nothing never write", test_presses_that_change_nothing_never_write);
         run("a change undone before settling costs nothing",
             test_a_change_undone_before_settling_costs_nothing);
