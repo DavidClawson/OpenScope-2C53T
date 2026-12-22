@@ -94,6 +94,8 @@ def main():
                         if use is None or slack < use["slack"]:     # the tightest place
                             new_use = {k: t[k] for k in ("font", "w", "room", "size", "args")}
                             new_use.update(slack=slack, keys=" ".join(path), after=50 + 100 * after)
+                            if t["alt"] >= 0:       # the font it falls back to when too wide
+                                new_use["alt"] = t["alt"]
                             if inner:
                                 new_use["in"] = t["en"]
                             elif use:

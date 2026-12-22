@@ -75,7 +75,9 @@ export function check(sim, lang, row, text, map) {
     // u.in: the text is a word inside another one
     const { bytes } = encode(fill(u.in ? map[u.in] || u.in : text, u.args, map), lang.page);
     put(sim, 0, bytes);
-    const width = sim._sim_lang_width(u.font);
+    let width = sim._sim_lang_width(u.font);
+    // The firmware switches to a smaller font by itself here.
+    if (width > u.room && u.alt !== undefined) width = sim._sim_lang_width(u.alt);
     if (u.size && bytes.length >= u.size) r.warning = `${bytes.length} letters, room for ${u.size - 1}`;
     if (width - u.room > worst) { worst = width - u.room; r.size = `${width} of ${u.room} px`; }
   }

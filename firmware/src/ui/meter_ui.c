@@ -1200,7 +1200,11 @@ static void draw_meter_limits(const meter_mode_info_t *m, uint8_t mode,
     uint8_t vd = ok ? e->verdict : 0;
     uint16_t vbg = vd == 1 ? th->success : vd == 2 ? th->warning : th->grid_center;
     const char *vt = vd == 1 ? "PASS" : vd == 2 ? "FAIL" : (ok ? "---" : "SET");
-    draw_band_text(LIM_BOX_X, LIM_READ_Y, LIM_BOX_W, LIM_BOX_H, vt, th->background, vbg, &font_large, FONT_ALIGN_CENTER);
+    /* The largest font the word fits in: a translation can be longer (#160). */
+    const font_t *vf = &font_large;
+    if (font_string_width(vt, vf) > LIM_BOX_W - 4) vf = &font_medium;
+    if (font_string_width(vt, vf) > LIM_BOX_W - 4) vf = &font_small;
+    draw_band_text(LIM_BOX_X, LIM_READ_Y, LIM_BOX_W, LIM_BOX_H, vt, th->background, vbg, vf, FONT_ALIGN_CENTER);
     lcd_fill_rect(LIM_BOX_X + LIM_BOX_W, LIM_READ_Y, LCD_WIDTH - (LIM_BOX_X + LIM_BOX_W), LIM_BOX_H, bg);
     lcd_fill_rect(0, LIM_READ_Y + LIM_BOX_H, LCD_WIDTH, LIM_BAR_Y - (LIM_READ_Y + LIM_BOX_H), bg);
 
