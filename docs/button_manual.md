@@ -113,9 +113,34 @@ turns them off and gives the arrows back to V/div.
 | Button | Action |
 |--------|--------|
 | **OK** | Toggle Run / Stop. In SINGLE after it has captured (**Done**): arm it again. While a mask failure is held: resume testing |
-| **AUTO** | Time view: kept free for Autoset, which isn't there yet (it says so). It was the mask key until 2026-12-21; the mask is **Measure -> Mask**. FFT views: auto-configure the spectrum |
+| **AUTO** | Time view: **Autoset** (below). It was the mask key until 2026-12-21; the mask is **Measure -> Mask**. FFT views: auto-configure the spectrum |
 | **UP/DOWN** | FFT views: reference level ±5 dB |
 | **LEFT/RIGHT** | FFT views: zoom the frequency range |
+
+### Autoset (AUTO, time view)
+
+AUTO sets the scope up for what is on the inputs, in a few seconds, and says
+what it chose in a popup (`Auto: CH<n> <V/div> <time/div>`):
+
+- **V/div**, per channel: the most sensitive range on which the signal stays
+  inside the converter, peak to peak within about 85 % of the screen.
+- **Time/div**: about three cycles of the signal on the screen. It counts
+  cycles fastest rate first, so a fast signal is not counted aliased.
+- **Trigger**: mode Auto, source a channel with a signal on it, level at the
+  middle of that signal.
+
+Any key stops it (AUTO again says `Autoset stopped`); the settings stay where
+it got to. It runs from STOP and from Single too, and leaves the scope running
+in Auto.
+
+Main has no 0 V reference yet, so Autoset works from the signal's swing and
+does not set a Position. A flat input (nothing connected, or a DC level) shows
+no swing: it says `Autoset: no signal` and puts back the V/div and time/div it
+started with, except on a channel whose range clipped at the start, which keeps
+the most sensitive range the level fits on (`Autoset: no swing, DC?`). It does
+not change the acquire mode (Peak / Average) or turn channels on or off.
+
+`fpga scope autoset` on the USB shell prints its state in one line.
 
 V/div and timebase labels are derived from bench measurements (`scope_cal.h`,
 `scope_timebase.h`); a range or code with no measurement reads `--`, a
@@ -128,8 +153,7 @@ become the mask. Press it again while teaching to cancel, or once a mask exists
 to turn it off. A mask taught from the buttons starts at **Stop** (hold the
 capture on a failure); one press on **Measure -> Mask** changes it to **On**
 (keep testing through failures) and the next turns the mask off (until
-2026-12-16 stop-on-fail had its own key). **AUTO** still goes straight from a
-mask to off.
+2026-12-16 stop-on-fail had its own key).
 Tolerances are on **Arrows -> Mask tol**, and **OK** resumes after a held
 failure.
 
@@ -373,7 +397,7 @@ Shows device info, pool status, heap free, license. **MENU** or **OK** to go bac
 | SELECT | Probe 1X/10X     | Softkey (Reset)  | Cycle waveform   | Cycle comp type  |
 | MOVE   | Trigger edge     | Softkey (Func.)  |        -         |        -         |
 | TRIGGER| Cursor mode      | Softkey (Rel.)   |        -         |        -         |
-| AUTO   | FFT auto-config  | Auto function    |        -         |        -         |
+| AUTO   | Autoset; FFT cfg | Auto function    |        -         |        -         |
 | SAVE   | Screenshot       | Debug overlay    | Screenshot       | Screenshot       |
 +--------+------------------+------------------+------------------+------------------+
 

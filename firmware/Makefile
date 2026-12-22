@@ -56,6 +56,8 @@ C_SOURCES += src/ui/scope_timebase.c
 C_SOURCES += src/ui/scope_cursor.c
 C_SOURCES += src/ui/scope_freq.c
 C_SOURCES += src/tasks/input_handler.c
+C_SOURCES += src/tasks/scope_autoset.c
+C_SOURCES += src/ui/autoset.c
 C_SOURCES += src/drivers/flash_fs.c
 C_SOURCES += src/drivers/flash_regions.c
 C_SOURCES += src/drivers/flash_regions_w25q.c
@@ -644,6 +646,21 @@ test-scope-timebase: $(BUILD_DIR)/test_scope_timebase $(BUILD_DIR)/test_scope_ti
 	$(BUILD_DIR)/test_scope_timebase
 	$(BUILD_DIR)/test_scope_timebase_own
 
+# Autoset decisions (AUTO in the scope's time view, #68): levels, cycles, the
+# range search against simulated units whose 0 V it is never told (main has no
+# 0 V model), the timebase picks and the counting ladder. Twice, because the
+# two FPGA designs differ at code 0x05.
+AUTOSET_TEST_SRC = src/ui/autoset.c src/ui/scope_cal.c src/ui/scope_timebase.c src/dsp/trig_level.c
+$(BUILD_DIR)/test_autoset: tests/test_autoset.c $(AUTOSET_TEST_SRC) src/ui/autoset.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui -Isrc/dsp -Isrc/drivers $< $(AUTOSET_TEST_SRC) -lm -o $@
+
+$(BUILD_DIR)/test_autoset_own: tests/test_autoset.c $(AUTOSET_TEST_SRC) src/ui/autoset.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DFPGA_HW_EDGE_SELECT=1 -Isrc/ui -Isrc/dsp -Isrc/drivers $< $(AUTOSET_TEST_SRC) -lm -o $@
+
+test-autoset: $(BUILD_DIR)/test_autoset $(BUILD_DIR)/test_autoset_own
+	$(BUILD_DIR)/test_autoset
+	$(BUILD_DIR)/test_autoset_own
+
 $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c src/ui/scope_cursor.h \
                                 src/ui/scope_cal.c src/ui/scope_timebase.c | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< \
@@ -859,7 +876,7 @@ $(BUILD_DIR)/test_avg_sample: tests/test_avg_sample.c src/dsp/avg_sample.h src/d
 test-avg-sample: $(BUILD_DIR)/test_avg_sample
 	./$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-acq-force test-acq-seek test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-autoset test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-acq-force test-acq-seek test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
 
 # Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
 # bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result

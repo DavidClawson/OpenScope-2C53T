@@ -30,6 +30,7 @@ extern void system_clock_config(void);
 #include "scope_state.h"
 #include "scope_cal.h"
 #include "input_handler.h"
+#include "scope_autoset.h"
 #include "theme.h"
 #include "math_channel.h"
 #include "component_test.h"
@@ -973,6 +974,9 @@ static void vInputTask(void *pvParameters)
 
         /* Auto power-off: countdown for the last 30 s, then off. */
         input_auto_off_service(xDisplayQueue);
+
+        /* One autoset step when a fresh capture is in (never blocks). */
+        scope_autoset_service(xDisplayQueue);
 
         /* Check in with health monitor */
         health_checkin(health_slot_input);
