@@ -44,7 +44,7 @@ static volatile uint8_t  inited = 0;
 
 void scope_trigger_dac_init(void)
 {
-    /* DAC + GPIOA clocks (idempotent with dac_output_init). */
+    /* DAC + GPIOA clocks (dac_output_init() enables them too). */
     crm_periph_clock_enable(CRM_DAC_PERIPH_CLOCK, TRUE);
     crm_periph_clock_enable(CRM_GPIOA_PERIPH_CLOCK, TRUE);
 
@@ -62,11 +62,15 @@ void scope_trigger_dac_init(void)
      * faithfulness bug; stock's net CH1 CTRL is 0x3D, buffered). D1EN is set
      * LAST, in its own write, so the first software trigger cannot latch
      * against an unconfigured trigger select.
-     * Preserve channel-2 bits (siggen / CH2 path may use them). */
+     * Channel 2's half is the signal generator's (dac_output.c), written from
+     * another task: keep it, and don't let that write land in between. */
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();
     uint32_t ctrl = DAC_CTRL & 0xFFFF0000u;
     ctrl |= DAC_D1TSEL_SW | DAC_D1TEN;   /* trigger config, D1EN still clear */
     DAC_CTRL = ctrl;
     DAC_CTRL = ctrl | DAC_D1EN;          /* enable last (stock order) — 0x3D */
+    __set_PRIMASK(pm);
 
     inited = 1;
 }
@@ -90,7 +94,7 @@ uint16_t scope_trigger_dac_compute(int range, int level)
 void scope_trigger_dac_raw(uint16_t code)
 {
     /* Re-init if the CH1 control bits are not ours — `inited` alone is a
-     * one-shot latch, so if anything (dac_output_start/stop, siggen) has
+     * one-shot latch, so if anything else has
      * re-owned DAC1 since, a bare DHR write would land on a channel that is
      * no longer software-triggered/enabled. Checking the register makes
      * every caller (incl. the warmtest timeout re-arm) self-healing. */

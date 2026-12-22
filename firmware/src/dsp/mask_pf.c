@@ -69,7 +69,7 @@ uint8_t mask_pf_cond_diff(const mask_pf_cond_t *a, const mask_pf_cond_t *b)
     if (a->coupling[0] != b->coupling[0] ||
         a->coupling[1] != b->coupling[1]) d |= MASK_PF_C_COUPLING;
     if (a->timebase != b->timebase)       d |= MASK_PF_C_TIMEBASE;
-    if (a->trig_code != b->trig_code)     d |= MASK_PF_C_TRIG_LEVEL;
+    if (a->trig_q4 != b->trig_q4)         d |= MASK_PF_C_TRIG_LEVEL;
     if (a->trig_edge != b->trig_edge)     d |= MASK_PF_C_TRIG_EDGE;
     if (a->trig_src != b->trig_src)       d |= MASK_PF_C_TRIG_SRC;
     if (a->peak != b->peak)               d |= MASK_PF_C_PEAK;

@@ -57,3 +57,4 @@ predicted defects ([findings.md](../findings.md)).
 | SE-40 | SELECT, UP/DOWN, LEFT/RIGHT, PRM | Waveform, amplitude, duty and frequency change; the preview follows | | |
 | SE-41 | Info bar | Matches the selected waveform and amplitude (**F09**) | | |
 | SE-42 | OK | Turns output on, or says why it can't in this build (**F08**) | | |
+| SE-43 | Output on, then MENU through the other screens | An orange "GEN" in the top bar ("G" next to the battery on the scope); gone when output is off | | |

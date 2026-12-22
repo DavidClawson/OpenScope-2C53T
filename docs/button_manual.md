@@ -57,7 +57,7 @@ absolute 0 V reference yet, so the strip has no Max/Min/Mean in volts.
 |--------|-----------|--------------|--------------|----------------|
 | **MOVE** | **Arrows**: what the arrow keys adjust (table below) | **Mode**: Auto -> Normal -> Single | **Cursors**: Off -> Time -> Volt -> Both | **Coupling**: DC <-> AC (the relay, read back) |
 | **SELECT** | **Measure >**: open the Measure menu | **Slope**: CH1 ^ -> CH1 v -> CH2 ^ -> CH2 v (source and edge; a channel that is off is skipped) | **Mask**: Off -> Teach -> Stop (hold on a fail) -> On (keep testing) -> Off; pressed while teaching, cancels | **Probe**: 1X <-> 10X |
-| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open; press = 50% (the middle of the trigger source's signal) | **Readout**: Basic -> Levels -> Timing | — |
+| **TRIGGER** | **Trigger >**: open the Trigger menu | **Level**: the arrows set it while this menu is open, one converter step a press and faster while held (1/8 step in Average); press = 50% (the middle of the trigger source's signal) | **Readout**: Basic -> Levels -> Timing | — |
 | **PRM** | **View**: Time -> FFT -> Split -> Waterfall -> X-Y | **< Back** | **< Back** | **< Back** |
 
 FFT, Split and Waterfall views show **Window** (FFT window function) on SELECT,
@@ -113,7 +113,7 @@ turns them off and gives the arrows back to V/div.
 | Button | Action |
 |--------|--------|
 | **OK** | Toggle Run / Stop. In SINGLE after it has captured (**Done**): arm it again. While a mask failure is held: resume testing |
-| **AUTO** | Time view: the mask key (teach / cancel / clear, same as Measure -> Mask) until Autoset lands. FFT views: auto-configure the spectrum |
+| **AUTO** | Time view: kept free for Autoset, which isn't there yet (it says so). It was the mask key until 2026-12-21; the mask is **Measure -> Mask**. FFT views: auto-configure the spectrum |
 | **UP/DOWN** | FFT views: reference level ±5 dB |
 | **LEFT/RIGHT** | FFT views: zoom the frequency range |
 
@@ -123,7 +123,7 @@ provisional one carries `~`.
 
 ### Mask pass/fail (time view)
 
-Teach a mask with **Measure -> Mask** (or **AUTO**): the next 8 good captures
+Teach a mask with **Measure -> Mask**: the next 8 good captures
 become the mask. Press it again while teaching to cancel, or once a mask exists
 to turn it off. A mask taught from the buttons starts at **Stop** (hold the
 capture on a failure); one press on **Measure -> Mask** changes it to **On**

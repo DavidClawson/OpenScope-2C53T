@@ -49,6 +49,7 @@ C_SOURCES += src/ui/bode_ui.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
 C_SOURCES += src/dsp/trig_pos.c
+C_SOURCES += src/dsp/trig_level.c
 C_SOURCES += src/ui/scope_measure.c
 C_SOURCES += src/ui/scope_cal.c
 C_SOURCES += src/ui/scope_timebase.c
@@ -96,6 +97,7 @@ C_SOURCES += src/dsp/mask_pf.c
 C_SOURCES += src/ui/scope_mask.c
 C_SOURCES += src/util/config.c
 C_SOURCES += src/util/cal_dump.c
+C_SOURCES += src/util/cal_serve.c
 C_SOURCES += src/util/cal_backup_core.c
 C_SOURCES += src/util/cal_backup.c
 C_SOURCES += src/util/cal_reference.c
@@ -631,12 +633,17 @@ test-remote-proto: $(BUILD_DIR)/test_remote_proto test-esp-comm
 $(BUILD_DIR)/test_scope_timebase: tests/test_scope_timebase.c src/ui/scope_timebase.c src/ui/scope_timebase.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_timebase.c -lm -o $@
 
+# The same table as the firmware for our own FPGA design has it.
+$(BUILD_DIR)/test_scope_timebase_own: tests/test_scope_timebase.c src/ui/scope_timebase.c src/ui/scope_timebase.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -DFPGA_HW_EDGE_SELECT=1 -Isrc/ui $< src/ui/scope_timebase.c -lm -o $@
+
 # Horizontal calibration. Guards the same failure shape as the vertical table,
 # plus one specific to this axis: code 0x08 has had THREE published sample
 # rates and all three were fitted to an incoherent record, so the test fails
 # the build if any of them is re-entered.
-test-scope-timebase: $(BUILD_DIR)/test_scope_timebase
-	$<
+test-scope-timebase: $(BUILD_DIR)/test_scope_timebase $(BUILD_DIR)/test_scope_timebase_own
+	$(BUILD_DIR)/test_scope_timebase
+	$(BUILD_DIR)/test_scope_timebase_own
 
 $(BUILD_DIR)/test_scope_cursor: tests/test_scope_cursor.c src/ui/scope_cursor.c src/ui/scope_cursor.h \
                                 src/ui/scope_cal.c src/ui/scope_timebase.c | $(BUILD_DIR)
@@ -811,6 +818,19 @@ $(BUILD_DIR)/test_acq_gate: tests/test_acq_gate.c src/dsp/acq_gate.h | $(BUILD_D
 test-acq-gate: $(BUILD_DIR)/test_acq_gate
 	$<
 
+# When AUTO asks our own FPGA design for a record without a trigger (EXP-101).
+$(BUILD_DIR)/test_acq_force: tests/test_acq_force.c src/dsp/acq_force.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/dsp $< -o $@
+
+test-acq-force: $(BUILD_DIR)/test_acq_force
+	$<
+
+$(BUILD_DIR)/test_acq_seek: tests/test_acq_seek.c src/dsp/acq_seek.h src/dsp/acq_force.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/dsp $< -o $@
+
+test-acq-seek: $(BUILD_DIR)/test_acq_seek
+	$<
+
 # Waveform pass/fail masks (docs/specs/scope/mask-pass-fail.md): real records from
 # unit #1, aligned with the firmware's own trig_edge_anchor(); every acceptance
 # has a negative control that must come out the other way.
@@ -840,7 +860,7 @@ $(BUILD_DIR)/test_avg_sample: tests/test_avg_sample.c src/dsp/avg_sample.h src/d
 test-avg-sample: $(BUILD_DIR)/test_avg_sample
 	./$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-acq-force test-acq-seek test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
 
 # Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
 # bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result
@@ -891,6 +911,14 @@ $(BUILD_DIR)/test_trig_pos: tests/test_trig_pos.c src/dsp/trig_pos.c src/dsp/tri
 test-trig-pos: $(BUILD_DIR)/test_trig_pos
 	$<
 
+# Trigger level: sixteenths of an ADC code, saved levels, key steps.
+$(BUILD_DIR)/test_trig_level: tests/test_trig_level.c src/dsp/trig_level.c src/dsp/trig_level.h src/ui/scope_geom.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp -Isrc/drivers $< src/dsp/trig_level.c -o $@
+
+.PHONY: test-trig-level
+test-trig-level: $(BUILD_DIR)/test_trig_level
+	$<
+
 # Softkeys setting (Always / Auto-hide / Off): when the bar is up, what a press
 # does while it is hidden, how tall the plot is, and the saved setting's byte.
 $(BUILD_DIR)/test_scope_layout: tests/test_scope_layout.c src/ui/scope_layout.c src/ui/scope_layout.h \
@@ -910,6 +938,35 @@ $(BUILD_DIR)/test_scope_strip: tests/test_scope_strip.c src/ui/scope_strip.c src
 
 .PHONY: test-scope-strip
 test-scope-strip: $(BUILD_DIR)/test_scope_strip
+	$<
+
+# The meter's number text: rounding, carry, sign and buffer limits.
+$(BUILD_DIR)/test_fmt_float: tests/test_fmt_float.c src/ui/fmt_float.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/ui $< -lm -o $@
+
+.PHONY: test-fmt-float
+test-fmt-float: $(BUILD_DIR)/test_fmt_float
+	$<
+
+# Signal generator: waveforms, the GEN jack's timing and its DAC codes.
+$(BUILD_DIR)/test_siggen: tests/test_siggen.c src/dsp/signal_gen.c src/dsp/signal_gen.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -DEMULATOR_BUILD -Isrc/dsp \
+	    $< src/dsp/signal_gen.c -lm -o $@
+
+.PHONY: test-siggen
+test-siggen: $(BUILD_DIR)/test_siggen
+	$<
+
+# Signal generator screen: every line of text stays inside the panel and off
+# the other lines, for every waveform.
+$(BUILD_DIR)/test_siggen_ui: tests/test_siggen_ui.c src/ui/siggen_ui.c \
+                             src/dsp/signal_gen.c src/ui/theme.c src/fonts/font.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DEMULATOR_BUILD -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp -Isrc/util \
+	    $< src/dsp/signal_gen.c src/ui/theme.c src/fonts/font.c src/fonts/font_small.c \
+	    src/fonts/font_medium.c src/fonts/font_large.c -lm -o $@
+
+.PHONY: test-siggen-ui
+test-siggen-ui: $(BUILD_DIR)/test_siggen_ui
 	$<
 
 .PHONY: test-shmem-layout
@@ -1196,7 +1253,8 @@ guest-configB-arm: clean all
 # can do what the debugger cannot.
 # Writes NOTHING. Links at 0x08007000 so it cannot overlap the region it reads.
 # Runs immediately after LCD bring-up and never returns — no FPGA init, no
-# scheduler. Report the CRC32 it prints. See src/util/cal_dump.h.
+# scheduler. Shows the CRC32 and serves the 4096 bytes over USB for
+# scripts/cal_usb_backup.py. See src/util/cal_dump.h and cal_serve.h.
 guest-caldump: CFLAGS += -DGUEST_BUILD -DCAL_DUMP_MODE=1
 guest-caldump: LDSCRIPT = ld/at32f403a_guest.ld
 guest-caldump: clean all

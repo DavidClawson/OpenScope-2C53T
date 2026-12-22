@@ -188,6 +188,7 @@ extern fft_result_t     fft_result;
 
 /* status_bar.c */
 void draw_status_bar(void);
+void draw_gen_sign(void);
 void status_bar_invalidate(void);
 void draw_info_bar(void);
 void draw_splash(void);
@@ -280,6 +281,7 @@ void startup_mode_adjust(int dir);
 
 /* siggen_ui.c */
 void draw_siggen_screen(uint32_t frame);
+void draw_siggen_hints(void);      /* in the bottom bar */
 
 /* settings_ui.c */
 void draw_settings_screen(void);

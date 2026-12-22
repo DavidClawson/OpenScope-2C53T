@@ -789,7 +789,7 @@ static float autofit_counts_per_pixel(const autofit_t *a)
  * band edge (autofit_y's clamp), which on screen reads as "level is above /
  * below the signal" -- exactly the case where NORMAL holds.
  *
- * The code is the one fpga.c records as written (fpga_acq_trig_code_get),
+ * The code is the one fpga.c records as written (fpga_acq_trig_q4_get),
  * not recomputed from the UI level: report the wire, not the intent.
  *
  * Not covered: the opt-in true-scale view (the live compositor ignores it
@@ -802,10 +802,10 @@ static int16_t trigger_marker_y(const scope_state_t *ss, const autofit_t *a)
 {
     if (a == NULL || !a->on)
         return (int16_t)(SCOPE_MID_Y - ss->trigger.level * SCOPE_H / SCOPE_LEVEL_SPAN);
-    int rec = (int)fpga_acq_trig_code_get() + (int)FPGA_ADC_OFFSET;
-    if (rec < 0)   rec = 0;
-    if (rec > 255) rec = 255;
-    return autofit_y(a, (uint8_t)rec);
+    int32_t rec = fpga_acq_trig_q4_get() * 16 + (int32_t)FPGA_ADC_OFFSET * 256;    /* 1/256 counts */
+    if (rec < 0)         rec = 0;
+    if (rec > 255 * 256) rec = 255 * 256;
+    return autofit_y_fine(a, (int)rec);
 }
 
 /* Full-path variant: rebuild the trigger source's autofit exactly as

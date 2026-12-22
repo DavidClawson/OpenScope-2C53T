@@ -1,0 +1,46 @@
+version
+OpenScope 2C53T
+Build: Dec 19 2026 17:42:00, gcc 14.2.1 20241119
+FPGA payload: openscope-scope (ALT — not the stock scope design)
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+>
+>
+  PASS level 9 is on the signal                 76 to 151 counts
+  PASS 00, 125 MS/s                             breaks 0 on the level, 0 off it; leftovers 0.73, 0.73; 0 and 277 records without a trigger
+  PASS 04, 125 MS/s                             breaks 0 on the level, 0 off it; leftovers 0.73, 0.74; 0 and 265 records without a trigger
+  PASS 05, 62.5 MS/s                            breaks 0 on the level, 0 off it; leftovers 0.75, 0.73; 0 and 242 records without a trigger
+  PASS 06, 25 MS/s                              breaks 0 on the level, 0 off it; leftovers 0.74, 0.75; 0 and 280 records without a trigger
+  PASS 07, 12.5 MS/s                            breaks 0 on the level, 0 off it; leftovers 0.62, 0.63; 0 and 246 records without a trigger
+  PASS 08, 5 MS/s                               breaks 0 on the level, 0 off it; leftovers 0.74, 0.72; 0 and 263 records without a trigger
+  PASS 09, 2.5 MS/s                             breaks 0 on the level, 0 off it; leftovers 0.63, 0.63; 0 and 279 records without a trigger
+  PASS 0A, 1.25 MS/s                            breaks 0 on the level, 0 off it; leftovers 0.64, 0.65; 0 and 246 records without a trigger
+  PASS 0B, 0.5 MS/s                             breaks 0 on the level, 0 off it; leftovers 0.61, 0.60; 0 and 262 records without a trigger
+  PASS 0C, 0.25 MS/s                            breaks 0 on the level, 0 off it; leftovers 0.59, 0.61; 0 and 224 records without a trigger
+  PASS 0D, 0.125 MS/s                           breaks 0 on the level, 0 off it; leftovers 0.60, 0.60; 0 and 201 records without a trigger
+  PASS 0E, 0.05 MS/s                            breaks 0 on the level, 0 off it; leftovers 0.59, 0.59; 0 and 174 records without a trigger
+  PASS 0F, 0.025 MS/s                           breaks 0 on the level, 0 off it; leftovers 0.61, 0.60; 0 and 112 records without a trigger
+  PASS 10, 0.0125 MS/s                          breaks 0 on the level, 0 off it; leftovers 0.60, 0.60; 0 and 81 records without a trigger
+  PASS 11, 0.005 MS/s                           breaks 0 on the level, 0 off it; leftovers 0.58, 0.59; 0 and 31 records without a trigger
+  PASS 12, 0.0025 MS/s                          breaks 0 on the level, 0 off it; leftovers 0.59, 0.59; 0 and 10 records without a trigger
+  PASS 13, 0.00125 MS/s                         breaks 0 on the level, 0 off it; leftovers 0.60, 0.59; 0 and 8 records without a trigger
+  PASS 14, 0.0005 MS/s                          breaks 0 on the level, 0 off it; leftovers 0.75, 0.75; 0 and 5 records without a trigger
+  PASS 04 keeps moving                          29.4 records a second without a trigger, 30.3 possible
+  PASS 0D keeps moving                          23.7 records a second without a trigger, 24.4 possible
+  PASS 10 keeps moving                          8.6 records a second without a trigger, 8.8 possible
+  PASS 12 keeps moving                          1.9 records a second without a trigger, 1.9 possible
+  PASS peak at 10, off the level                breaks 0, leftovers 0.45
+  PASS average at 10, off the level             breaks 0, leftovers 0.36
+  PASS average at 0B, off the level             breaks 0, leftovers 0.39
+  PASS column -240, off the level               breaks 0, leftovers 0.59
+  PASS column 400, off the level                breaks 0, leftovers 0.59
+  PASS column -20000, off the level             breaks 0, leftovers 0.58
+  PASS NORMAL after AUTO holds                  0 records came without a trigger
+  PASS SINGLE after AUTO holds                  0 records came without a trigger
+  PASS ... and SINGLE takes one real record
+  PASS 2 Hz at 04 keeps its trigger             0 records without a trigger in 6 s
+  PASS 2 Hz at 0D keeps its trigger             0 records without a trigger in 6 s
+  PASS 2 Hz at 10 keeps its trigger             0 records without a trigger in 6 s
+  PASS the trigger comes back                   0 records without a trigger, 0.5 to 3.5 s after
+  PASS a slow fill does not block a key         0.10 s
+37/37 passed

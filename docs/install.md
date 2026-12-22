@@ -15,12 +15,7 @@ Do this once per unit, before the first OpenScope flash. It cannot be done after
 
 Each 2C53T carries its own calibration in one 4 KB page of MCU flash, `0x08006000`–`0x08006FFF`. The values are per unit: 127 of the 256 calibration bytes differ between a pristine V1.4 unit and bench unit #1, and the three units compared in [`archive/factory_cal/`](../archive/factory_cal/README.md) differ pairwise across the whole block ([#28](https://github.com/DavidClawson/OpenScope-2C53T/issues/28)). No firmware we hold computes the values, so a page that is lost has nothing to be restored from. The v0.4.0 release notes state that OpenScope images overwrite it.
 
-Two kinds of backup, and only one of them restores:
-
-| What you keep | Can you write it back? |
-|---|---|
-| Photos of the LCD and the CRC32 that the release `caldump` image shows | No. The CRC32 lets you check that a restored page matches; the photos are a record. |
-| A 4096-byte dump of the page ([PR #41](https://github.com/DavidClawson/OpenScope-2C53T/pull/41): `caldump`, then `mem read 0x08006000 1024` over the shell; the `mem read` command itself is already on `main` and prints 32-bit words as hex text, which you convert to a 4096-byte binary file) | Yes, byte for byte, with the ROM DFU command below. |
+You need the page as a 4096-byte file. Photos of the screen can't be written back; the file can, byte for byte, with the ROM DFU command below.
 
 Steps, before you flash anything else:
 
@@ -28,13 +23,24 @@ Steps, before you flash anything else:
    1. Disconnect the USB cable.
    2. Hold **MENU** and tap **Power**.
    3. Connect the USB cable. The unit shows a drive named `IAP`.
-2. Flash the release asset `openscope-2c53t-v0.5.0-caldump.bin` (or any earlier release's; they all read the page identically) (`python3 scripts/iap_flash.py flash <path>`, or drag it onto the `IAP` drive on Windows). It is read-only: it writes nothing, it only reports the page.
-3. The unit reboots into it. Photograph the screen and write down the CRC32. If you can run [PR #41](https://github.com/DavidClawson/OpenScope-2C53T/pull/41)'s `caldump` and `mem read 0x08006000 1024`, save the 4096 bytes too — that is the copy you can restore from.
-4. Re-enter upgrade mode and flash the scope image. The caldump image shows its pages in a loop and does not read the buttons. **Power** does not turn it off. To start upgrade mode from caldump:
+2. Flash the `caldump` image from a release newer than v0.6.0-rc2 (`python3 scripts/iap_flash.py flash <path>`, or drag it onto the `IAP` drive on Windows). It only reads: it contains no code that can erase or write flash.
+3. The unit restarts into it and shows the page's CRC32. Leave the USB cable in and save the page:
+
+   ```bash
+   pip install pyserial                 # one-time
+   python3 scripts/cal_usb_backup.py    # saves 2c53t-calibration-<unit>-<crc>.bin here
+   ```
+
+   The script reads the page twice and saves it only if both reads match each other and the device's own CRC32. Check that the CRC32 it prints is the one on the screen, then keep a second copy of the file somewhere else. If it says `SUSPECT` or `No backup made`, stop and open an issue before you flash anything else.
+
+   The `caldump` images up to v0.6.0-rc2 have no USB. They only show the page on the screen, so flash a newer one to get a file.
+4. Flash the scope image. The caldump image doesn't read the buttons, so **Power** does not turn it off. To get from caldump to upgrade mode:
    1. Disconnect the USB cable.
-   2. Hold **MENU**.
-   3. Push the pinhole reset. Hold **MENU** for 2–3 seconds more.
+   2. Push the pinhole reset. On battery this turns the unit off, and the screen goes dark.
+   3. Hold **MENU** and tap **Power**. The LCD shows "Firmware upgrade". **Power** without **MENU** starts caldump again.
    4. Connect the USB cable. The unit shows a drive named `IAP`.
+
+   If that doesn't work, leave the USB cable connected, hold **MENU**, push the pinhole reset, and hold **MENU** for a few seconds more.
 
 To put your own page back later, enter ROM DFU (open case, BOOT0 + pinhole reset; see the [DFU Mode Guide](dfu_mode_guide.md)) and run:
 
@@ -42,7 +48,7 @@ To put your own page back later, enter ROM DFU (open case, BOOT0 + pinhole reset
 dfu-util -a 0 -d 2e3c:df11 -s 0x08006000 -D <your-caldump.bin>
 ```
 
-where `<your-caldump.bin>` is the 4096-byte file from step 3. The archived factory bootloader used by the DFU guide's recovery recipe stops at `0x08005FFF` and no longer touches this page; until [#38](https://github.com/DavidClawson/OpenScope-2C53T/issues/38) it was 28,672 bytes and wrote unit #1's page over yours, so if you ran that recipe before, run this command.
+where `<your-caldump.bin>` is the file from step 3. The archived factory bootloader used by the DFU guide's recovery recipe stops at `0x08005FFF` and no longer touches this page; until [#38](https://github.com/DavidClawson/OpenScope-2C53T/issues/38) it was 28,672 bytes and wrote unit #1's page over yours, so if you ran that recipe before, run this command.
 
 ## Restoring Stock or Flashing via USB-C (macOS & Linux)
 

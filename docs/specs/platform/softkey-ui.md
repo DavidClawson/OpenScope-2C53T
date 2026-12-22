@@ -99,7 +99,7 @@ None new. Constraints:
 - **Trigger menu:** Mode · Edge · Level (arrows set it while the menu is open; press = 50% of the CH1 span, through the same level->code map the register writer uses) · < Back. Fixes U04 (TRIGGER silently toggled cursors).
 - **Measure menu:** Cursors · Mask (teach / cancel / clear) · Stop fail (only while a mask exists) · < Back.
 - **CH1/CH2:** off -> on + menu; on -> menu; again with its menu open -> off (U01). The menu holds Coupling and Probe.
-- **AUTO** stays the mask key in the time view until Autoset (P3) takes it.
+- **AUTO** was the mask key in the time view until 2026-12-21. It is now free for Autoset (P3, #68) and shows "No Autoset yet"; the mask is Measure -> Mask.
 - **Arrows while cursors are on** turns them off: cursors own the arrows, so cycling the focus underneath them changed a label and nothing else (the inert-controls rule the host test enforces).
 - **Host guard (S3, scope tables):** `make test-scope-softkey` links the real tables, bar, state and fonts with stubbed actions: every label has a handler, every press changes something, every label and value fits its cell, Back returns to the main bar, plus the CH-key and arrow-ownership rules. Four deliberate mutations each fail it.
 - **Bench scripts:** `coupling_bench.py` and `mask_bench.py` now drive the menus; `ui dump` reports `scope_menu=` so scripts can back out before pressing CHn (which turns the channel off when its menu is open).

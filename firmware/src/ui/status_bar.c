@@ -12,6 +12,7 @@
 #include "scope_cal.h"
 #include "scope_timebase.h"
 #include "scope_softkey.h"
+#include "signal_gen.h"
 #include "fpga.h"
 #include "battery.h"
 #include "power.h"
@@ -38,11 +39,12 @@ static uint8_t status_bar_drawn = 0;
 #define SB_CH2_X  86
 #define SB_BOX_W  82        /* badge + widest tag, "~12.52V AC" */
 #define SB_BADGE_W 10
-#define SB_H_X    172
-#define SB_H_W    58        /* "H:64.00ms" is 56 px */
-#define SB_TRIG_X 232
-#define SB_TRIG_W 52        /* state + slope; the battery starts at 287 */
-#define SB_SLOPE_W 16       /* "2v" is 14 px */
+#define SB_H_X    170
+#define SB_H_W    57        /* "H:64.00ms" is 56 px */
+#define SB_TRIG_X 227
+#define SB_TRIG_W 49        /* state ("Ready" is 33 px) + slope */
+#define SB_SLOPE_W 15       /* "2v" is 14 px */
+#define SB_GEN_X  277       /* a badge wide; the battery starts at 287 */
 
 static void scope_status_draw(void)
 {
@@ -125,6 +127,19 @@ static void scope_status_draw(void)
     }
 }
 
+/* The generator keeps playing when you leave its screen, so every screen says
+ * when it is on: "GEN", as on the jack, or just "G" in the scope's full row. */
+void draw_gen_sign(void)
+{
+    const theme_t *th = theme_get();
+    const bool on = siggen_get_config()->output_enabled;
+    const bool scope = (current_mode == MODE_OSCILLOSCOPE);
+    font_draw_string_box(scope ? SB_GEN_X : 200, SB_Y, scope ? SB_BADGE_W : 26,
+                         !on ? "" : scope ? "G" : "GEN", th->background,
+                         on ? th->highlight : th->status_bar_bg,
+                         &font_small, FONT_ALIGN_CENTER);
+}
+
 /* Draw the top status bar */
 void draw_status_bar(void)
 {
@@ -173,6 +188,7 @@ void draw_status_bar(void)
                                    bat_color, th->status_bar_bg, &font_small);
         }
     }
+    draw_gen_sign();        /* after the battery: " LOW" starts 3 px before it */
 
     /* Auto-shutdown at critical battery — protect the LiPo cell */
     if (battery_is_critical()) {
@@ -222,10 +238,7 @@ void draw_info_bar(void)
     uint16_t ib = th->status_bar_bg;
     switch (current_mode) {
     case MODE_SIGNAL_GEN:
-        font_draw_string(4, LCD_HEIGHT - 14, "Sine 1.000kHz",
-                         th->ch1, ib, &font_small);
-        font_draw_string(200, LCD_HEIGHT - 14, "3.3Vpp",
-                         th->success, ib, &font_small);
+        draw_siggen_hints();
         break;
     case MODE_SETTINGS:
         font_draw_string(4, LCD_HEIGHT - 14, "MENU/SELECT to navigate",

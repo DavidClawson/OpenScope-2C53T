@@ -19,6 +19,7 @@
  */
 
 #include "ui.h"
+#include "fmt_float.h"
 #include "lcd.h"
 #include "font.h"
 #include "theme.h"
@@ -48,9 +49,10 @@
 
 /* Strip chart constants */
 #define CHART_X         10
-#define CHART_Y         80
+#define CHART_Y         88          /* frame at 87, under the Min/Max line (72..83); at 80
+                                     * the frame ran through it (fixed 2026-12-21) */
 #define CHART_W         300
-#define CHART_H         108         /* labels below end at y=202, clear of the softkey bar (210) */
+#define CHART_H         100         /* labels below end at y=202, clear of the softkey bar (210) */
 #define CHART_SAMPLES   300         /* One sample per pixel column */
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -290,48 +292,6 @@ static void meter_update_stats(float value)
         hist_min_val = meter_min_val;
         hist_max_val = meter_max_val;
     }
-}
-
-/* ═══════════════════════════════════════════════════════════════════
- * Helper: format float into buffer
- * ═══════════════════════════════════════════════════════════════════ */
-
-static void fmt_float(char *buf, int buf_size, float val, int decimals)
-{
-    int i = 0;
-    if (val < 0.0f) {
-        buf[i++] = '-';
-        val = -val;
-    }
-
-    uint32_t int_part = (uint32_t)val;
-    float frac_part = val - (float)int_part;
-
-    char tmp[12];
-    int t = 0;
-    if (int_part == 0) {
-        tmp[t++] = '0';
-    } else {
-        while (int_part > 0 && t < 11) {
-            tmp[t++] = '0' + (int_part % 10);
-            int_part /= 10;
-        }
-    }
-    for (int j = t - 1; j >= 0 && i < buf_size - 1; j--) {
-        buf[i++] = tmp[j];
-    }
-
-    if (decimals > 0 && i < buf_size - 2) {
-        buf[i++] = '.';
-        for (int d = 0; d < decimals && i < buf_size - 1; d++) {
-            frac_part *= 10.0f;
-            int digit = (int)frac_part;
-            if (digit > 9) digit = 9;
-            buf[i++] = '0' + digit;
-            frac_part -= (float)digit;
-        }
-    }
-    buf[i] = '\0';
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -682,7 +642,7 @@ static void draw_meter_chart(const meter_mode_info_t *m, uint8_t mode,
 
     /* Y-axis scale labels */
     fmt_float(val_buf, sizeof(val_buf), chart_max, 1);
-    font_draw_string_right(CHART_X + CHART_W, CHART_Y - 1, val_buf,
+    font_draw_string_right(CHART_X + CHART_W - 2, CHART_Y + 1, val_buf,
                            th->text_secondary, th->background, &font_small);
     fmt_float(val_buf, sizeof(val_buf), chart_min, 1);
     font_draw_string_right(CHART_X + CHART_W, CHART_Y + CHART_H + 2, val_buf,

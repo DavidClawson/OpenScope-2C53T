@@ -111,8 +111,22 @@ index 64c230d1..4532bb8d 100644
              route_segmented(seg_nets);
          }
  
+diff --git a/himbaechel/uarch/gowin/gowin.cc b/himbaechel/uarch/gowin/gowin.cc
+index d86bca98..c6acf229 100644
+--- a/himbaechel/uarch/gowin/gowin.cc
++++ b/himbaechel/uarch/gowin/gowin.cc
+@@ -1214,6 +1214,9 @@ void GowinImpl::create_passthrough_luts(void)
+                 }
+                 // make LUT
+                 auto lut_cell = gwu.create_cell(gwu.create_aux_name(ci->name, 0, "_passthrough_lut$"), id_LUT4);
++                // created after the cells got their timing: without this the path
++                // through it is left out of the analysis
++                lut_cell->timing_index = ctx->get_cell_timing_idx(id_LUT4);
+                 CellInfo *lut = lut_cell.get();
+                 NetInfo *d_net = ci->getPort(id_D);
+                 NPNR_ASSERT(d_net != nullptr);
 diff --git a/himbaechel/uarch/gowin/gowin_arch_gen.py b/himbaechel/uarch/gowin/gowin_arch_gen.py
-index 2bda0e00..66fb2f6b 100644
+index 2bda0e00..c30616e0 100644
 --- a/himbaechel/uarch/gowin/gowin_arch_gen.py
 +++ b/himbaechel/uarch/gowin/gowin_arch_gen.py
 @@ -5,6 +5,8 @@ import importlib.resources
@@ -160,3 +174,21 @@ index 2bda0e00..66fb2f6b 100644
      portmap = db[y, x].bels[pll_name].portmap
      pll = tt.create_bel("PLL", bel_type, z = PLL_Z)
      pll.flags = BEL_FLAG_GLOBAL
+@@ -1722,11 +1737,12 @@ def create_timing_info(chip: Chip, db: chipdb.Device):
+     for speed, groups in db.timing.items():
+         for group, arc in groups.items():
+             if group == "lut":
+-                lut = tmg.add_cell_variant(speed, "LUT4")
+-                lut.add_comb_arc("I0", "F", group_to_timingvalue(arc["a_f"]))
+-                lut.add_comb_arc("I1", "F", group_to_timingvalue(arc["b_f"]))
+-                lut.add_comb_arc("I2", "F", group_to_timingvalue(arc["c_f"]))
+-                lut.add_comb_arc("I3", "F", group_to_timingvalue(arc["d_f"]))
++                # Timing is looked up by cell type, and the smaller LUTs keep
++                # theirs: without an entry every path through one is ignored.
++                for size in range(1, 5):
++                    lut = tmg.add_cell_variant(speed, f"LUT{size}")
++                    for i in range(size):
++                        lut.add_comb_arc(f"I{i}", "F", group_to_timingvalue(arc[f"{'abcd'[i]}_f"]))
+                 mux5 = tmg.add_cell_variant(speed, "MUX2_LUT5")
+                 mux5.add_comb_arc("I0", "O", group_to_timingvalue(arc["m0_ofx0"]))
+                 mux5.add_comb_arc("I1", "O", group_to_timingvalue(arc["m1_ofx1"]))

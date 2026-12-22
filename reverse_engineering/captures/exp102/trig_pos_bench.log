@@ -1,0 +1,49 @@
+version
+OpenScope 2C53T
+Build: Dec 19 2026 17:42:00, gcc 14.2.1 20241119
+FPGA payload: openscope-scope (ALT — not the stock scope design)
+MCU: AT32F403A @ 240MHz
+SRAM: 224KB (EOPB0=0xFE)
+>
+>
+  PASS 37 Hz, centre                                index 512, off by +0.00 smp, level 99.3 (want 100), anchor 2, column 160
+  PASS 37 Hz, column 8                              index 512, off by -0.33 smp, level 99.1 (want 100), anchor 2, column 8
+  PASS 37 Hz, column 312                            index 512, off by +0.46 smp, level 99.7 (want 100), anchor 2, column 312
+  PASS 37 Hz, column -240                           index 112, off by -0.93 smp, level 98.5 (want 100), anchor 2, column -240
+  PASS 37 Hz, column -1120                          index -768, off by +1.12 smp, level 100.3 (want 100), anchor 2, column -1120
+  PASS 37 Hz, column -20000                         index -19648, off by -0.26 smp, level 99.1 (want 100), anchor 2, column -20000
+  PASS 37 Hz, column -57184                         index -56832, off by +1.47 smp, level 100.6 (want 100), anchor 2, column -57184
+  PASS 37 Hz, column 400                            index 752, off by +0.20 smp, level 99.6 (want 100), anchor 2, column 400
+  PASS 37 Hz, column 1008                           index 1008, off by -0.11 smp, level 99.3 (want 100), anchor 2, column 1008
+  PASS 101 Hz, centre                               index 512, off by +0.00 smp, level 99.6 (want 100), anchor 2, column 160
+  PASS 101 Hz, column 8                             index 512, off by +0.46 smp, level 100.7 (want 100), anchor 2, column 8
+  PASS 101 Hz, column 312                           index 512, off by -0.01 smp, level 99.6 (want 100), anchor 2, column 312
+  PASS 101 Hz, column -240                          index 112, off by +0.65 smp, level 101.3 (want 100), anchor 2, column -240
+  PASS 101 Hz, column -1120                         index -768, off by +0.83 smp, level 101.7 (want 100), anchor 2, column -1120
+  PASS 101 Hz, column -20000                        index -19648, off by +0.34 smp, level 100.5 (want 100), anchor 2, column -20000
+  PASS 101 Hz, column 400                           index 752, off by +0.17 smp, level 100.0 (want 100), anchor 2, column 400
+  PASS 101 Hz, column 1008                          index 1008, off by +0.40 smp, level 100.6 (want 100), anchor 2, column 1008
+  PASS 487 Hz, centre                               index 512, off by +0.00 smp, level 109.4 (want 100), anchor 2, column 160
+  PASS 487 Hz, column 8                             index 512, off by -0.74 smp, level 100.3 (want 100), anchor 2, column 8
+  PASS 487 Hz, column 312                           index 512, off by -0.05 smp, level 108.9 (want 100), anchor 2, column 312
+  PASS 487 Hz, column -240                          index 112, off by -0.52 smp, level 103.1 (want 100), anchor 2, column -240
+  PASS 487 Hz, column -1120                         index -768, off by -0.32 smp, level 105.5 (want 100), anchor 2, column -1120
+  PASS 487 Hz, column -20000                        index -19648, off by -0.52 smp, level 103.0 (want 100), anchor 2, column -20000
+  PASS 487 Hz, column 400                           index 752, off by -0.05 smp, level 108.9 (want 100), anchor 2, column 400
+  PASS 487 Hz, column 1008                          index 1008, off by -0.56 smp, level 102.6 (want 100), anchor 2, column 1008
+  PASS reference                                    index 512, off by +0.00 smp, level 100.0 (want 100), anchor 2, column 160
+  PASS stands still off the screen                  wanders by 0.30 smp over 20 records
+  PASS level moved while off the screen             index -768, off by +0.00 smp, level 70.6 (want 70), anchor 2, column -1120
+  PASS falling edge                                 index -768, off by +0.00 smp, level 98.4 (want 100), anchor 2, column -1120
+  PASS peak detect                                  early by 1.19 smp (want 1.6), mean of 12
+  PASS peak detect off again                        index -768, off by +0.21 smp, level 100.4 (want 100), anchor 2, column -1120
+  PASS time kept across timebases                   400 at 2.5 kS/s -> column -1840 at 12.5
+  PASS ... and the record follows                   index -1488, off by +1.13 smp, level 102.8 (want 100), anchor 2, column -1840
+  PASS ... and back                                 -240
+  PASS refuses past the end                         160
+  PASS keys: left                                   [144, 128, 112, 96, 80]
+  PASS keys: right                                  [96, 112, 128, 144, 160]
+  PASS NORMAL holds without a signal
+  PASS AUTO runs without a signal                   anchor 0
+  PASS signal back                                  index -768, off by +0.08 smp, level 100.0 (want 100), anchor 2, column -1120
+40/40

@@ -124,14 +124,13 @@ something in it with a known right answer.
 
 ## Ideas to pick up
 
-About half of the logic and two block RAMs are free, and each mode could load
-a design of its own. Nobody has built these yet.
+About a quarter of the logic is free. All four block RAMs are in use, but each
+mode could load a design of its own. Nobody has built these yet.
 
 **For the scope**
 
 - Triggers on pulse width, missing pulses, or a serial pattern
-- Longer records, using the spare block RAMs
-- Faster sampling. The design takes 12.5 million samples a second today
+- Longer records, in a design that gives up the second recorder's block RAMs
 
 **As something else**
 

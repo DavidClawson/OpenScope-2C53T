@@ -20,8 +20,8 @@
  * writes) is faithful and verifiable; the cal DATA is a TODO pending a
  * regenerated calibration once the scope acquisition path works.
  *
- * Shares DAC1/PA4 with the signal generator (dac_output.c). Scope and siggen are
- * mutually exclusive modes — do not run both at once.
+ * The signal generator is DAC2/PA5 (dac_output.c), so both can run at once. They
+ * share the DAC control register: each writes only its own half.
  */
 #ifndef SCOPE_TRIGGER_H
 #define SCOPE_TRIGGER_H

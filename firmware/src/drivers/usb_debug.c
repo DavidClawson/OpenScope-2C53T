@@ -61,6 +61,7 @@
 #include "../ui/scope_measure.h"
 #include "../ui/scope_timebase.h"
 #include "../dsp/trig_pos.h"
+#include "../dsp/trig_level.h"
 #include "../ui/scope_mask.h"
 #include "../ui/scope_record.h"
 #include "../tasks/remote_ops.h"
@@ -274,6 +275,48 @@ bool usb_debug_connected(void)
     return usbd_connect_state_get(&usb_core_dev) == USB_CONN_STATE_CONFIGURED;
 #endif
 }
+
+/* Raw CDC for the pre-scheduler backup image (usb_debug.h). No FreeRTOS calls:
+ * waits are spins that feed the watchdog. */
+#ifndef EMULATOR_BUILD
+#define USB_RAW_POLL_US       50u
+#define USB_RAW_TIMEOUT_POLLS (1000000u / USB_RAW_POLL_US)
+
+void usb_debug_raw_attach(void)
+{
+    usbd_disconnect(&usb_core_dev);
+    usb_delay_ms(50);
+    usbd_connect(&usb_core_dev);
+}
+
+uint16_t usb_debug_raw_read(uint8_t *buf)
+{
+    return usb_debug_connected() ? usb_vcp_get_rxdata(&usb_core_dev, buf) : 0;
+}
+
+bool usb_debug_raw_write(const uint8_t *data, uint32_t len)
+{
+    while (len > 0) {
+        uint16_t chunk = (len > USBD_CDC_IN_MAXPACKET_SIZE) ?
+                         USBD_CDC_IN_MAXPACKET_SIZE : (uint16_t)len;
+        uint32_t polls = 0;
+
+        for (;;) {
+            if (!usb_debug_connected()) return false;
+            if (s_usb.dtr_opened && !s_usb.dtr) return false;   /* port closed */
+            cdc_struct_type *pcdc = (cdc_struct_type *)usb_core_dev.class_handler->pdata;
+            if (pcdc->g_tx_completed) break;
+            if (++polls > USB_RAW_TIMEOUT_POLLS) return false;
+            wdt_counter_reload();
+            usb_delay_us(USB_RAW_POLL_US);
+        }
+        if (usb_vcp_send_data(&usb_core_dev, (uint8_t *)data, chunk) != SUCCESS) return false;
+        data += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+#endif
 
 /* USB CDC half of the console output (also the remote protocol's writer). */
 static void cdc_send_bytes(const uint8_t *data, uint16_t len)
@@ -853,20 +896,24 @@ static void cmd_status(void)
     usb_debug_printf(
         "PC0 edges: %lu\r\n"
         "acq latency: %lu ms (strobe -> commit, last cycle); poll reads before it: %lu (total %lu)\r\n"
-        "acq edge filter: %s  kept %lu  dropped %lu  unclassified %lu  shown-in-AUTO %lu\r\n"
-        "acq held records dropped after RUN/SINGLE/mask resume: %lu\r\n"
-        "acq rotation: %ld samples (seam of the last strobed record; -1 = none)\r\n"
-        "acq hdr CH1: %02X %02X %02X  CH2: %02X %02X %02X\r\n",
+        "acq edge filter: %s  kept %lu  dropped %lu  unclassified %lu  shown-in-AUTO %lu\r\n",
         (unsigned long)fpga.pc0_edges,
         (unsigned long)fpga.acq_last_latency_ms, (unsigned long)fpga.acq_polls_last, (unsigned long)fpga.acq_poll_reads,
         fpga_acq_edge_filter_get() ? "ON" : "OFF", (unsigned long)fpga.acq_edge_kept,
         (unsigned long)fpga.acq_edge_dropped, (unsigned long)fpga.acq_edge_unknown,
-        (unsigned long)fpga.acq_edge_starved,
-        (unsigned long)fpga.acq_held_dropped,
+        (unsigned long)fpga.acq_edge_starved);
+    /* A second print: one is cut off at 255 characters, and the last lines were. */
+    usb_debug_printf(
+        "acq held records dropped after RUN/SINGLE/mask resume: %lu\r\n"
+        "acq records made on request (AUTO, no trigger): %lu\r\n"
+        "acq rotation: %ld samples (seam of the last strobed record; -1 = none)\r\n"
+        "acq hdr CH1: %02X %02X %02X  CH2: %02X %02X %02X\r\n",
+        (unsigned long)fpga.acq_held_dropped, (unsigned long)fpga.acq_forced,
         (long)fpga.acq_last_rot,
         fpga.acq_hdr_ch1[0], fpga.acq_hdr_ch1[1], fpga.acq_hdr_ch1[2],
         fpga.acq_hdr_ch2[0], fpga.acq_hdr_ch2[1], fpga.acq_hdr_ch2[2]
     );
+    usb_debug_printf("channel routing: %s\r\n", fpga_channel_routing_read());
     usb_print_last_tx_frame();
     usb_print_recent_tx_frames();
 
@@ -2768,6 +2815,16 @@ static void cmd_fpga_autolive(const char *args)
     usb_debug_printf("acq AUTO live %s\r\n", fpga_acq_auto_live_get() ? "ON (every roll read once untriggered)" : "OFF (one roll read per budget)");
 }
 
+/* `fpga autoseek [on|off]` -- acq_seek.h: whole records in AUTO without a
+ * trigger, on stock's design. */
+static void cmd_fpga_autoseek(const char *args)
+{
+    while (*args == ' ') args++;
+    if (strncmp(args, "on", 2) == 0) fpga_acq_seek_set(true);
+    else if (strncmp(args, "off", 3) == 0) fpga_acq_seek_set(false);
+    usb_debug_printf("acq AUTO seek %s\r\n", fpga_acq_seek_get() ? "ON (whole records without a trigger)" : "OFF (the memory as read)");
+}
+
 /* `fpga holdlog [on|off]` -- EXP-72: per-handover interval log, recorded by
  * the acq task (no shell traffic in the window). No argument dumps it. */
 static void cmd_fpga_holdlog(const char *args)
@@ -2986,18 +3043,32 @@ static void cmd_fpga_scope_level(const char *args)
     while (*args == ' ') args++;
     scope_state_t *ss = scope_state_get();
     if (*args) {
-        int neg = 0; uint32_t lv = 0; const char *p = args;
-        if (*p == '-') { neg = 1; p++; }
-        if (parse_int(p, &lv) != 0 || lv > 100u) {
-            usb_send_str("usage: fpga scope level [-100..100]\r\n"); return;
+        uint32_t lv = 0; const char *p = args;
+        const bool q4 = strncmp(p, "x16 ", 4) == 0, neg = !q4 && *p == '-';
+        p += q4 ? 4 : neg ? 1 : 0;
+        if (parse_int(p, &lv) != 0 || (q4 ? lv < TRIG_LEVEL_Q4_MIN || lv > TRIG_LEVEL_Q4_MAX : lv > 100u)) {
+            usb_send_str("usage: fpga scope level [-100..100 | x16 16..4064]\r\n"); return;
         }
-        ss->trigger.level = neg ? -(int)lv : (int)lv;
-        if (!fpga_apply_trigger_level(ss->trigger.level)) {
+        if (!(q4 ? fpga_apply_trigger_q4((int32_t)lv) : fpga_apply_trigger_level(neg ? -(int)lv : (int)lv))) {
             usb_send_str("acq task would not park — reg 0x08 NOT written\r\n"); return;
         }
     }
-    usb_debug_printf("trigger level %d -> reg 0x08 code 0x%02X in force (boot reconcile wrote 0x%02X)\r\n",
-                     ss->trigger.level, fpga_acq_trig_code_get(), fpga_trigger_reconcile_code());
+    const int32_t q = fpga_acq_trig_q4_get();
+    usb_debug_printf("trigger level %d -> reg 0x08 code 0x%02X in force (boot reconcile wrote 0x%02X); exactly %ld/16\r\n",
+                     ss->trigger.level, fpga_acq_trig_code_get(), fpga_trigger_reconcile_code(), (long)q);
+    /* The two samples either side of the trigger in the record on the screen,
+     * in 1/256 codes: in NORMAL the level lies between them. */
+    const volatile uint8_t *b = fpga_acq_trig_source_get() ? fpga_get_ch2_buf() : fpga_get_ch1_buf();
+    int32_t i = -1;
+    if (b != NULL && fpga_data_ready() && fpga_acq_record_time_ordered() &&
+        fpga_acq_trig_index(b, ss->trigger.edge == TRIG_RISING, &i) && i >= 1 && i < (int32_t)FPGA_ADC_BUF_SIZE) {
+        const uint32_t g = fpga_acq_frame_generation();
+        const volatile int8_t *fr = fpga_acq_frac(b);
+        const int32_t x = ((int32_t)b[i - 1] - (int32_t)FPGA_ADC_OFFSET) * 256 + (fr ? fr[i - 1] : 0);
+        const int32_t y = ((int32_t)b[i] - (int32_t)FPGA_ADC_OFFSET) * 256 + (fr ? fr[i] : 0);
+        if (g == fpga_acq_frame_generation() && !(g & 1u))
+            usb_debug_printf("record %lu: %ld -> %ld /256\r\n", (unsigned long)g, (long)x, (long)y);
+    }
 }
 
 /* `fpga acqgate [on|off]` — stock's PRE-read gate (EXP-29/30). Pairs with
@@ -8266,9 +8337,9 @@ static void mask_print_status(void)
         usb_send_str("\r\n");
     }
     if (s.state == MASK_PF_READY) {
-        usb_debug_printf("taught under: range %u/%u coupling %u/%u tb 0x%02X trig code %u %s src CH%u  spread %u cnt\r\n",
+        usb_debug_printf("taught under: range %u/%u coupling %u/%u tb 0x%02X trig level %u/16 %s src CH%u  spread %u cnt\r\n",
                          s.cond.range[0], s.cond.range[1], s.cond.coupling[0], s.cond.coupling[1],
-                         s.cond.timebase, s.cond.trig_code, s.cond.trig_edge ? "falling" : "rising",
+                         s.cond.timebase, s.cond.trig_q4, s.cond.trig_edge ? "falling" : "rising",
                          (unsigned)s.cond.trig_src + 1u, (unsigned)s.spread);
     }
     usb_debug_printf("tested %lu  pass %lu  fail %lu  skipped %lu  missed %lu  max-consec-fail %lu\r\n",
@@ -8583,6 +8654,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga pollgap [ms]               Poll cadence after the poll start (EXP-54; default 30)\r\n"),
     CMD_A("fpga autolive", cmd_fpga_autolive, 0,
           "fpga autolive [on|off]          AUTO: show every untriggered read (EXP-72)\r\n"),
+    CMD_A("fpga autoseek", cmd_fpga_autoseek, 0,
+          "fpga autoseek [on|off]          AUTO: whole records without a trigger\r\n"),
     CMD_A("fpga holdlog", cmd_fpga_holdlog, 0,
           "fpga holdlog [on|off]           Per-handover interval log (EXP-72); no arg = dump\r\n"),
     CMD_A("fpga holdread", cmd_fpga_holdread, 0,
@@ -8596,7 +8669,7 @@ static const shell_cmd_t shell_cmds[] = {
     CMD_A("fpga scope trigmode", cmd_fpga_scope_trigmode, 0,
           "fpga scope trigmode [auto|normal|single]  Acq wait policy (EXP-43)\r\n"),
     CMD_A("fpga scope level", cmd_fpga_scope_level, 0,
-          "fpga scope level [-100..100]    Digital trigger level -> reg 0x08 code (EXP-41)\r\n"),
+          "fpga scope level [n | x16 n]     Trigger level, -100..100 or in 1/16 ADC codes (reg 0x08)\r\n"),
     CMD_A("fpga scope timebase", cmd_fpga_scope_timebase, 0,
           "fpga scope timebase [code]      Set timebase in BOTH display state and reg 0x01 (hex)\r\n"),
     CMD_A("fpga scope center", cmd_fpga_scope_center, 0,

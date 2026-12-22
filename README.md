@@ -40,7 +40,7 @@
 - Four color themes, and settings that survive a power cycle
 - Installs over USB with the case closed
 
-**Not there yet:** math channels, protocol decoders, the Bode plot and saving screenshots on the device. The signal generator runs, but nobody has checked its output under this firmware. [The status page](docs/status.md) says how far each feature has been tested.
+**Not there yet:** math channels, protocol decoders, the Bode plot and saving screenshots on the device. The signal generator works, but its output has only been checked with the scope itself. [The status page](docs/status.md) says how far each feature has been tested.
 
 ## New
 
@@ -85,7 +85,7 @@ Every step, wrong turns included, is in the [devlog](docs/devlog/README.md).
 
 FNIRSI's bootloader stays in place, so you can put the original firmware back the same way. The [install guide](docs/install.md) has the details and the recovery steps.
 
-To build it yourself, see [Building OpenScope](docs/building.md). There's also an [emulator](emulator/README.md), so you can try the interface without a scope.
+To build it yourself, see [Building OpenScope](docs/building.md). To try the interface without a scope, open the [simulator in your browser](https://davidclawson.github.io/OpenScope-2C53T/sim/). You can also use it to [translate the screens](translations/README.md). There's a fuller [emulator](emulator/README.md) for development.
 
 ## Help wanted
 

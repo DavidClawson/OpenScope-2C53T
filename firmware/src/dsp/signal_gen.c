@@ -4,8 +4,8 @@
  * Uses a 32-bit phase accumulator for precise frequency generation
  * from 0.1 Hz to 25 kHz. 8 waveform types with duty cycle control.
  *
- * When output is enabled, generates samples into the DAC hardware
- * buffer (12-bit unsigned, 0-4095) and drives PA4 via DMA.
+ * When output is enabled, one cycle goes into the DAC buffer (12-bit codes) and
+ * DMA plays it on the GEN jack (dac_output.c).
  */
 
 #include "signal_gen.h"
@@ -169,27 +169,68 @@ void siggen_init(const siggen_config_t *cfg)
     g_tuning_word = 0;
 }
 
+/* One sample at `phase`, scaled by amplitude and offset: -32767..+32767. */
+static int32_t shaped_sample(uint32_t phase)
+{
+    float amp_scale = g_config.amplitude_vpp / 3.3f;
+    if (amp_scale > 1.0f) amp_scale = 1.0f;
+    if (amp_scale < 0.0f) amp_scale = 0.0f;
+
+    int32_t v = (int32_t)((float)generate_raw_sample(phase) * amp_scale);
+    v += (int32_t)(g_config.offset_v / 3.3f * 32767.0f);
+    if (v > 32767) v = 32767;
+    if (v < -32767) v = -32767;
+    return v;
+}
+
 void siggen_fill_buffer(int16_t *buffer, uint16_t num_samples, float sample_rate)
 {
     if (!buffer || num_samples == 0 || sample_rate <= 0.0f) return;
 
     g_tuning_word = compute_tuning_word(g_config.frequency_hz, sample_rate);
-
-    float amp_scale = g_config.amplitude_vpp / 3.3f;
-    if (amp_scale > 1.0f) amp_scale = 1.0f;
-    if (amp_scale < 0.0f) amp_scale = 0.0f;
-
-    int32_t offset_counts = (int32_t)(g_config.offset_v / 3.3f * 32767.0f);
-
     for (uint16_t i = 0; i < num_samples; i++) {
-        int32_t raw = generate_raw_sample(g_phase_acc);
-        int32_t scaled = (int32_t)((float)raw * amp_scale);
-        scaled += offset_counts;
-        if (scaled > 32767) scaled = 32767;
-        if (scaled < -32767) scaled = -32767;
-        buffer[i] = (int16_t)scaled;
+        buffer[i] = (int16_t)shaped_sample(g_phase_acc);
         g_phase_acc += g_tuning_word;
     }
+}
+
+void siggen_fill_dac(uint16_t *codes, uint16_t samples)
+{
+    for (uint16_t i = 0; i < samples; i++) {
+        uint32_t phase = (uint32_t)(((uint64_t)i << 32) / samples);
+        codes[i] = (uint16_t)((shaped_sample(phase) + 32768) >> 4);
+    }
+}
+
+float siggen_timing(float freq_hz, siggen_timing_t *out)
+{
+    if (freq_hz < 0.1f) freq_hz = 0.1f;
+    if (freq_hz > 25000.0f) freq_hz = 25000.0f;
+
+    const double cycle = SIGGEN_TIMER_HZ / (double)freq_hz;     /* ticks */
+    double most = cycle * (SIGGEN_MAX_SPS / SIGGEN_TIMER_HZ);
+    if (most > (double)SIGGEN_MAX_SAMPLES) most = (double)SIGGEN_MAX_SAMPLES;
+    const uint32_t hi = (uint32_t)most;
+
+    /* Trying a range of cycle lengths makes most round frequencies exact. */
+    double best_err = 1e30, best_hz = 0.0;
+    for (uint32_t n = hi; n > hi / 2u; n--) {
+        const double ticks = cycle / (double)n;
+        const uint32_t div = (uint32_t)(ticks / 65536.0) + 1u;
+        uint32_t pr = (uint32_t)(ticks / (double)div + 0.5);
+        if (pr > 65536u) pr = 65536u;
+        const double got = (double)n * (double)div * (double)pr;
+        const double err = got > cycle ? got - cycle : cycle - got;
+        if (err < best_err) {
+            best_err = err;
+            best_hz = SIGGEN_TIMER_HZ / got;
+            out->samples = (uint16_t)n;
+            out->div = (uint16_t)(div - 1u);
+            out->pr = (uint16_t)(pr - 1u);
+        }
+        if (err == 0.0) break;
+    }
+    return (float)best_hz;
 }
 
 void siggen_set_frequency(float freq_hz)
@@ -223,67 +264,28 @@ void siggen_set_offset(float offset_v)
     siggen_update_dac();
 }
 
-/*
- * Fill the DAC hardware buffer and start/restart output.
- * Converts the DDS engine's int16 samples (-32767..+32767)
- * to 12-bit unsigned DAC values (0..4095).
- *
- * sample_rate = frequency_hz × DAC_BUFFER_SIZE
- * This gives exactly one waveform cycle per buffer.
- */
+/* Play the current settings on the GEN jack, if the output is on. */
 static void siggen_update_dac(void)
 {
 #ifndef EMULATOR_BUILD
     if (!g_config.output_enabled) return;
 
-    /* One complete cycle in the buffer.
-     * sample_rate = freq × buffer_size so DDS wraps exactly once. */
-    uint32_t sample_rate = (uint32_t)(g_config.frequency_hz * DAC_BUFFER_SIZE);
-    if (sample_rate < 256) sample_rate = 256;      /* ~1 Hz minimum */
-    if (sample_rate > 6400000) sample_rate = 6400000; /* ~25 kHz max */
-
-    /* Generate one cycle of int16 samples into a temp buffer */
-    int16_t temp[DAC_BUFFER_SIZE];
-    uint32_t saved_phase = g_phase_acc;
-    g_phase_acc = 0;  /* Start from phase 0 for clean cycle */
-    siggen_fill_buffer(temp, DAC_BUFFER_SIZE, (float)sample_rate);
-    g_phase_acc = saved_phase;
-
-    /* Convert int16 (-32767..+32767) → uint12 (0..4095) */
-    uint16_t *dac_buf = dac_output_get_buffer();
-    for (int i = 0; i < DAC_BUFFER_SIZE; i++) {
-        int32_t val = (int32_t)temp[i] + 32768;  /* Shift to 0..65535 */
-        val = val >> 4;                            /* Scale to 0..4095 */
-        if (val > 4095) val = 4095;
-        if (val < 0) val = 0;
-        dac_buf[i] = (uint16_t)val;
-    }
-
-    /* Start or restart DMA output at the computed rate */
-    dac_output_start(sample_rate);
+    siggen_timing_t t;
+    (void)siggen_timing(g_config.frequency_hz, &t);
+    dac_output_pause();
+    siggen_fill_dac(dac_output_get_buffer(), t.samples);
+    dac_output_start(t.samples, t.div, t.pr);
 #endif
 }
 
 void siggen_enable(bool enable)
 {
-#if FPGA_WARM_HANDOFF_TEST
-    /* Warm-handoff build: siggen shares DAC1/PA4 with the scope trigger
-     * reference armed at fpga_init (scope_trigger_dac_raw(2048)), and the
-     * disable path's dac_output_stop() would clear D1EN and leave PA4
-     * high-impedance — silently killing capture for the rest of the boot,
-     * with the LCD symptom indistinguishable from a failed handoff. Keep the
-     * toggle fully inert (config flag too, so the UI never claims ON). */
-    (void)enable;
-    return;
-#else
     g_config.output_enabled = enable;
 #ifndef EMULATOR_BUILD
-    if (enable) {
+    if (enable)
         siggen_update_dac();
-    } else {
+    else
         dac_output_stop();
-    }
-#endif
 #endif
 }
 
@@ -291,6 +293,7 @@ siggen_waveform_t siggen_cycle_waveform(void)
 {
     g_config.waveform = (siggen_waveform_t)((g_config.waveform + 1) % SIGGEN_WAVEFORM_COUNT);
     g_phase_acc = 0;
+    siggen_update_dac();
     return g_config.waveform;
 }
 
@@ -299,6 +302,7 @@ void siggen_set_duty_cycle(uint8_t pct)
     if (pct < 10) pct = 10;
     if (pct > 90) pct = 90;
     g_config.duty_cycle_pct = pct;
+    siggen_update_dac();
 }
 
 float siggen_amplitude_up(void)

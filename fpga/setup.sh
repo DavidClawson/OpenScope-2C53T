@@ -15,12 +15,13 @@ JOBS=${JOBS:-$(nproc)}
 export PYTHONHASHSEED=0
 
 fetch() {   # url rev dir patch
-    if [ ! -e "$T/$3/.patched" ]; then
+    local sum; sum=$(sha256sum < "patches/$4")      # a changed patch means a fresh copy
+    if [ "$(cat "$T/$3/.patched" 2>/dev/null)" != "$sum" ]; then
         rm -rf "${T:?}/$3"
         git clone -q --filter=blob:none "$1" "$T/$3"
         git -C "$T/$3" checkout -q "$2"
         git -C "$T/$3" apply "$F/patches/$4"
-        touch "$T/$3/.patched"
+        echo "$sum" > "$T/$3/.patched"
     fi
 }
 # Yosys, Icarus Verilog. Set OSS_CAD_SUITE to use a copy you already have.

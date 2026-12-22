@@ -386,6 +386,7 @@ typedef struct {
     volatile uint32_t acq_edge_unknown;    /* edge filter: not classifiable -> committed unfiltered */
     volatile uint32_t acq_edge_starved;    /* edge filter: other edge, shown as free-run (AUTO, nothing for a budget); not in dropped */
     volatile uint32_t acq_single_discards; /* SINGLE: first read after an arm, held from before it (2026-12-16) */
+    volatile uint32_t acq_forced;          /* AUTO: whole records without a trigger (own design acq_force.h, stock's acq_seek.h) */
     volatile uint32_t acq_held_dropped;    /* handovers on the first read after a hold (STOP, SINGLE, mask): stale, not shown */
     volatile uint32_t pc0_edges;           /* PC0 (data-ready) falling edges via EXINT0.
                                             * One per fresh ready event — the instrument
@@ -1107,6 +1108,10 @@ uint32_t fpga_usart_baudr(void);
  * (1=CH1, 2=CH2, 3=BOTH) is a 2-bit code on PC1/PC2, NOT just SPI3 op 0x02;
  * leaving those pins floating routes CH1 into both converters. */
 void    fpga_set_channel_mask(uint8_t mask);
+/* Set PC1/PC2 from scope_state's channel enables: call after changing them. */
+void    fpga_apply_channel_routing(void);
+/* The routing as the pins read now, in words (not what was last written). */
+const char *fpga_channel_routing_read(void);
 void    fpga_set_meter_mux(bool enable);
 extern volatile bool fpga_meter_needs_activation;
 
@@ -1152,6 +1157,7 @@ bool    fpga_acq_peak_set(bool on);
 typedef enum { FPGA_ACQ_PLAIN = 0, FPGA_ACQ_PEAK, FPGA_ACQ_AVERAGE, FPGA_ACQ_MODES } fpga_acquire_t;
 bool            fpga_acq_mode_set(fpga_acquire_t m);   /* false: not with this bitstream */
 fpga_acquire_t fpga_acq_mode_requested(void);
+bool            fpga_acq_mode_possible(fpga_acquire_t m);   /* at the timebase in force */
 fpga_acquire_t fpga_acq_mode_active(void);             /* what the FPGA was last told */
 /* The fractions (dsp/avg_sample.h) that go with p, a pointer into the CH1 or
  * CH2 record, or NULL when the record in the buffers was not averaged. */
@@ -1199,6 +1205,11 @@ bool    fpga_apply_timebase(uint8_t code);
 bool    fpga_apply_trigger_level(int level);
 uint8_t fpga_trigger_code_from_level(int level);
 uint8_t fpga_acq_trig_code_get(void);
+/* The same in 1/16 ADC codes (trig_level.h); stores it in scope_state too, but
+ * only if it was written. Stock's FPGA design gets the nearest whole code. */
+bool    fpga_apply_trigger_q4(int32_t q4);
+int32_t fpga_acq_trig_q4_get(void);
+bool    fpga_acq_fine_level(void);      /* levels between two codes mean something now */
 bool    fpga_acq_auto_wait_is_override(void);
 void     fpga_acq_pair_gap_set(uint16_t ms);
 void     fpga_acq_post_edge_set(uint16_t ms);
@@ -1221,6 +1232,8 @@ uint16_t fpga_holdlog_count(void);
 bool     fpga_holdlog_get(uint16_t i, fpga_holdlog_ent_t *out);
 void     fpga_acq_auto_live_set(bool on);
 bool     fpga_acq_auto_live_get(void);
+void     fpga_acq_seek_set(bool on);        /* acq_seek.h */
+bool     fpga_acq_seek_get(void);
 void     fpga_acq_edge_filter_set(bool on);    /* MCU-side trigger edge filter (EXP-55 follow-up) */
 bool     fpga_acq_edge_filter_get(void);
 /* true when the latest committed record was un-rotated at its seam, so the

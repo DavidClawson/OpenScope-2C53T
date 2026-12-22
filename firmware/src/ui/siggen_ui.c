@@ -22,7 +22,8 @@ static int fmt_float1(char *buf, float val)
     return i;
 }
 
-/* Draw the signal generator screen */
+/* Draw the signal generator screen: rows 16-223. The bottom bar is
+ * draw_siggen_hints(). */
 void draw_siggen_screen(uint32_t frame)
 {
     (void)frame;
@@ -50,7 +51,7 @@ void draw_siggen_screen(uint32_t frame)
     }
 
     /* Parameter display below waveform */
-    uint16_t param_y = 120;
+    uint16_t param_y = 112;
     uint16_t label_x = 20;
     uint16_t value_x = 120;
 
@@ -131,14 +132,20 @@ void draw_siggen_screen(uint32_t frame)
 
     /* Output state - prominent */
     if (cfg->output_enabled) {
-        font_draw_string(value_x, param_y + 88, "OUTPUT ON",
+        font_draw_string(value_x, param_y + 86, "OUTPUT ON",
                          th->success, th->background, &font_large);
     } else {
-        font_draw_string(value_x, param_y + 88, "OUTPUT OFF",
+        font_draw_string(value_x, param_y + 86, "OUTPUT OFF",
                          th->warning, th->background, &font_large);
     }
+    draw_gen_sign();        /* now, not at the status bar's next second */
+}
 
-    /* Hint bar at bottom */
-    font_draw_string(label_x, param_y + 112, "UP/DN:Amp L/R:Duty SEL:Wave OK:On/Off",
-                     th->text_secondary, th->background, &font_small);
+/* The keys, in the bottom bar. What they set is on the panel above. */
+void draw_siggen_hints(void)
+{
+    const theme_t *th = theme_get();
+    font_draw_string(4, LCD_HEIGHT - 14,
+                     "SELECT:Wave  PRM:Freq  U/D:Amp  L/R:Duty  OK:On/Off",
+                     th->text_secondary, th->status_bar_bg, &font_small);
 }
