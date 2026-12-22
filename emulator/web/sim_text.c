@@ -185,7 +185,8 @@ int sim_snprintf(char *buf, size_t size, const char *fmt, ...)
 
 /* ---- what is on the screen ----------------------------------------------- */
 enum { LEFT, RIGHT, CENTER, BOX };
-typedef struct { char en[64], args[96]; int how, at, x, y, w, h, box, font, size; } text_t;
+/* alt: the font the firmware switches to when the text is too wide, or -1. */
+typedef struct { char en[64], args[96]; int how, at, x, y, w, h, box, font, size, alt; } text_t;
 static text_t seen[96];
 static int seen_n;
 
@@ -206,7 +207,7 @@ static void note(const char *s, const font_t *f, int how, int at, int x, int y, 
         if (seen[i].y == y && seen[i].how == how && seen[i].at == at) drop(i);
     if (!*s || font < 0 || seen_n == 96) return;
     text_t *t = &seen[seen_n++];
-    *t = (text_t){ .how = how, .at = at, .x = x, .y = y, .w = w, .h = f->height, .box = box, .font = font };
+    *t = (text_t){ .how = how, .at = at, .x = x, .y = y, .w = w, .h = f->height, .box = box, .font = font, .alt = -1 };
     snprintf(t->en, sizeof t->en, "%s", s);
     for (unsigned k = 0; k < 128; k++) {        /* newest first */
         const unsigned i = (made_n - 1 - k) % 128;
@@ -222,6 +223,7 @@ static void note(const char *s, const font_t *f, int how, int at, int x, int y, 
 static int room(const text_t *t)
 {
     if (t->how == BOX) return t->box;
+    if (t->how == CENTER && t->alt >= 0) return LCD_WIDTH - 8;
     if (t->how == CENTER) return 2 * (t->at < LCD_WIDTH - t->at ? t->at : LCD_WIDTH - t->at);
     int lo = 0, hi = LCD_WIDTH;
     for (int i = 0; i < seen_n; i++) {
@@ -259,8 +261,8 @@ void sim_text_dump(FILE *f)
         fputc('{', f);
         json(f, "en", t->en);
         json(f, "args", t->args);
-        fprintf(f, "\"font\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"room\":%d,\"size\":%d}\n",
-                t->font, t->x, t->y, t->w, t->h, room(t), t->size);
+        fprintf(f, "\"font\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"room\":%d,\"size\":%d,\"alt\":%d}\n",
+                t->font, t->x, t->y, t->w, t->h, room(t), t->size, t->alt);
     }
 }
 
@@ -285,6 +287,8 @@ uint16_t font_draw_string_center(uint16_t xc, uint16_t y, const char *s, uint16_
 {
     const uint16_t w = fw_draw_string_center(xc, y, tr(s), fg, bg, with_page(f));
     note(s, f, CENTER, xc, xc - w / 2, y, w, 0);
+    /* A page title (settings_ui.c draw_page_title). */
+    if (f == &font_large && y == 20 && *s) seen[seen_n - 1].alt = 1;
     return w;
 }
 uint16_t font_draw_string_box(uint16_t x, uint16_t y, uint16_t w, const char *s, uint16_t fg, uint16_t bg,
@@ -293,11 +297,17 @@ uint16_t font_draw_string_box(uint16_t x, uint16_t y, uint16_t w, const char *s,
     const uint16_t tw = fw_draw_string_box(x, y, w, tr(s), fg, bg, with_page(f), align);
     const int lead = align == FONT_ALIGN_RIGHT ? w - tw : align == FONT_ALIGN_CENTER ? (w - tw) / 2 : 0;
     note(s, f, BOX, x, x + lead, y, tw, w);
+    /* The meter's verdict box steps down to the small font (meter_ui.c LIM_BOX). */
+    if (align == FONT_ALIGN_CENTER && x == 216 && w == 100 && seen_n && seen[seen_n - 1].at == x) {
+        seen[seen_n - 1].box = w - 4;
+        seen[seen_n - 1].alt = 0;
+    }
     /* A popup's box grows with its text (scope_ui.c popup_rect), and it keeps
      * 31 letters. */
     if (align == FONT_ALIGN_CENTER && w == tw + 22 && seen_n && seen[seen_n - 1].at == x) {
         text_t *t = &seen[seen_n - 1];
         t->box = LCD_WIDTH - 28;
+        if (f == &font_large) t->alt = 1;
         if (!t->size || t->size > 32) t->size = 32;
     }
     return tw;
