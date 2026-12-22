@@ -105,6 +105,11 @@ def settings(b):
                      ("ch1.coupling", 1), ("trig.level", -20), ("running", 0), ("running", 1), ("ch2.enabled", 1), ("trig.source", 1)):
             r = b.set(k, v); b.rec("%s = %d" % (k, v), isinstance(r, dict) and r[k] == v, r if isinstance(r, str) else "")
         r = b.get(); b.rec("the FPGA has the timebase", r["timebase.hw"] == 0x0F, "0x%02X" % r["timebase.hw"])
+        # The pins, read back: the STATE byte alone cannot see CH2 fed from CH1 (#168).
+        routing = lambda: re.search(r"channel routing: (.*)", b.sh("status")).group(1).strip()
+        for on, want in ((0, "PC2 H PC1 H"), (1, "PC2 H PC1 L")):
+            b.set("ch2.enabled", on); t = routing(); b.rec("input routing, CH2 %s" % ("on" if on else "off"), t.startswith(want), t)
+        b.set("trig.source", 1)
         r = b.set("ch2.enabled", 0); b.rec("source follows a channel switched off", isinstance(r, dict) and r["trig.source"] == 0)
         for name, want, cmd, p in (
                 ("timebase 21", "BAD_ARG", SET, b"\x10\x15"), ("unknown tag", "UNKNOWN_KEY", SET, b"\x40\x01"),

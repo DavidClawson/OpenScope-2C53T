@@ -321,7 +321,9 @@ static bool set_trig_source(uint8_t src)
 
 /* CH1/CH2 on/off (scope_channel_key + trig_source_follow_channels): the
  * channel menu closes with its channel, the selection moves to the channel
- * still on, and the trigger source follows a channel that went off. */
+ * still on, and the trigger source follows a channel that went off. The
+ * input routing (PC1/PC2) follows both ways, as on the keys (#168): without
+ * it a CH2 switched on here shows CH1's signal. */
 static esp_apply_result_t set_channel_enabled(uint8_t c, bool on)
 {
     scope_state_t *ss = scope_state_get();
@@ -332,12 +334,14 @@ static esp_apply_result_t set_channel_enabled(uint8_t c, bool on)
         return ESP_APPLY_OK;
     if (on) {
         ch->enabled = true;
+        fpga_apply_channel_routing();
         return ESP_APPLY_OK;
     }
     const bool src_here = (ss->trigger.source == (c ? TRIG_SRC_CH2 : TRIG_SRC_CH1));
     if (src_here && other->enabled && !set_trig_source((uint8_t)(1u - c)))
         return ESP_APPLY_HW_REFUSED;        /* nothing changed: the source write failed */
     ch->enabled = false;
+    fpga_apply_channel_routing();
     if (active_channel == c) {
         if (scope_menu_get() == SCOPE_MENU_CHANNEL)
             scope_menu_reset();
