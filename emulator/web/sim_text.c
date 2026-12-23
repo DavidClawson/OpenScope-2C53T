@@ -222,7 +222,13 @@ static void note(const char *s, const font_t *f, int how, int at, int x, int y, 
 /* How wide text i may get: its box, or up to the next text or the edge. */
 static int room(const text_t *t)
 {
-    if (t->how == BOX) return t->box;
+    if (t->how == BOX && t->box) return t->box;
+    if (t->how == BOX) {                /* a strip label: 3 px before its value */
+        int end = LCD_WIDTH;
+        for (int i = 0; i < seen_n; i++)
+            if (seen[i].y == t->y && seen[i].x > t->x && seen[i].x < end) end = seen[i].x;
+        return end - 3 - t->x;
+    }
     if (t->how == CENTER && t->alt >= 0) return LCD_WIDTH - 8;
     if (t->how == CENTER) return 2 * (t->at < LCD_WIDTH - t->at ? t->at : LCD_WIDTH - t->at);
     int lo = 0, hi = LCD_WIDTH;
@@ -302,6 +308,9 @@ uint16_t font_draw_string_box(uint16_t x, uint16_t y, uint16_t w, const char *s,
         seen[seen_n - 1].box = w - 4;
         seen[seen_n - 1].alt = 0;
     }
+    /* A measurement strip label's box is as wide as the label, and the value
+     * gets the rest of the cell (scope_strip.c). */
+    if (align == FONT_ALIGN_RIGHT && w == tw + 1 && seen_n && seen[seen_n - 1].at == x) seen[seen_n - 1].box = 0;
     /* A popup's box grows with its text (scope_ui.c popup_rect), and it keeps
      * 31 letters. */
     if (align == FONT_ALIGN_CENTER && w == tw + 22 && seen_n && seen[seen_n - 1].at == x) {
