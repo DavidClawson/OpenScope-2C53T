@@ -104,10 +104,11 @@ would still be a valid bootloader image, and nothing would have flagged the loss
 Copying it out under a name that says what it is removes that failure mode.
 
 **Do not delete, truncate, or "clean up" the page files in this directory.** They are
-not regenerable: no firmware we hold computes these values from a measurement (an
-exhaustive scan of the stock image found `master_init` to be the only writer of that RAM
-region), so if a unit's physical page is ever erased there is nothing to restore it from
-except its copy here.
+to be treated as irreplaceable: if a unit's physical page is ever erased, its copy here is
+the only proven way back. *(Corrected 2026-12-23: this said no firmware we hold computes
+these values. Stock does have a routine that measures and rewrites the table, started by
+holding AUTO in scope mode. Whether it gives the factory values back is untested:
+[EXP-105](../../docs/experiments/2026-12-23-105-hold-auto-calibration.md).)*
 
 With unit #1's page here under its own name, `../factory_iap_bootloader_2C53T.bin` no
 longer carries it: #38 trimmed that archive to its 24 KB of code, because the full 28 KB

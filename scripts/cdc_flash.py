@@ -321,7 +321,9 @@ def stage(s, args, data: bytes, crc: int) -> int | None:
     s.write(f"fwload {len(data)} {crc:08X} {args.slot}\r\n".encode())
     got = read_until(s, b"GO ", 5.0)
     if b"GO " not in got:
-        print("device did not accept fwload", file=sys.stderr)
+        print("device did not accept fwload. If it is running FNIRSI's V1.3.0 or later: "
+              "that has the same USB ID as OpenScope but no fwload; use iap_flash.py",
+              file=sys.stderr)
         return 1
 
     t0 = time.time()
