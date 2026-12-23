@@ -2,7 +2,8 @@
 
 - **Date:** prepared 2026-12-23, not run yet
 - **Unit:** bench unit #1
-- **Build:** stock V1.2.0 (`APP_2C53T_V1.2.0_251015.bin`), read back with the v0.6.0-rc3 `caldump` image
+- **Build:** stock V1.2.0 (`APP_2C53T_V1.2.0_251015.bin`), read back with the v0.6.0-rc3 `caldump` image;
+  `make guest-coldtrace-calerase` for `cal backup` / `erase` / `restore`
 - **Status:** OPEN
 
 ## 1. Problem
@@ -24,6 +25,30 @@ factory values back?
 
 So the table should reach flash at a **normal power-off**, and be lost on a pinhole reset.
 
+While it runs, stock shows "Awaiting auto-correction..." (`0x0801C93A`) and ignores the keys
+(`0x08040074`). The box going away is the end.
+
+A blank page makes stock load its built-in defaults (`0x0802D19E`), which is what a unit that
+lost its page starts from.
+
+### What emulation says
+
+`scripts/stock_hold_auto_emu.py` runs stock's own loader and calibration code on a simulated
+front end whose true values are a real unit's page. It tests the algorithm, not the hardware.
+
+| Start and conditions | Entries within 8 of the truth | Finished |
+|---|---|---|
+| blank page (defaults), unit #1's page as the truth | 18 → **120** of 120, worst 2 | yes |
+| same with unit #3's or maksidze's page as the truth | 23 → 120, 16 → 120 | yes |
+| starting from unit #1's own table | 120 → 120, worst 1 | yes |
+| noise of 6 codes rms | 120, worst 4 | yes |
+| **2 ADC codes of voltage left on the inputs** | **0**, all about 16 off | **yes** |
+| CH2 stuck at mid-scale | CH2 entries ruined | never |
+| front end with inverted polarity (control) | 18 | never |
+
+So a voltage on the input spoils the whole table and nothing on the screen says so. And if the
+box never goes away, leave with the **pinhole**: POWER would save the half-done table.
+
 ## 2. Hypothesis
 Holding AUTO with nothing connected re-measures the table, and the result is this unit's
 factory table to within the routine's own step.
@@ -40,17 +65,30 @@ Two different units can't pass by chance: unit #1 against unit #3 has 27 of 120 
 against maksidze's 20 of 120 (median differences 32 and 23).
 
 ## 3. Procedure
-Flash everything through the factory `IAP` drive. Leave caldump as in
-[install.md](../install.md), step 4. Run `cal_usb_backup.py` for every page.
+
+### Part 0: prove the way back, before stock is involved
+`cal restore` has never been run on a unit.
 
 1. Flash caldump, save **page A**. Check its table against
    `archive/factory_cal/unit1_mcu_settings_page_0x08006000.bin`. Copy A to a second disk.
    **Stop if A is not a good page.**
+2. Flash the `calerase` image. `cal backup`, then `cal status`: `match : yes`, and the CRC is
+   page A's.
+3. `cal erase CONFIRM`, then `cal status`: live page blank, backup still valid.
+4. `cal restore CONFIRM`, then `cal status`: `match : yes`, CRC as in step 2.
+
+**If 4 fails, stop.** Page A goes back over ROM DFU (install.md, needs the case open).
+
+### Part 1: from the factory table
+Flash everything through the factory `IAP` drive. Leave caldump as in
+[install.md](../install.md), step 4. Run `cal_usb_backup.py` for every page.
+
+1. (Page A is saved, part 0.)
 2. Flash stock V1.2.0. Let it start, touch nothing, unplug USB, power off with POWER.
 3. Flash caldump, save **page B**.
 4. Flash stock V1.2.0. Disconnect both probes, go to scope mode, let it warm up 10 minutes.
-   Hold AUTO. Film the screen: what it shows, how long it takes and how it ends are unknown.
-   Don't touch anything until it is clearly done.
+   Hold AUTO and film the screen. Wait for the "Awaiting auto-correction..." box to go away;
+   how long that takes is unknown.
 5. Unplug USB and power off with POWER. **No pinhole reset.**
 6. Flash caldump, save **page C**.
 7. Repeat 4 to 6 for **page D**, to see how repeatable the routine is.
@@ -65,7 +103,20 @@ print("changed", sum(x > 0 for x in d), " within 8:", sum(x <= 8 for x in d), "/
 PY
 ```
 
-To undo: page A goes back over ROM DFU (install.md, needs the case open).
+### Part 2: from a lost page
+Only if part 1 passed.
+
+1. Flash `calerase`. `cal status`: the backup is still valid with page A's CRC. If it isn't,
+   stock overwrote it: stop. `cal restore force CONFIRM`, then `cal erase CONFIRM`, then
+   `cal status`: blank.
+2. Flash stock V1.2.0. It may ask for the language. Don't hold AUTO. Unplug USB, power off with
+   POWER. Flash caldump, save **page E**: this should be stock's defaults.
+3. Flash stock again, probes off, 10 minutes to warm up, hold AUTO, wait for the box to go away,
+   unplug USB, power off with POWER. Flash caldump, save **page F**.
+4. Put page A back: flash `calerase`, `cal restore force CONFIRM`, `cal status`: `match : yes`.
+   Then flash the normal image. **Never leave `calerase` on the unit.**
+
+Page F against page A is judged like page C. **Only a pass here supports recovery steps on #28.**
 
 | precondition | expected | measured |
 |---|---|---|
@@ -78,15 +129,17 @@ To undo: page A goes back over ROM DFU (install.md, needs the case open).
 |---|---|---|---|
 | B against A: stock ran and saved, AUTO not held | table identical, some settings bytes changed | | |
 
+| E against A: stock really started from its defaults | table differs, 18 of 120 within 8 | | |
+
 If B's table differs from A's, stock changes it by itself and C proves nothing: VOID.
 If no settings byte changed either, there is no sign that stock saved: check that first.
 
 ## 5. Results
 
 ## 6. Blind spots
-- **Unit #1 starts with a good table.** Passing shows that the routine lands on the factory
-  values, not that it gets there from a lost page, where stock starts from its built-in
-  defaults. That needs a second run from the default table before anyone is told to rely on it.
+- Part 1 starts from a good table, so on its own it does not show recovery from a lost page.
+- If all entries are off by about the same amount, suspect a voltage on the input or drift since
+  the factory. The table can't tell those two apart.
 - The table only positions the trace. Volts per division, the meter and the page's other bytes
   are not covered.
 - Whether FNIRSI uses this routine at the factory, and at what temperature, is unknown. A drift

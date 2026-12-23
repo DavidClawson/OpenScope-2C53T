@@ -189,6 +189,17 @@ static void test_auto_restore_decision(void)
           "auto-restore clobbered a programmed page");
 }
 
+/* EXP-105's erase: only a programmed page with a valid, identical backup. */
+static void test_may_erase_decision(void)
+{
+    const cal_page_class_t cls[] = { CAL_PAGE_BLANK, CAL_PAGE_ZEROED, CAL_PAGE_PROGRAMMED };
+    for (unsigned c = 0; c < 3; c++)
+        for (int valid = 0; valid < 2; valid++)
+            for (int match = 0; match < 2; match++)
+                CHECK(cal_backup_may_erase(cls[c], valid, match) ==
+                      (cls[c] == CAL_PAGE_PROGRAMMED && valid && match), "erase allowed wrongly");
+}
+
 int main(void)
 {
     RUN(test_crc32_known_vector);
@@ -198,6 +209,7 @@ int main(void)
     RUN(test_parse_rejects_future_version);
     RUN(test_classify_page);
     RUN(test_auto_restore_decision);
+    RUN(test_may_erase_decision);
 
     printf("\n%d/%d test groups passed\n", tests_run - tests_failed, tests_run);
     return tests_failed ? 1 : 0;

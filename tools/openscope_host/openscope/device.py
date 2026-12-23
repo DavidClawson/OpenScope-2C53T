@@ -120,6 +120,7 @@ NEVER_SHELL_ROWS = {
     "fwswap": "installs a cached image over the MCU application flash, then resets",
     "cal backup": "erases and rewrites the factory-calibration backup in the W25Q",
     "cal restore": "rewrites the MCU factory-calibration page (0x08006000)",
+    "cal erase": "erases the MCU factory-calibration page (EXP-105 test image only)",
     "flash wtest": "erases and writes a W25Q sector",
     "mem write": "writes any address (flash controller, GPIO, clocks, ...)",
     "mode startup": "erases and rewrites the MCU flash sector that sets what the scope boots into",
