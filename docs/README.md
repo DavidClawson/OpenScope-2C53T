@@ -11,6 +11,7 @@ Open-source replacement firmware for the FNIRSI 2C53T handheld oscilloscope / mu
 - [Installing OpenScope](install.md) — calibration backup, flashing over USB, our own bootloader, going back to stock
 - [What works, and how well](status.md) — every feature's stage, known sharp edges, what has been tested where
 - [Building OpenScope](building.md) — toolchain, build targets, emulator, project layout
+- [Test it yourself](test_it_yourself.md) — the equipment, the commands and what to report
 - [Ways to help](help_wanted.md) — things to try, measure, photograph or solve
 - [The scope's FPGA: a guide](fpga_guide.md) — how the FPGA fits into the scope, how to build and load your own design, what misled us, and ideas to pick up
 - [Feature specs](specs/) — the plan: one promotion-ladder spec per feature, plus the catalog of what's missing and the community-demand audit
