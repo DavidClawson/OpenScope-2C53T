@@ -47,7 +47,7 @@ the scope.
 
 | Design | What it gains from having the chip to itself | Doubts |
 |---|---|---|
-| **Logic analyzer** | 1 bit per sample. All four RAMs give about 32,000 samples on each of two inputs; the scope has 1,024 | Two inputs only: enough for I2C or UART, not full SPI |
+| **Logic analyzer** | 1 bit per sample. All four RAMs give about 32,000 samples on each of two inputs; the scope has 1,024 | Two inputs through the probes: enough for I2C or UART, not full SPI. The JTAG pads [might add four](../fpga_guide.md#extra-inputs) |
 | **Tone hunter / receiver** | Watches without gaps, filters in the FPGA, sends the MCU a slow stream | No multipliers, so filters must be built from adders. Sensitivity unknown |
 | **Precision timer** | Long counters, jitter and delay between inputs | May fit as a register mode of the scope |
 | **Pulse-width and pattern triggers** | - | Try inside the scope design first: 25% of the LUTs are free |

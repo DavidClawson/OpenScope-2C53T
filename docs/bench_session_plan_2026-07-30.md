@@ -48,7 +48,7 @@ to solder, one less variable. That doc needs updating; not urgent.
 | Group | Signals | Accessibility |
 |---|---|---|
 | SWD header | 3V3, SWDIO, GND, SWCLK (V1.4 silkscreen order) | **Already wired** |
-| 5 gold pads by the FPGA | TCK / TDI / TDO / TMS + **3V3 (not GND!)** | Real solderable pads — the FT232H route |
+| 5 gold pads by the FPGA | TCK / TDI / TDO / TMS + **5th pad unknown** (corrected 2026-12-23; don't use it as GND) | Real solderable pads — the FT232H route |
 | Back-side SPI3 pads | SCK / MOSI / MISO / CS + GND | Real pads (maksidze's breakout) |
 | Everything else | PB9, PC1/PC2, PC4, PD2/PD3, PB12 … | **No pads.** 0.5 mm MCU package pins |
 
@@ -209,7 +209,7 @@ microscope. Same technique as the SWD wires.
 
 - **Continuity-trace the pads before wiring.** The TCK/TDI/TDO/TMS table above
   is unconfirmed; a TDI/TDO swap looks exactly like "JTAG is disabled."
-- **The 5th gold pad is 3V3, NOT GND.** Leave it unconnected. Ground comes from
+- **Correction 2026-12-23:** the 5th pad was never measured. "3V3" was a guess; see the [FPGA guide](fpga_guide.md#the-pads-on-the-board). Leave it unconnected. Ground comes from
   the SPI3 pad group / shared rail.
 - **4.7 kΩ pulldown on TCK** (apicula's note).
 - Share GND only. Never feed power into the board — it powers its own FPGA.
