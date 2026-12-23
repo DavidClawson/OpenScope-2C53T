@@ -122,6 +122,10 @@ cal_page_class_t cal_backup_classify_page(const uint8_t *page, uint32_t len);
  * NEVER overwritten automatically — recovering a suspect page is a human call. */
 bool cal_backup_should_auto_restore(cal_page_class_t live, bool backup_valid);
 
+/* EXP-105's deliberate erase: only when the backup is valid AND byte-identical
+ * to the page about to be erased, so nothing can be lost that isn't on the W25Q. */
+bool cal_backup_may_erase(cal_page_class_t live, bool backup_valid, bool match);
+
 /* Human-readable strings for logs/shell. Never NULL. */
 const char *cal_rec_status_str(cal_rec_status_t s);
 const char *cal_page_class_str(cal_page_class_t c);

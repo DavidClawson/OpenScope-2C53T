@@ -57,6 +57,7 @@ typedef enum {
     CAL_BK_ERR_LIVE_PRECIOUS,   /* restore refused: live page is programmed      */
     CAL_BK_ERR_MCU_FLASH,       /* MCU-flash erase/program/verify failed         */
     CAL_BK_ERR_ARG,             /* bad argument / not initialised                */
+    CAL_BK_ERR_NOT_BACKED_UP,   /* erase refused: no backup matching the page    */
 } cal_bk_status_t;
 
 typedef struct {
@@ -85,6 +86,12 @@ cal_bk_status_t cal_backup_status(cal_backup_report_t *r);
  * With force==false, refuses if the live page is programmed (CAL_BK_ERR_LIVE_PRECIOUS).
  * Erases + programs MCU flash and verifies the readback. */
 cal_bk_status_t cal_backup_restore(bool force);
+
+#if defined(CAL_ERASE_TEST) && CAL_ERASE_TEST
+/* Test images only (EXP-105): blank the MCU page, as on a unit that lost its
+ * calibration. Refuses unless the W25Q backup is valid and matches the page. */
+cal_bk_status_t cal_backup_erase_page(void);
+#endif
 
 /* Boot hook: restore ONLY if the live page is blank/zeroed AND a valid backup
  * exists (cal_backup_should_auto_restore). A no-op otherwise. Not called unless

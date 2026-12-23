@@ -175,6 +175,11 @@ bool cal_backup_should_auto_restore(cal_page_class_t live, bool backup_valid)
     return live == CAL_PAGE_BLANK || live == CAL_PAGE_ZEROED;
 }
 
+bool cal_backup_may_erase(cal_page_class_t live, bool backup_valid, bool match)
+{
+    return live == CAL_PAGE_PROGRAMMED && backup_valid && match;
+}
+
 const char *cal_rec_status_str(cal_rec_status_t s)
 {
     switch (s) {

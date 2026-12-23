@@ -2202,6 +2202,17 @@ static void cmd_cal_restore(const char *args)
     }
 }
 
+#if defined(CAL_ERASE_TEST) && CAL_ERASE_TEST
+static void cmd_cal_erase(const char *args)
+{
+    if (strcmp(args, "CONFIRM") != 0) {
+        usb_send_str("Refused: append CONFIRM. This ERASES MCU flash 0x08006000 (EXP-105).\r\n");
+        return;
+    }
+    usb_debug_printf("cal erase: %s\r\n", cal_bk_status_str(cal_backup_erase_page()));
+}
+#endif
+
 /*
  * Scope trigger-comparator DAC (faithful reimpl of stock FUN_080018a4 CH1 path).
  *   trig raw <0-4095>     direct 12-bit DAC1 write + software trigger
@@ -8544,6 +8555,10 @@ static const shell_cmd_t shell_cmds[] = {
           "cal backup                      Copy MCU factory-cal page to W25Q (safe)\r\n"),
     CMD_A("cal restore", cmd_cal_restore, SC_NEEDARGS,
           "cal restore [force] CONFIRM     Write W25Q backup back to MCU flash 0x08006000\r\n"),
+#if defined(CAL_ERASE_TEST) && CAL_ERASE_TEST
+    CMD_A("cal erase", cmd_cal_erase, SC_NEEDARGS,
+          "cal erase CONFIRM               TEST IMAGE: blank the factory-cal page (needs a matching backup)\r\n"),
+#endif
     CMD_A("screen dump", cmd_screen_dump, 0,
           "screen dump [shadow] [x y w h]  Dump text indexed4 LCD shadow\r\n"),
     CMD_A("screen dumpbin", cmd_screen_dumpbin, 0,

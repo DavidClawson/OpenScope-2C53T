@@ -74,6 +74,16 @@ MUTATIONS: tuple[Mutation, ...] = (
         new="return true;",
     ),
     Mutation(
+        name="erase allowed when the backup is not this page",
+        old="live == CAL_PAGE_PROGRAMMED && backup_valid && match",
+        new="live == CAL_PAGE_PROGRAMMED && backup_valid",
+    ),
+    Mutation(
+        name="erase allowed without a valid backup",
+        old="live == CAL_PAGE_PROGRAMMED && backup_valid && match",
+        new="live == CAL_PAGE_PROGRAMMED && match",
+    ),
+    Mutation(
         name="page classification collapses PROGRAMMED into BLANK",
         old="if (page[i] != 0xFFu) { all_ff = false; }",
         new="if (0) { all_ff = false; }",
