@@ -33,7 +33,7 @@ already in the repo. Items needing the device are marked **ready for bench valid
    coincidence level. Deltas are systematic: table A averages **−29**, table B **+77**,
    with **disjoint** ranges in three of four sub-tables.
 
-4. **The shipped firmware cannot have produced those values.** An exhaustive whole-image
+4. *(WITHDRAWN 2026-12-23, see 6.1.)* **The shipped firmware cannot have produced those values.** An exhaustive whole-image
    scan (§6) shows the *only* code that writes this RAM region is `master_init`'s
    restore-or-defaults block. Nothing in stock computes it from a measurement. Non-default
    values therefore **must** have been seeded from outside the shipped firmware — i.e. at
@@ -318,6 +318,16 @@ builds. **Every firmware version that ships a default table ships the same one.*
 ## 6. Is any of it per-device? — the decisive evidence
 
 ### 6.1 Nothing in stock computes these values
+
+> **WITHDRAWN 2026-12-23: stock does compute them.** Holding AUTO in scope mode starts an
+> offset calibration (event 16, `0x0800DF58`) that averages 500 samples per channel and
+> rewrites all 120 entries, at `0x08022CF6`, `0x08022DC2`, `0x08023240`, `0x080238A4` and
+> `0x080238E2`. These are plain `strh` with offsets inside the range the scan below covered,
+> and its list doesn't have them; why is not known. So "`master_init` is the only code that
+> writes this region", and the conclusion that stock can only save the defaults or what was
+> already in the page, are both wrong. The difference between units (6.2 on) still stands.
+> Whether the routine reproduces a unit's factory values is
+> [EXP-105](../../docs/experiments/2026-12-23-105-hold-auto-calibration.md), not run yet.
 
 The search was made exhaustive, not representative.
 
