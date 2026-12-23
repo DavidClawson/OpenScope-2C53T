@@ -190,9 +190,15 @@ def main():
     a = ap.parse_args()
     b = Bench()
     print(b.sh("version").strip())
-    for name, f in (("settings", settings), ("position", position), ("modes", modes), ("stress", lambda x: stress(x, a.stress))):
-        if a.only in (None, name):
-            print("== " + name); f(b)
+    b.mode(0); before = b.get()
+    try:
+        for name, f in (("settings", settings), ("position", position), ("modes", modes), ("stress", lambda x: stress(x, a.stress))):
+            if a.only in (None, name):
+                print("== " + name); f(b)
+    finally:                                    # timebase before trig.x: changing it can move the trigger
+        b.mode(0)
+        for k in ("view", "timebase", "trig.x"):
+            b.set(k, before[k])
     print("%d/%d" % (sum(b.res), len(b.res)))
     return 0 if all(b.res) else 1
 
