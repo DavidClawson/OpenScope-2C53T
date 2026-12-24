@@ -1,6 +1,6 @@
 # Switching FPGA designs at runtime
 
-*2026-12-23. A plan; nothing here has been run yet.* It picks up decision D6 in the
+*2026-12-23, updated 2026-12-24. A plan; we haven't run any of it yet.* It picks up decision D6 in the
 [custom bitstream plan](../../reverse_engineering/fpga-bitstream/docs/09-custom-bitstream-plan.md)
 ("multi-bitstream mode library"), which left two questions open: can the FPGA be
 reloaded while the scope is running, and how long does it take?
@@ -68,6 +68,41 @@ measure, and the MCU can do the decoding.
 - About 700 ms of the load is fixed waiting (100 + 600 ms) copied from stock's timing.
   Our design may not need it. The transfer itself has not been timed.
 
+## A working example: sbarisic's Doom
+
+sbarisic's [Doom for the 2C53T](https://github.com/sbarisic/OpenScope-2C53T/blob/712845876502159eb334c9aa28a24a2a0d0dbc95/docs/design/doom.md)
+loads its own FPGA design, a small graphics chip, built with the toolchain in our
+[`fpga/`](../../fpga/README.md). It is the first design we know of for this scope that
+isn't a scope. This section comes from reading the code and notes at commit `7128458`; we
+haven't run it.
+
+**Loading live didn't work there.** Two designs are stored, a fast one and a slower
+fallback. When the slower one was loaded over the running fast one, the FPGA still
+answered with the old design's last tag. That register is written to start at 0, so either
+nothing was loaded or registers survive a load. The notes don't say which. The fix was to
+leave a note in RAM that survives a reset, restart the processor, and load the other
+design on the way up. EXP-107 now checks for both causes.
+
+**So a restart is a proven way to switch**, even if live loading turns out not to work here.
+
+What we could reuse (GPLv3 like ours, with credit), from
+[`gpu_bus.c`](https://github.com/sbarisic/OpenScope-2C53T/blob/712845876502159eb334c9aa28a24a2a0d0dbc95/firmware/src/doom/gpu_bus.c),
+[`gpu_lz4.h`](https://github.com/sbarisic/OpenScope-2C53T/blob/712845876502159eb334c9aa28a24a2a0d0dbc95/firmware/src/doom/gpu_lz4.h) and
+[`doom_pack.py`](https://github.com/sbarisic/OpenScope-2C53T/blob/712845876502159eb334c9aa28a24a2a0d0dbc95/fpga/tools/doom_pack.py):
+
+| Piece | What it does | For |
+|---|---|---|
+| **LZ4 in 1 KB blocks** | Unpacks with about 35 lines of C and 1 KB of RAM. The PC side checks every block | Step 3 |
+| **Dry run first** | Unpacks and checksums the whole design before touching the FPGA, then checksums it again while sending | Step 4 |
+| **Test after loading** | Sends known data and compares the answers before using the design; steps the SPI clock up from slow | Step 3 |
+| **Restart and load another** | The note in RAM is used once, so a bad design can't cause a restart loop | Plan B for switching |
+
+What we would do differently: their loader reads the FPGA's status and ignores it, and its
+designs answer with a fixed byte, not a name and version.
+
+**The waits:** theirs are 100 ms before and 100 ms after the load. Ours adds 600 ms after,
+to start stock's capture engine. That is a good reason to try cutting it in step 2.
+
 ## Test plan
 
 Every step uses bench unit #1 and has a control that must fail. Use the
@@ -94,7 +129,7 @@ at a slow one.
 | Result | Meaning |
 |---|---|
 | `0F` = 3, design answers | The reload worked |
-| `0F` = 0 | Nothing was loaded, whatever `configbb` printed |
+| `0F` = 0 | Nothing was loaded, or registers survive a load, whatever `configbb` printed. The script's `--restart` check, run first, tells them apart |
 | No `C3 0E` | The FPGA lost its design. Try `configbb` again, then a power cycle, and note which one recovers it |
 
 Then check that captures resume: `SPI3 OK` climbs and a known signal reads the right
@@ -104,7 +139,7 @@ FPGA forgot them. Changing the time/div should make it send them again. That is 
 the firmware, not a failed reload; step 3 fixes it.
 
 **If it fails**, a mode change needs an MCU reset (load on the way up, as now). That is
-slower but still usable, so the library survives.
+slower but still usable, so the library survives. sbarisic's Doom already does this.
 
 ### Step 2: is it reliable, and how fast?
 
@@ -123,7 +158,8 @@ known bytes, so every sample can be checked). It isn't in this repo yet and
 has to be added first. Switch back and forth 100 times.
 
 New code:
-- the loader takes a pointer and length instead of one built-in table;
+- the loader takes a pointer and length instead of one built-in table, and unpacks LZ4
+  blocks as sbarisic's does;
 - each design answers with **an ID and a version**. `C3 0E` only says "one of ours";
 - after a load, the firmware drops what it remembers sending and writes every setting
   again. Until then the screen shows values the hardware doesn't have.
@@ -153,12 +189,13 @@ scope design on the same signal. If it isn't clearly better, the library isn't w
 ## Where the designs would live
 
 One design is 115,638 bytes, but much of that is zeros. Ours shrinks to about 39 KB with
-zlib, or 63 KB with simple run-length coding of zeros.
+zlib, 59 KB with sbarisic's LZ4 blocks, or 63 KB with simple run-length coding of zeros.
+**Start with LZ4:** zlib is smaller, but its unpacker is bigger and needs more RAM.
 
 | Place | Room | Notes |
 |---|---|---|
-| **In the firmware** | About 320 KB free: 2 more designs as they are, 8 compressed | Always matches the firmware. Start here |
-| **W25Q flash, `modules` region** | 512 KB: 4 as they are, 13 compressed | Can be added over USB without a new firmware, but needs version checks |
+| **In the firmware** | About 320 KB free: 2 more designs as they are, 5 with LZ4, 8 with zlib | Always matches the firmware. Start here |
+| **W25Q flash, `modules` region** | 512 KB: 4 as they are, 8 with LZ4, 13 with zlib | Can be added over USB without a new firmware, but needs version checks |
 
 The W25Q has its own SPI bus, so a design could stream straight through with little RAM.
 

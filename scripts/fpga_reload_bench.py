@@ -13,6 +13,7 @@ signal on CH1 still reads right.
 
 Setup: guest-ownfpga-coldtrace (or any image with our FPGA design). Leave the
 buttons alone.
+  python3 scripts/fpga_reload_bench.py --restart             first: is 0F a fair test?
   python3 scripts/fpga_reload_bench.py                       one load
   python3 scripts/fpga_reload_bench.py --loads 100 --hz 1000 --json reload.json
   python3 scripts/fpga_reload_bench.py --selftest            no hardware
@@ -139,7 +140,7 @@ def run(sc, loads, hz=None, path=None, seed=1, sleep=time.sleep, clock=time.mono
             else:
                 r["reloaded"] = after["0F"] == 3
                 if do and not r["reloaded"]:
-                    r["problem"] = "nothing was loaded"
+                    r["problem"] = "0F still 0: not loaded, or registers survive a load"
             if not lost:
                 resend(sc)
                 sleep(0.25)
@@ -164,6 +165,25 @@ def run(sc, loads, hz=None, path=None, seed=1, sleep=time.sleep, clock=time.mono
                 json.dump({"first": first, "idle_ms": idle, "hz": hz, "rows": rows}, f, indent=1)
 
     return report(rows, loads)
+
+
+def restart(sc, reopen):
+    """Is 0F a fair test? A load after a processor restart is known to work, so 0F
+    must come back as 3. If it stays 0, registers survive a load and 0F proves nothing."""
+    if read(sc) is None:
+        raise Void("the FPGA isn't running our design. " + POWER_OFF)
+    sc.seq(0x0F, 0x00)
+    before = read(sc)
+    if before is None or before["0F"] != 0:
+        raise Void("couldn't set 0F to 0 (read %s)" % (before,))
+    after = read(reopen())
+    if after is None:
+        raise Void("no answer from our design after the restart")
+    if after["0F"] == 3:
+        print("PASS: the restart's load put 0F back to 3, so 0F is a fair test")
+        return 0
+    print("FAIL: 0F is %d after a load that works. Don't use it to judge a reload" % after["0F"])
+    return 1
 
 
 def report(rows, loads):
@@ -262,12 +282,27 @@ def selftest():
     case("all good", 0, "30 of 30 loads worked; 3 left out on purpose, 3 noticed", hz=1000.0)
     case("one load", 0, "1 of 1 loads worked; 1 left out on purpose, 1 noticed", loads=1)
     case("time", 0, "a load takes 950 ms")
-    case("a load that did nothing but says it did", 1, "nothing was loaded", dud=(7,))
+    case("a load that did nothing but says it did", 1, "0F still 0: not loaded", dud=(7,))
     case("design lost, second load helps", 1, "brought it back", dead=(5,))
     case("design lost for good", 1, "STOPPED", dead=(5,), dead2=True)
     case("captures stop", 1, "captures stopped", stall=(9,))
     case("0F changes by itself", 2, "proves nothing", leak=True)
     case("stock's design", 2, "isn't running our design", wrong=True)
+    for name, want, back in (("restart resets 0F", 0, 3), ("0F survives a restart", 1, 0), ("no design after a restart", 2, None)):
+        f = Fake()
+        sc = Scope(transport=ScriptedTransport(f.answer))
+
+        def reopen():
+            assert f.reg[0x0F] == 0, "0F wasn't set to 0 before the restart"
+            f.alive, f.reg[0x0F] = back is not None, back
+            return sc
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                rc = restart(sc, reopen)
+            except Void:
+                rc = 2
+        if rc != want:
+            bad.append("%s: rc %d, wanted %d" % (name, rc, want))
     f = Fake(hz=900.0)
     try:
         run(Scope(transport=ScriptedTransport(f.answer)), 1, 1000.0, sleep=f.sleep, clock=f.clock)
@@ -284,6 +319,7 @@ def main():
     ap.add_argument("--hz", type=float, help="frequency on CH1, 100 to 3000")
     ap.add_argument("--json", help="write every load to this file")
     ap.add_argument("--scope", default="/dev/ttyACM0")
+    ap.add_argument("--restart", action="store_true", help="check 0F across a pinhole reset")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -293,7 +329,16 @@ def main():
     from bench import Scope
     sc = Scope(a.scope)
     print(sc.cmd("version").strip())
+
+    def reopen():
+        sc.close()
+        input("Press the pinhole reset. LEAVE USB PLUGGED IN: a power cycle would also give 3.\n"
+              "When the scope screen is back, press Enter. ")
+        return Scope(a.scope)
+
     try:
+        if a.restart:
+            return restart(sc, reopen)
         return run(sc, a.loads, a.hz, a.json)
     except Void as e:
         print("VOID: %s" % e)
