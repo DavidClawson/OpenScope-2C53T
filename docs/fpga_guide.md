@@ -146,6 +146,54 @@ As far as we have traced the board, the FPGA can only listen: it connects to the
 two converters and the processor, and the signal generator belongs to the
 processor.
 
+## The pads on the board
+
+[@maksidze](https://github.com/maksidze) traced these in June 2026 and posted photos.
+
+**Component side:** five gold pads in a row beside the FPGA and its 25 MHz crystal
+([where](https://github.com/DavidClawson/OpenScope-2C53T/issues/18#issuecomment-4697856785), [labelled](https://github.com/DavidClawson/OpenScope-2C53T/issues/18#issuecomment-4701892586), third picture). From the end nearest
+the FPGA's small capacitor to the crystal end:
+
+| Pad | FPGA pin (QN48) |
+|---|---|
+| TMS | 8 |
+| TCK | 9 |
+| TDI | 10 |
+| TDO | 11 |
+| 5th pad | **unknown** |
+
+**Back side:** four round gold pads near the screen connector, the SPI bus between the
+processor and the FPGA ([photo](https://github.com/DavidClawson/OpenScope-2C53T/issues/18#issuecomment-4701460713)): SCK = PB3, MISO = PB4, MOSI = PB5,
+CS = PB6.
+
+> ⚠ **Don't assume the 5th pad is 3V3 or ground.** Some of our older notes said 3V3. That was
+> a guess; we know of no measurement.
+
+### Got the case open? Three checks we'd love
+
+A multimeter is enough, no soldering. Switch the scope off, unplug USB and disconnect the
+battery first.
+
+1. **What is the 5th pad?** Check it for continuity to a point marked `GND`, then to the
+   `3V3` hole beside `SWDIO`.
+2. **Do TMS, TCK, TDI or TDO reach the processor?** Check each against the processor's pins.
+   If all four do, the firmware could load the FPGA over JTAG, with no wires.
+3. **What do they connect to on the way?** A resistor to `3V3` or `GND` matters to anyone
+   who wants to use them.
+
+Post what you find on [#18](https://github.com/DavidClawson/OpenScope-2C53T/issues/18), "no
+connection" included.
+
+**If you go on to wire up a JTAG adapter:** load the FPGA's SRAM only, never its flash. The
+flash holds a design from the factory that we have no copy of.
+
+### Extra inputs?
+
+[@sbarisic](https://github.com/sbarisic) suggested using the JTAG pins as ordinary inputs. Our
+design doesn't use them, so they could add up to four digital inputs, for example for a
+[logic analyzer](design/fpga_design_library.md). Nobody has tried it. They are bare 3.3 V
+pins with no protection that we know of, and JTAG may not work while they are inputs.
+
 ## Going deeper
 
 - [`reverse_engineering/fpga-bitstream/`](../reverse_engineering/fpga-bitstream/README.md):

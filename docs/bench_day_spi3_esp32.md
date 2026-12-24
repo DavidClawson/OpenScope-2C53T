@@ -58,7 +58,9 @@ Diagonal row of gold pads. **Confirm with the continuity trace (Step 2) before w
 | **TMS** (pin 8)  | AD3 |
 | **GND** | from the breadboard rail |
 
-> ⚠️ **The 5th gold pad is `3V3`, NOT GND.** Leave it unconnected — the FT232H gets its ground from the shared breadboard rail (tied to the SPI3 GND), not from this pad. Easy to get wrong at 11 pm.
+> ⚠️ **Correction 2026-12-23:** the 5th pad was never measured. "3V3" was a guess; see the [FPGA guide](fpga_guide.md#the-pads-on-the-board).
+>
+> **Don't use the 5th gold pad as GND.** Leave it unconnected — the FT232H gets its ground from the shared breadboard rail (tied to the SPI3 GND), not from this pad. Easy to get wrong at 11 pm.
 
 **Tie all grounds together** on one breadboard rail: SPI3 GND + ESP32 GND + FT232H GND. That shared reference is mandatory for both buses.
 
