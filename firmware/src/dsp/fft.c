@@ -411,12 +411,10 @@ void fft_deinit(void)
         return;
     initialized = false;
     shared_mem_release();
-    /* Null out pointers so accidental use after deinit is safe */
-    fft_buf = 0;
-    window_coeffs = 0;
-    magnitude_buf = 0;
-    avg_buf = 0;
-    max_hold_buf = 0;
+    /* The views test this one before they start. The working pointers stay:
+     * the input task can get here while the display task is inside
+     * fft_process(), which would then write its result from address 0 on. The
+     * pool is static, so a late write there can at worst spoil one frame. */
     sample_buf = 0;
 }
 

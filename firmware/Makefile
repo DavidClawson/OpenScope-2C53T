@@ -56,6 +56,7 @@ C_SOURCES += src/ui/scope_timebase.c
 C_SOURCES += src/ui/scope_cursor.c
 C_SOURCES += src/ui/scope_freq.c
 C_SOURCES += src/tasks/input_handler.c
+C_SOURCES += src/tasks/remote_ops.c
 C_SOURCES += src/drivers/flash_fs.c
 C_SOURCES += src/drivers/flash_regions.c
 C_SOURCES += src/drivers/flash_regions_w25q.c
@@ -624,7 +625,7 @@ test-esp-comm: $(BUILD_DIR)/test_esp_comm
 	$<
 
 $(BUILD_DIR)/test_remote_proto: tests/test_remote_proto.c src/drivers/esp_comm.c src/drivers/esp_comm.h | $(BUILD_DIR)
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/drivers $< src/drivers/esp_comm.c -o $@
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DESP_COMM_TEST_KEYS=1 -Isrc/drivers $< src/drivers/esp_comm.c -o $@
 
 test-remote-proto: $(BUILD_DIR)/test_remote_proto test-esp-comm
 	$<

@@ -30,6 +30,7 @@ extern void system_clock_config(void);
 #include "scope_state.h"
 #include "scope_cal.h"
 #include "input_handler.h"
+#include "remote_ops.h"
 #include "theme.h"
 #include "math_channel.h"
 #include "component_test.h"
@@ -965,9 +966,14 @@ static void vInputTask(void *pvParameters)
 
         /* Block until TMR3 ISR confirms a debounced button press */
         if (xQueueReceive(xInputQueue, &pressed, pdMS_TO_TICKS(100)) == pdTRUE) {
-            /* Every press is activity for the auto power-off. A key that
-             * cancels its countdown does only that. */
-            if (!input_auto_off_activity(xDisplayQueue))
+            /* Everything on this queue is activity for the auto power-off. A
+             * key that cancels its countdown does only that. */
+            const bool cancelled_auto_off = input_auto_off_activity(xDisplayQueue);
+            /* A remote write (remote_ops.c) rides the same queue so it runs
+             * here, serialised with the presses, never beside them. */
+            if ((uint32_t)pressed == BTN_REMOTE_OP)
+                remote_ops_service(xDisplayQueue);
+            else if (!cancelled_auto_off)
                 input_handle_button(pressed, xDisplayQueue);
         }
 
