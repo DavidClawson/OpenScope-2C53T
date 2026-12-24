@@ -97,6 +97,7 @@ C_SOURCES += src/ui/scope_mask.c
 C_SOURCES += src/util/config.c
 C_SOURCES += src/util/cal_dump.c
 C_SOURCES += src/util/cal_serve.c
+C_SOURCES += src/util/mcu_cal.c
 C_SOURCES += src/util/cal_backup_core.c
 C_SOURCES += src/util/cal_backup.c
 C_SOURCES += src/util/cal_reference.c
@@ -712,6 +713,15 @@ test-config-persist: $(BUILD_DIR)/test_config_persist $(BUILD_DIR)/test_config_p
 # Off, the USB pause, tick wrap and the option list. See tests/test_auto_off.c.
 $(BUILD_DIR)/test_auto_off: tests/test_auto_off.c src/util/auto_off.c src/util/auto_off.h | $(BUILD_DIR)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/util $< src/util/auto_off.c -o $@
+
+# Factory offset-DAC cal page decode (util/mcu_cal.c): archived pages +
+# signature/sentinel/range/span/cross-bank sanity checks.
+$(BUILD_DIR)/test_mcu_cal: tests/test_mcu_cal.c src/util/mcu_cal.c src/util/mcu_cal.h | $(BUILD_DIR)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/util $< src/util/mcu_cal.c -o $@
+
+.PHONY: test-mcu-cal
+test-mcu-cal: $(BUILD_DIR)/test_mcu_cal
+	$<
 
 # Its own .PHONY line, like test-fw-loader's, so it does not touch the shared
 # list.
