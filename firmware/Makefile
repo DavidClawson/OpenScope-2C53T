@@ -102,6 +102,7 @@ C_SOURCES += src/util/cal_backup.c
 C_SOURCES += src/util/cal_reference.c
 C_SOURCES += src/util/settings_store.c
 C_SOURCES += src/util/auto_off.c
+C_SOURCES += src/util/soundlight.c
 C_SOURCES += src/util/screenshot.c
 C_SOURCES += src/decode/decode_uart.c
 C_SOURCES += src/decode/decode_i2c.c
@@ -691,12 +692,13 @@ test-scope-freq: $(BUILD_DIR)/test_scope_freq
 # (A third, known-defects build held the #57/#58 power-cut tests until those
 # were fixed; they run in test_config_persist now.)
 CONFIG_PERSIST_SRCS = src/util/config.c src/util/settings_store.c src/util/auto_off.c \
-                      src/drivers/flash_regions.c \
+                      src/util/soundlight.c src/drivers/flash_regions.c \
                       src/ui/theme.c src/ui/scope_state.c src/ui/scope_layout.c src/ui/scope_cal.c src/ui/scope_timebase.c
 CONFIG_PERSIST_DEPS = tests/test_config_persist.c $(CONFIG_PERSIST_SRCS) \
-                      src/util/config.h src/util/settings_store.h src/drivers/flash_regions.h
+                      src/util/config.h src/util/settings_store.h src/util/soundlight.h src/drivers/flash_regions.h
 CONFIG_PERSIST_CC   = $(HOST_CC) -std=c11 -Wall -Wextra -Werror -O1 \
-                      -Isrc/util -Isrc/drivers -Isrc/ui -Isrc/dsp
+                      -Isrc/util -Isrc/drivers -Isrc/ui -Isrc/dsp \
+                      -DSOUNDLIGHT_HOST_TESTS
 
 $(BUILD_DIR)/test_config_persist: $(CONFIG_PERSIST_DEPS) | $(BUILD_DIR)
 	$(CONFIG_PERSIST_CC) -DSETTINGS_PERSIST_WRITES=1 $< $(CONFIG_PERSIST_SRCS) -o $@
@@ -707,6 +709,13 @@ $(BUILD_DIR)/test_config_persist_nowrite: $(CONFIG_PERSIST_DEPS) | $(BUILD_DIR)
 test-config-persist: $(BUILD_DIR)/test_config_persist $(BUILD_DIR)/test_config_persist_nowrite
 	$(BUILD_DIR)/test_config_persist
 	$(BUILD_DIR)/test_config_persist_nowrite
+
+$(BUILD_DIR)/test_soundlight: tests/test_soundlight.c src/util/soundlight.c src/util/soundlight.h src/util/config.h | $(BUILD_DIR)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/util -DSOUNDLIGHT_HOST_TESTS $< src/util/soundlight.c -o $@
+
+.PHONY: test-soundlight
+test-soundlight: $(BUILD_DIR)/test_soundlight
+	$<
 
 # Auto power-off timer (util/auto_off.c): interval, 30 s warning, kick,
 # Off, the USB pause, tick wrap and the option list. See tests/test_auto_off.c.

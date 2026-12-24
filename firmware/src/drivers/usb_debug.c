@@ -42,6 +42,7 @@
 #define DEBUG_SHELL_RTT_ONLY 0
 #endif
 #include "scope_trigger.h"
+#include "soundlight.h"
 #include "fpga.h"
 #include "acq_gate.h"
 #include "lcd.h"
@@ -1792,6 +1793,38 @@ static void cmd_beep(const char *args)
         return;
     }
     beep_play(a, ms, duty);
+}
+
+/* Sound and Light settings (menu item 1): report / set. Args:
+ *   (none)          report brightness + sound
+ *   b <25-100>      set brightness percent (drives PB8 TMR4_CH3 PWM, min 25%)
+ *   s <0|1>         set sound on/off (gates the continuity buzzer) */
+static void cmd_soundlight(const char *args)
+{
+    if (args && *args) {
+        uint32_t v;
+        if (args[0] == 'b' && args[1] == ' ') {
+            if (parse_int(args + 2, &v) != 0) {
+                usb_send_str("Usage: soundlight [b <25-100> | s <0|1>]\r\n");
+                return;
+            }
+            if (v > SOUNDLIGHT_BRIGHTNESS_MAX) v = SOUNDLIGHT_BRIGHTNESS_MAX;
+            soundlight_set_brightness((uint8_t)v);
+        } else if (args[0] == 's' && args[1] == ' ') {
+            if (parse_int(args + 2, &v) != 0) {
+                usb_send_str("Usage: soundlight [b <25-100> | s <0|1>]\r\n");
+                return;
+            }
+            soundlight_set_sound(v != 0U);
+        } else {
+            usb_send_str("Usage: soundlight [b <25-100> | s <0|1>]\r\n");
+            return;
+        }
+    }
+
+    usb_debug_printf("soundlight brightness=%u sound=%u\r\n",
+                     (unsigned)soundlight_get_brightness(),
+                     soundlight_get_sound() ? 1U : 0U);
 }
 
 static void cmd_gpio_read(const char *args)
@@ -8531,6 +8564,8 @@ static const shell_cmd_t shell_cmds[] = {
           "beep <hz> [ms] [duty]           Play a tone (TMR11 on PB9)\r\n"
           "beep sweep <lo> <hi> <step> [ms] A tone per step\r\n"
           "beep tone [hz [duty]]           Show/set the continuity tone (RAM)\r\n"),
+    CMD_A("soundlight", cmd_soundlight, 0,
+          "soundlight [b <25-100> | s <0|1>] Sound and Light: report / set brightness+sound\r\n"),
     CMD_A("mem read", cmd_mem_read, SC_NEEDARGS,
           "mem read <addr> [count]         Read 32-bit words\r\n" "  e.g.: mem read 0x40021000 4\r\n"),
     CMD_A("mem write", cmd_mem_write, SC_NEEDARGS,
