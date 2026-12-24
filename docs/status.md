@@ -55,6 +55,7 @@ reviewable promotion-ladder spec per feature.
 | X-Y display | **S1** | Reachable in the scope (**View** softkey); leaving it restores both offset references (#116, bench-checked). Not characterised. |
 | Roll / trend | **S0** | No call sites. |
 | `modules/` | **S0** | 17 guided-procedure files across four trades, with a provisional schema ([`modules/README.md`](../modules/README.md)) — but no loader: nothing in the firmware reads them. |
+| Alternator ripple | **S0** | A sketch: Settings > Alternator Ripple runs in the simulator and has never run on hardware ([spec](specs/modules/alternator-ripple.md)). |
 
 ## Sharp edges — read before trusting the screen
 

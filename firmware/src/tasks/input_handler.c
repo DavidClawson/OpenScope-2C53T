@@ -159,6 +159,9 @@ void input_handle_settings_ok(void)
                 dfu_request_reboot();
             }
             break;
+        case 12: /* Alternator Ripple -- borrows the scope while it is open */
+            settings_depth = 7;
+            break;
         default:
             break;
         }
@@ -223,6 +226,8 @@ void input_handle_settings_ok(void)
     } else if (settings_depth == 6) {
         /* Bode plot: OK = back to settings */
         settings_depth = 0;
+    } else if (settings_depth == 7) {
+        alternator_ui_hold();           /* OK = hold / run */
     }
 }
 

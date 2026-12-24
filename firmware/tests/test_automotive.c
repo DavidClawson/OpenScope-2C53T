@@ -1,11 +1,11 @@
 /*
  * Test suite for automotive diagnostic modules:
  *   - Relative Compression Test
- *   - Alternator Ripple Analysis
+ * (the alternator has its own: test_alternator.c)
  *
  * Build (native):
  *   gcc -o tests/test_automotive tests/test_automotive.c \
- *       src/modules/compression_test.c src/modules/alternator_test.c \
+ *       src/modules/compression_test.c \
  *       -lm -Isrc/modules
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,7 +16,6 @@
 #include <string.h>
 #include <math.h>
 #include "compression_test.h"
-#include "alternator_test.h"
 
 static int tests_run    = 0;
 static int tests_passed = 0;
@@ -27,8 +26,6 @@ static int tests_failed = 0;
     if (cond) { tests_passed++; printf("  PASS: %s\n", msg); } \
     else      { tests_failed++; printf("  FAIL: %s\n", msg); } \
 } while(0)
-
-#define RIPPLE_GOOD_MAX_MV_TEST 100.0f
 
 #define ASSERT_NEAR(val, expected, tol, msg) do { \
     tests_run++; \
@@ -79,39 +76,6 @@ static void generate_cranking_waveform(int16_t *buf, uint32_t len,
     /* Fill non-peak regions with baseline */
     for (uint32_t i = 0; i < len; i++) {
         if (buf[i] == 0) buf[i] = (int16_t)baseline;
-    }
-}
-
-/* -----------------------------------------------------------------------
- * Helper: generate alternator voltage waveform
- * 3-phase full-wave rectified ripple on top of DC.
- * phases_active: bitmask of which phases are active (0x7 = all three)
- * ----------------------------------------------------------------------- */
-static void generate_alternator_waveform(int16_t *buf, uint32_t len,
-                                          float sample_rate,
-                                          float dc_voltage,
-                                          float ripple_amplitude_v,
-                                          float rotor_freq_hz,
-                                          uint8_t phases_active,
-                                          float voltage_scale)
-{
-    for (uint32_t i = 0; i < len; i++) {
-        float t = (float)i / sample_rate;
-        float v = dc_voltage;
-
-        /* Add 3-phase rectified ripple.
-         * Each phase is 120 degrees apart. Full-wave rectification
-         * gives |sin| for each phase. The sum of 3 rectified phases
-         * produces ripple at 3x rotor frequency. */
-        for (int phase = 0; phase < 3; phase++) {
-            if (!(phases_active & (1 << phase))) continue;
-            float angle = 2.0f * (float)M_PI * rotor_freq_hz * t +
-                          (float)phase * 2.0f * (float)M_PI / 3.0f;
-            v += ripple_amplitude_v * fabsf(sinf(angle));
-        }
-
-        /* Convert voltage to ADC counts using inverse of voltage_scale */
-        buf[i] = (int16_t)(v / voltage_scale);
     }
 }
 
@@ -291,137 +255,6 @@ static void test_compression_averaging(void)
     }
 }
 
-/* =======================================================================
- * Alternator Test Cases
- * ======================================================================= */
-
-static void test_alternator_good(void)
-{
-    printf("\n--- Alternator: Good (3-phase, low ripple) ---\n");
-
-    /* Generate healthy alternator: 14.2V DC, ~50mV ripple, 3-phase at 100Hz rotor */
-    float voltage_scale = 0.001f;  /* 1 count = 1mV */
-    float rotor_hz = 100.0f;       /* 6000 RPM / 60 */
-    float sample_rate = 10000.0f;
-    uint32_t len = 2048;
-
-    int16_t samples[2048];
-    /* Ripple amplitude per phase — total ripple will be small due to
-     * 3-phase cancellation. Use small amplitude. */
-    generate_alternator_waveform(samples, len, sample_rate,
-                                  14.2f, 0.010f, rotor_hz, 0x7,
-                                  voltage_scale);
-
-    alternator_result_t res;
-    alternator_analyze(samples, len, sample_rate, voltage_scale, &res);
-
-    ASSERT_TRUE(res.status == ALT_GOOD, "Status = GOOD");
-    ASSERT_TRUE(res.is_charging, "Is charging");
-    ASSERT_NEAR(res.dc_voltage, 14.2f, 1.0f, "DC ~14.2V");
-    ASSERT_TRUE(res.ripple_mv < RIPPLE_GOOD_MAX_MV_TEST,
-                "Ripple < 100mV");
-    ASSERT_TRUE(res.diodes_working >= 5, "5-6 diodes working");
-    printf("  INFO: diagnosis = \"%s\"\n", res.diagnosis);
-}
-
-static void test_alternator_diode_fault(void)
-{
-    printf("\n--- Alternator: Diode fault (missing phase) ---\n");
-
-    float voltage_scale = 0.001f;
-    float rotor_hz = 100.0f;
-    float sample_rate = 10000.0f;
-    uint32_t len = 2048;
-
-    int16_t samples[2048];
-    /* Only 2 of 3 phases active — bigger ripple, strong 1x component.
-     * With a missing phase the ripple amplitude is much larger. */
-    generate_alternator_waveform(samples, len, sample_rate,
-                                  13.8f, 0.200f, rotor_hz, 0x3,
-                                  voltage_scale);
-
-    alternator_result_t res;
-    alternator_analyze(samples, len, sample_rate, voltage_scale, &res);
-
-    ASSERT_TRUE(res.status == ALT_DIODE_FAULT, "Status = DIODE_FAULT");
-    ASSERT_TRUE(res.ripple_mv > 100.0f, "High ripple");
-    ASSERT_TRUE(res.diodes_working <= 5, "Diodes <= 5");
-    printf("  INFO: ripple = %.0f mV, diodes = %u, diagnosis = \"%s\"\n",
-           res.ripple_mv, res.diodes_working, res.diagnosis);
-}
-
-static void test_alternator_not_charging(void)
-{
-    printf("\n--- Alternator: Not charging (DC only) ---\n");
-
-    float voltage_scale = 0.001f;
-    float sample_rate = 10000.0f;
-    uint32_t len = 1024;
-
-    /* Pure DC at battery voltage — no ripple = alternator not working */
-    int16_t samples[1024];
-    for (uint32_t i = 0; i < len; i++) {
-        samples[i] = (int16_t)(12.6f / voltage_scale);
-    }
-
-    alternator_result_t res;
-    alternator_analyze(samples, len, sample_rate, voltage_scale, &res);
-
-    ASSERT_TRUE(res.status == ALT_NOT_CHARGING, "Status = NOT_CHARGING");
-    ASSERT_TRUE(!res.is_charging, "Not charging");
-    ASSERT_NEAR(res.dc_voltage, 12.6f, 0.1f, "DC = 12.6V");
-    ASSERT_TRUE(res.ripple_mv < 10.0f, "No ripple");
-    printf("  INFO: diagnosis = \"%s\"\n", res.diagnosis);
-}
-
-static void test_alternator_high_ripple(void)
-{
-    printf("\n--- Alternator: High ripple (500mV+) ---\n");
-
-    float voltage_scale = 0.001f;
-    float rotor_hz = 50.0f;
-    float sample_rate = 10000.0f;
-    uint32_t len = 2048;
-
-    int16_t samples[2048];
-    /* Very high ripple amplitude — bad diode(s) */
-    generate_alternator_waveform(samples, len, sample_rate,
-                                  13.8f, 0.400f, rotor_hz, 0x3,
-                                  voltage_scale);
-
-    alternator_result_t res;
-    alternator_analyze(samples, len, sample_rate, voltage_scale, &res);
-
-    ASSERT_TRUE(res.status == ALT_DIODE_FAULT, "Status = DIODE_FAULT");
-    ASSERT_TRUE(res.ripple_mv >= 200.0f, "Ripple >= 200mV (high)");
-    printf("  INFO: ripple = %.0f mV, diagnosis = \"%s\"\n",
-           res.ripple_mv, res.diagnosis);
-}
-
-static void test_alternator_weak_output(void)
-{
-    printf("\n--- Alternator: Weak output (low DC voltage) ---\n");
-
-    float voltage_scale = 0.001f;
-    float rotor_hz = 80.0f;
-    float sample_rate = 10000.0f;
-    uint32_t len = 2048;
-
-    int16_t samples[2048];
-    /* Low DC voltage (12.0V) with noticeable ripple = weak alternator */
-    generate_alternator_waveform(samples, len, sample_rate,
-                                  12.0f, 0.030f, rotor_hz, 0x7,
-                                  voltage_scale);
-
-    alternator_result_t res;
-    alternator_analyze(samples, len, sample_rate, voltage_scale, &res);
-
-    ASSERT_TRUE(res.status == ALT_WEAK_OUTPUT, "Status = WEAK_OUTPUT");
-    ASSERT_TRUE(!res.is_charging, "Not properly charging");
-    ASSERT_NEAR(res.dc_voltage, 12.0f, 1.0f, "DC ~12.0V");
-    printf("  INFO: diagnosis = \"%s\"\n", res.diagnosis);
-}
-
 /* ======================================================================= */
 
 int main(void)
@@ -436,11 +269,6 @@ int main(void)
     test_compression_averaging();
 
     /* Alternator tests */
-    test_alternator_good();
-    test_alternator_diode_fault();
-    test_alternator_not_charging();
-    test_alternator_high_ripple();
-    test_alternator_weak_output();
 
     printf("\n=== Results: %d/%d passed, %d failed ===\n",
            tests_passed, tests_run, tests_failed);

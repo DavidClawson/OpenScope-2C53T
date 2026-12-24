@@ -84,6 +84,7 @@ concrete.
 | Feature | Stage | Spec | Next |
 |---|---|---|---|
 | Module loader | S0 | [module-loader](modules/module-loader.md) | S0+ guard: schema validator over the 17 existing procedure files, then embed-and-render one on-device |
+| Alternator ripple | S0 | [alternator-ripple](modules/alternator-ripple.md) | Bench tests 1 to 5 (`scripts/alternator_bench.py`) |
 | Seed content (17 procedures, 4 trades) | content exists | — | Grows by contribution; `CONTRIBUTING.md` green-lights it |
 
 ## The gap list — standard-instrument table stakes we haven't written

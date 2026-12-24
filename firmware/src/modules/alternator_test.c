@@ -1,239 +1,114 @@
 /*
- * Alternator Ripple Analysis — Automotive Diagnostic Module
+ * Alternator ripple analysis. See the header for what it can and cannot tell.
  *
- * Analyzes AC ripple on the battery voltage to diagnose alternator health.
- * A healthy 3-phase alternator produces a small (~50mV) ripple at 3x the
- * rotational frequency. A failed diode removes one phase, increasing ripple
- * and shifting the dominant frequency to 1x or 2x RPM.
+ * Rewritten 2026-12-22, before anything called it. The version before took a
+ * healthy alternator's ripple to be 3 pulses a turn (it is 6), guessed the
+ * diode count from whether the strongest FFT bin's NUMBER divided by three,
+ * and needed 20.6 KB of stack where the display task has 3 KB.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-
 #include "alternator_test.h"
-#include <string.h>
-#include <stdio.h>
 #include <math.h>
+#include <stdbool.h>
+#include <string.h>
 
-/* Simple in-place real FFT (radix-2 DIT) for power-of-2 lengths.
- * This is a minimal implementation for embedded use — not the fastest,
- * but small and self-contained. Operates on float arrays. */
+typedef struct { float re, im; } cpx_t;
 
-static uint32_t next_power_of_2(uint32_t n)
+/* One DFT bin (Goertzel): no table, no work buffer. */
+static cpx_t dft_bin(const int16_t *s, uint16_t n, float mean, uint16_t k)
 {
-    uint32_t p = 1;
-    while (p < n) p <<= 1;
-    return p;
+    const float w = 2.0f * 3.14159265f * (float)k / (float)n;
+    const float c = 2.0f * cosf(w);
+    float s1 = 0.0f, s2 = 0.0f;
+    for (uint16_t i = 0; i < n; i++) {
+        const float s0 = ((float)s[i] - mean) + c * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    return (cpx_t){ s1 * cosf(w) - s2, s1 * sinf(w) };
 }
 
-/*
- * Compute magnitude spectrum of real-valued input.
- * re[] is input (length n, must be power of 2). Overwritten in place.
- * im[] is workspace of same length (zeroed by this function).
- * mag_out[] receives n/2 magnitude bins.
- */
-static void simple_fft_magnitude(float *re, float *im, uint32_t n,
-                                  float *mag_out)
+/* Power of bin b under a Hann window, from three plain bins. */
+static float hann_power(cpx_t a, cpx_t b, cpx_t c)
 {
-    /* Zero imaginary part */
-    memset(im, 0, n * sizeof(float));
-
-    /* Bit-reversal permutation */
-    uint32_t j = 0;
-    for (uint32_t i = 0; i < n - 1; i++) {
-        if (i < j) {
-            float tmp;
-            tmp = re[i]; re[i] = re[j]; re[j] = tmp;
-        }
-        uint32_t k = n >> 1;
-        while (k <= j) {
-            j -= k;
-            k >>= 1;
-        }
-        j += k;
-    }
-
-    /* FFT butterfly stages */
-    for (uint32_t stage = 1; stage < n; stage <<= 1) {
-        float angle = -(float)M_PI / (float)stage;
-        float wr = cosf(angle);
-        float wi = sinf(angle);
-        for (uint32_t grp = 0; grp < n; grp += stage << 1) {
-            float tr = 1.0f, ti = 0.0f;
-            for (uint32_t pair = 0; pair < stage; pair++) {
-                uint32_t a = grp + pair;
-                uint32_t b = a + stage;
-                float br = tr * re[b] - ti * im[b];
-                float bi = tr * im[b] + ti * re[b];
-                re[b] = re[a] - br;
-                im[b] = im[a] - bi;
-                re[a] += br;
-                im[a] += bi;
-                float tnr = tr * wr - ti * wi;
-                ti = tr * wi + ti * wr;
-                tr = tnr;
-            }
-        }
-    }
-
-    /* Compute magnitude for bins 0..n/2-1 */
-    for (uint32_t i = 0; i < n / 2; i++) {
-        mag_out[i] = sqrtf(re[i] * re[i] + im[i] * im[i]);
-    }
+    const float re = 0.5f * b.re - 0.25f * (a.re + c.re);
+    const float im = 0.5f * b.im - 0.25f * (a.im + c.im);
+    return re * re + im * im;
 }
 
-/* Thresholds */
-#define RIPPLE_GOOD_MAX_MV    100.0f   /* Below this = good */
-#define RIPPLE_DIODE_MIN_MV   300.0f   /* Above this = diode fault likely */
-#define DC_CHARGING_MIN_V     13.0f    /* Must be above this to be charging */
-#define DC_CHARGING_GOOD_V    13.5f    /* Healthy charging voltage */
-#define DC_BATTERY_NOM_V      12.6f    /* Nominal battery voltage */
-#define RIPPLE_PRESENT_MV     5.0f     /* Below this = no ripple */
-
-/* Maximum FFT size we support on this embedded target */
-#define MAX_FFT_SIZE  2048
-
-void alternator_analyze(const int16_t *samples, uint32_t num_samples,
-                        float sample_rate, float voltage_scale,
-                        alternator_result_t *result)
+static int16_t median3(int16_t a, int16_t b, int16_t c)
 {
-    if (!result) return;
-    memset(result, 0, sizeof(*result));
+    if (a > b) { const int16_t t = a; a = b; b = t; }
+    if (b > c) b = c;
+    return a > b ? a : b;
+}
 
-    if (!samples || num_samples < 16 || sample_rate <= 0.0f ||
-        voltage_scale <= 0.0f) {
-        result->status = ALT_NOT_CHARGING;
-        snprintf(result->diagnosis, sizeof(result->diagnosis), "No data");
+void alternator_ripple(const int16_t *s, uint16_t n, float sample_rate,
+                       float volts_per_count, alt_ripple_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!s || n < 256 || n > 2048 || !(sample_rate > 0.0f) || !(volts_per_count > 0.0f))
         return;
-    }
 
-    /* --- Step 1: DC average --- */
-    float dc_sum = 0.0f;
-    for (uint32_t i = 0; i < num_samples; i++) {
-        dc_sum += (float)samples[i];
-    }
-    float dc_avg_raw = dc_sum / (float)num_samples;
-    result->dc_voltage = dc_avg_raw * voltage_scale;
+    int32_t sum = 0;
+    for (uint16_t i = 0; i < n; i++) sum += s[i];
+    const float mean = (float)sum / (float)n;
 
-    /* --- Step 2: AC component and ripple Vpp --- */
-    float ac_min = 1e9f, ac_max = -1e9f;
-    for (uint32_t i = 0; i < num_samples; i++) {
-        float ac = ((float)samples[i] - dc_avg_raw) * voltage_scale;
-        if (ac < ac_min) ac_min = ac;
-        if (ac > ac_max) ac_max = ac;
-    }
-    float ripple_v = ac_max - ac_min;
-    result->ripple_mv = ripple_v * 1000.0f;
-
-    /* --- Step 3: FFT to find dominant ripple frequency --- */
-    uint32_t fft_len = next_power_of_2(num_samples);
-    if (fft_len > MAX_FFT_SIZE) fft_len = MAX_FFT_SIZE;
-
-    /* Use stack buffers — these are small at 2048 max (24 KB total) */
-    float re[MAX_FFT_SIZE];
-    float im[MAX_FFT_SIZE];
-    float mag[MAX_FFT_SIZE / 2];
-
-    uint32_t copy_len = (num_samples < fft_len) ? num_samples : fft_len;
-    for (uint32_t i = 0; i < copy_len; i++) {
-        re[i] = ((float)samples[i] - dc_avg_raw);  /* AC-coupled */
-    }
-    /* Zero-pad remainder */
-    for (uint32_t i = copy_len; i < fft_len; i++) {
-        re[i] = 0.0f;
-    }
-
-    simple_fft_magnitude(re, im, fft_len, mag);
-
-    /* Find peak frequency bin (skip bin 0 = DC) */
-    float bin_resolution = sample_rate / (float)fft_len;
-    float peak_mag = 0.0f;
-    uint32_t peak_bin = 1;
-    for (uint32_t i = 1; i < fft_len / 2; i++) {
-        if (mag[i] > peak_mag) {
-            peak_mag = mag[i];
-            peak_bin = i;
+    float sq = 0.0f;
+    int16_t lo = median3(s[0], s[1], s[2]), hi = lo;
+    for (uint16_t i = 0; i < n; i++) {
+        const float d = (float)s[i] - mean;
+        sq += d * d;
+        if (i > 0 && i < n - 1) {
+            const int16_t m = median3(s[i - 1], s[i], s[i + 1]);
+            if (m < lo) lo = m;
+            if (m > hi) hi = m;
         }
     }
-    result->frequency_hz = (float)peak_bin * bin_resolution;
+    const float pp = (float)(hi - lo);
+    out->rms_v = sqrtf(sq / (float)n) * volts_per_count;
+    out->pp_v  = pp * volts_per_count;
+    if (pp < ALT_SHAPE_MIN_PP) return;
 
-    /* --- Step 4: Harmonic analysis for diode count estimation --- */
-    /* For a 3-phase full-wave rectifier with all 6 diodes:
-     *   dominant ripple at 3x rotor frequency (6 pulses per rev,
-     *   but the fundamental ripple component is at 3x).
-     * With a missing diode: strong component at 1x rotor freq.
-     *
-     * Estimate rotor frequency: peak_freq / 3 for healthy,
-     * or peak_freq itself if diode is bad. We check the ratio of
-     * the 1x harmonic to the 3x harmonic. */
-
-    /* Try to find the 1x and 3x relationship */
-    float mag_at_1x = 0.0f;
-    float mag_at_3x = 0.0f;
-
-    /* Assume peak_bin could be either 1x or 3x */
-    if (peak_bin >= 3 && (peak_bin % 3 == 0)) {
-        /* peak_bin might be 3x rotor freq */
-        uint32_t bin_1x = peak_bin / 3;
-        mag_at_3x = mag[peak_bin];
-        mag_at_1x = mag[bin_1x];
-    } else {
-        /* peak_bin might be 1x — look for 3x */
-        mag_at_1x = mag[peak_bin];
-        uint32_t bin_3x = peak_bin * 3;
-        if (bin_3x < fft_len / 2) {
-            mag_at_3x = mag[bin_3x];
+    /* The strongest line, and the power around it: p[] holds the last five
+     * bins, so the sum over peak +/- 2 is ready when the peak is centred. */
+    const float bin_hz = sample_rate / (float)n;
+    uint16_t first = (uint16_t)(ALT_F_MIN_HZ / bin_hz) + 1u;
+    if (first < 3) first = 3;
+    float p[5] = { 0 }, total = 0.0f, best = 0.0f, best_sum = 0.0f, best_k = 0.0f;
+    cpx_t a = dft_bin(s, n, mean, (uint16_t)(first - 1u));
+    cpx_t b = dft_bin(s, n, mean, first);
+    for (uint16_t k = first; k < n / 2 + 2; k++) {
+        float pk = 0.0f;
+        if (k < n / 2 - 1) {                    /* two empty bins flush p[] */
+            const cpx_t c = dft_bin(s, n, mean, (uint16_t)(k + 1u));
+            pk = hann_power(a, b, c);
+            a = b;
+            b = c;
+        }
+        memmove(p, p + 1, 4 * sizeof p[0]);
+        p[4] = pk;
+        total += pk;
+        if (p[2] > best) {
+            best = p[2];
+            best_sum = p[0] + p[1] + p[2] + p[3] + p[4];
+            const float d = p[1] + p[2] + p[3];
+            best_k = (float)(k - 2u) + (p[3] - p[1]) / d;
         }
     }
+    if (!(total > 0.0f) || !(best > 0.0f)) return;
+    out->hz     = best_k * bin_hz;
+    out->purity = best_sum / total;
+    out->shape  = out->purity >= ALT_PURITY_EVEN ? ALT_SHAPE_EVEN : ALT_SHAPE_UNEVEN;
+}
 
-    /* Diode estimation based on harmonic ratio */
-    float ratio_1x_3x = (mag_at_3x > 0.001f) ? (mag_at_1x / mag_at_3x) : 999.0f;
-
-    if (result->ripple_mv < RIPPLE_PRESENT_MV && result->dc_voltage < DC_CHARGING_MIN_V) {
-        result->diodes_working = 0;  /* No ripple and not charging = not connected */
-    } else if (result->ripple_mv < RIPPLE_PRESENT_MV && result->dc_voltage >= DC_CHARGING_GOOD_V) {
-        result->diodes_working = 6;  /* Charging well, negligible ripple = very good */
-    } else if (result->ripple_mv <= RIPPLE_GOOD_MAX_MV && ratio_1x_3x < 1.0f) {
-        result->diodes_working = 6;  /* Low ripple with reasonable harmonics = good */
-    } else if (ratio_1x_3x < 0.3f) {
-        result->diodes_working = 6;  /* Strong 3x, weak 1x = all diodes good */
-    } else if (ratio_1x_3x < 0.7f) {
-        result->diodes_working = 5;  /* Some 1x leaking through */
-    } else {
-        result->diodes_working = 4;  /* Strong 1x = missing phase(s) */
-    }
-
-    /* --- Step 5: Overall diagnosis --- */
-    result->is_charging = (result->dc_voltage > DC_CHARGING_MIN_V);
-
-    if (result->dc_voltage < DC_CHARGING_MIN_V &&
-        result->ripple_mv < RIPPLE_PRESENT_MV) {
-        result->status = ALT_NOT_CHARGING;
-        result->diodes_working = 0;
-        snprintf(result->diagnosis, sizeof(result->diagnosis),
-                 "No charge %.1fV", result->dc_voltage);
-    } else if (result->dc_voltage < DC_CHARGING_MIN_V &&
-               result->ripple_mv >= RIPPLE_PRESENT_MV) {
-        result->status = ALT_WEAK_OUTPUT;
-        snprintf(result->diagnosis, sizeof(result->diagnosis),
-                 "Weak %.1fV %umV", result->dc_voltage,
-                 (unsigned)(result->ripple_mv + 0.5f));
-    } else if (result->ripple_mv >= RIPPLE_DIODE_MIN_MV ||
-               (result->diodes_working <= 4 &&
-                result->ripple_mv > RIPPLE_GOOD_MAX_MV)) {
-        result->status = ALT_DIODE_FAULT;
-        snprintf(result->diagnosis, sizeof(result->diagnosis),
-                 "Bad diode %umV", (unsigned)(result->ripple_mv + 0.5f));
-    } else if (result->ripple_mv <= RIPPLE_GOOD_MAX_MV &&
-               result->dc_voltage >= DC_CHARGING_GOOD_V) {
-        result->status = ALT_GOOD;
-        snprintf(result->diagnosis, sizeof(result->diagnosis),
-                 "Good %.1fV %umV", result->dc_voltage,
-                 (unsigned)(result->ripple_mv + 0.5f));
-    } else {
-        /* Marginal — between good and diode fault thresholds */
-        result->status = ALT_GOOD;
-        snprintf(result->diagnosis, sizeof(result->diagnosis),
-                 "OK %.1fV %umV", result->dc_voltage,
-                 (unsigned)(result->ripple_mv + 0.5f));
-    }
+alt_verdict_t alternator_verdict(const alt_ripple_t *r)
+{
+    if (r->shape == ALT_SHAPE_UNKNOWN)
+        return r->rms_v >= ALT_RMS_LOW_V ? ALT_RAISED : ALT_NO_RIPPLE;
+    if (r->shape == ALT_SHAPE_UNEVEN)      return ALT_UNEVEN;
+    if (r->rms_v >= ALT_RMS_FAULT_V)       return ALT_HIGH;
+    if (r->rms_v >  ALT_RMS_LOW_V)         return ALT_RAISED;
+    return ALT_NORMAL;
 }

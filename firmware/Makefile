@@ -46,6 +46,8 @@ C_SOURCES += src/ui/settings_ui.c
 C_SOURCES += src/ui/component_ui.c
 C_SOURCES += src/ui/resistor_calc_ui.c
 C_SOURCES += src/ui/bode_ui.c
+C_SOURCES += src/ui/alternator_ui.c
+C_SOURCES += src/ui/scope_loan.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
 C_SOURCES += src/dsp/trig_pos.c
@@ -866,6 +868,14 @@ test-avg-sample: $(BUILD_DIR)/test_avg_sample
 # instead of a dead 2.4 KB module copy.
 $(BUILD_DIR)/test_bode: tests/test_bode_mask.c src/dsp/bode.c src/dsp/bode.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -DTEST_BUILD -Isrc/dsp $< src/dsp/bode.c -lm -o $@
+
+# Alternator ripple against a rectifier model, with its known limits.
+$(BUILD_DIR)/test_alternator: tests/test_alternator.c src/modules/alternator_test.c src/modules/alternator_test.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O1 -Wall -Wextra -Werror -Isrc/modules $< src/modules/alternator_test.c -lm -o $@
+
+.PHONY: test-alternator
+test-alternator: $(BUILD_DIR)/test_alternator
+	$<
 
 .PHONY: test-bode
 test-bode: $(BUILD_DIR)/test_bode

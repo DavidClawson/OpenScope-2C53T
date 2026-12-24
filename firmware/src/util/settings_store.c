@@ -73,7 +73,7 @@ void settings_store_capture(device_config_t *cfg)
 {
     if (!cfg) return;
 
-    const scope_state_t *ss = scope_state_get();
+    const scope_state_t *ss = scope_state_user();
 
     cfg->scope_ch1_enabled   = ss->ch1.enabled;
     cfg->scope_ch1_vdiv      = ss->ch1.vdiv_idx;

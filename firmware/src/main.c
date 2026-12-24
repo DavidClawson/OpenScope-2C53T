@@ -714,10 +714,12 @@ static void vDisplayTask(void *pvParameters)
          * countdown" bug (2026-08-20). Acquisition heartbeats pause with it;
          * three seconds of paused re-arm is harmless and resumes on the
          * DCMD_REDRAW_ALL that ends every modal. */
+        const bool alt_new = alternator_ui_service();   /* also after leaving it */
         if (ui_modal_active) {
             frame++;
             continue;
         }
+        if (alt_new) draw_alternator_values();
         {
             uint32_t ib = info_bar_epoch();
             if (ib != g_info_bar_epoch) {

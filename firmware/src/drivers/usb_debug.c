@@ -6132,6 +6132,15 @@ static void cmd_ui_lcdbench(void)
                      (unsigned long)(t_col / 240u), (unsigned long)(t_col / n));
 }
 
+/* `ui alternator` -- the numbers behind the alternator ripple screen. */
+static void cmd_ui_alternator(const char *args)
+{
+    (void)args;
+    char b[200];
+    alternator_ui_report(b, sizeof b);
+    usb_send_str(b);
+}
+
 /* `ui drawstat [reset]` -- display cost per kind of repaint (drawstat.h).
  * avg/last/max in microseconds; px and win are per draw. */
 static void cmd_ui_drawstat(const char *args)
@@ -8748,6 +8757,8 @@ static const shell_cmd_t shell_cmds[] = {
           "ui lcdbench                     Time LCD primitives (draws over the plot)\r\n"),
     CMD_V("ui flashbench", cmd_ui_flashbench, SC_EXACT,
           "ui flashbench                   MCU flash read cost by address (zero-wait boundary)\r\n"),
+    CMD_A("ui alternator", cmd_ui_alternator, 0,
+          "ui alternator                    Alternator ripple screen: its numbers\r\n"),
     CMD_A("ui drawstat", cmd_ui_drawstat, 0,
           "ui drawstat [reset|selftest]    Display cost per repaint kind (us, pixels, windows, away)\r\n"),
     CMD_A("ui softkeys", cmd_ui_softkeys, 0,
