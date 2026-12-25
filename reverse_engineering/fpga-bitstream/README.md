@@ -34,7 +34,7 @@ one PLL (per UG286 §2.3.1/§5.3 this die family's macro is the four-channel
 - `docs/11-bench-prediction-sheet.md` — the ADC-clock measurement as a
   discrimination experiment: computed candidate rates {50, 62.5, 125} MHz from
   the decoded PLL config + datasheet limits, and what each measured outcome
-  would mean. Read before probing.
+  would mean. **Answered 2026-12-24: 125 MHz** ([#183](https://github.com/DavidClawson/OpenScope-2C53T/issues/183)).
 - `tools/` — the analysis scripts (each milestone's tool; run order and
   dependencies are documented in the progress log), the vendored apicula
   patches (`tools/patches/` — the GW1N-2 chipdb/unpacker support, staged for

@@ -4180,6 +4180,11 @@ Caveat: the F-wire port names are still the M19 hypothesis; the routes are
 fuse facts. 225 MHz is far above an AD9288's rating, so either the part is
 something faster or the ODDR path does not forward 1:1. Unresolved.
 
+**Corrected 2026-12-24:** the 225 was wrong. An oscilloscope at the converters reads
+**125 MHz** under stock ([#183](https://github.com/DavidClawson/OpenScope-2C53T/issues/183)),
+and our own design measured 125 MHz for CLKOUTD (2026-12-19). CLKOUTD3 is 62.5 MHz, not 125
+(2026-12-18); stock records on both of its edges. See `fpga/README.md`.
+
 ### Four things the PLL needed (each found on silicon, each now in tools)
 
 1. **Spine pairings** (nextpnr, `NEXTPNR_GOWIN_PLL_SPINES`): apicula offers
