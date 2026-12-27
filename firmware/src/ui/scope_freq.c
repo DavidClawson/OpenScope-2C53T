@@ -131,8 +131,10 @@ static bool analyse(const uint8_t *s, uint16_t n, float *bin, float *sharp)
      * within +/-1 bin of each other. For h == 1 this is exactly the old
      * peak+/-1 fraction, so the sine and noise cases are unchanged.
      */
-    /* Parabolic interpolation on MAGNITUDES, which is where the standard
-     * three-point vertex formula is unbiased for a windowed sinusoid. Done
+    /* Hann three-bin interpolation (Rife-Vincent class I, order 1).
+     * A parabola on linear magnitudes pulls a tone at 8.192 bins down to
+     * 8.15. Use the Hann mainlobe ratio for the fractional bin instead.
+     * The symmetric (N-1) window leaves a small finite-length error. Done
      * BEFORE the harmonic sum: the harmonics of a tone at bin 32.76 sit at
      * 32.76 * h, not at 33 * h. With integer multiples of the integer peak the
      * windows drift off the comb by 0.24 bin per harmonic, and from h = 7 a
@@ -143,14 +145,15 @@ static bool analyse(const uint8_t *s, uint16_t n, float *bin, float *sharp)
     const float m_lo = sqrtf(fft_re[peak - 1u]);
     const float m_pk = sqrtf(fft_re[peak]);
     const float m_hi = sqrtf(fft_re[peak + 1u]);
-    const float den = m_lo - 2.0f * m_pk + m_hi;
-    const float frac = (den != 0.0f) ? (0.5f * (m_lo - m_hi) / den) : 0.0f;
+    if (m_lo > m_pk) return false; /* bin 1 dominated by residual DC */
+    const float den = m_lo + 2.0f * m_pk + m_hi;
+    float frac = 2.0f * (m_hi - m_lo) / den;
+    /* Noise or a second nearby tone can push the ratio past a tie. */
+    if (frac > 0.5f) frac = 0.5f;
+    if (frac < -0.5f) frac = -0.5f;
     const float fbin = (float)peak + frac;
 
-    /* The vertex of three points around a local maximum lies within half a
-     * bin of it. Anything else (bin 0 outweighing a bin-1 peak, or a NaN from
-     * any source) is not a usable peak, and below it would also stall the
-     * harmonic walk: refuse it here. Written so a NaN fails the test. */
+    /* Reject NaN before the harmonic walk. */
     if (!(fbin >= 0.5f && fbin < (float)half))
         return false;
 
