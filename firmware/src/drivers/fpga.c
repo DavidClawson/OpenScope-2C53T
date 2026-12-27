@@ -3047,6 +3047,25 @@ static volatile uint32_t acq_frame_gen = 0;
 static uint8_t *acq_stage_ch1 = NULL;
 static uint8_t *acq_stage_ch2 = NULL;
 
+/* The controls can move in STOP without publishing a new record. Stage
+ * the scale once per pair and publish it only if the samples pass. */
+static fpga_record_scale_t acq_stage_scale;
+static volatile fpga_record_scale_t acq_pub_scale;
+
+static void fpga_acq_stage_scale(void)
+{
+    const scope_state_t *ss = scope_state_get();
+    acq_stage_scale = (fpga_record_scale_t){
+        .timebase_idx = fpga_acq_rate_idx_get(),
+        .vdiv_idx = {ss->ch1.vdiv_idx, ss->ch2.vdiv_idx},
+    };
+}
+
+fpga_record_scale_t fpga_acq_record_scale(void)
+{
+    return acq_pub_scale;
+}
+
 uint32_t fpga_acq_frame_generation(void)
 {
     return acq_frame_gen;
@@ -3103,6 +3122,7 @@ static void fpga_acq_frames_commit(void)
     memcpy((void *)fpga.ch1_buf, acq_stage_ch1, FPGA_ADC_BUF_SIZE);
     memcpy((void *)fpga.ch2_buf, acq_stage_ch2, FPGA_ADC_BUF_SIZE);
     acq_pub_ordered = acq_stage_ordered;
+    acq_pub_scale = acq_stage_scale;
     acq_pub_peak = acq_stage_peak;
 #if defined(FPGA_HW_EDGE_SELECT) && FPGA_HW_EDGE_SELECT
     if (acq_stage_avg) memcpy(acq_pub_frac, acq_stage_frac, sizeof acq_pub_frac);
@@ -3248,6 +3268,7 @@ static void fpga_acquisition_task(void *pv)
          * need the command_code to arm its sample buffer.
          */
 
+        fpga_acq_stage_scale();
         /* Transaction 1: Pre-acquisition command */
         SPI3_CS_ASSERT();
         spi3_xfer(fpga_preacq_command_byte());
@@ -4485,6 +4506,7 @@ static void fpga_warmtest_acq_task(void *pv)
         /* Reads land in staging, not the published buffers (P0.2): a frame
          * the gate below rejects never reaches the display, and an accepted
          * one is committed atomically in fpga_acq_frames_commit(). */
+        fpga_acq_stage_scale();
         volatile uint8_t *w1 = acq_write_ch1();
         volatile uint8_t *w2 = acq_write_ch2();
         fpga.arm_read_cyc = DWT->CYCCNT;

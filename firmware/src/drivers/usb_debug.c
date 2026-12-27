@@ -9001,6 +9001,7 @@ static esp_wave_result_t remote_waveform(uint8_t mask, esp_wave_snapshot_t *w)
     uint8_t *s2 = shell_bus_scratch + FPGA_ADC_BUF_SIZE;
     uint32_t g0 = 0, g1 = 1;
     bool ordered = false;
+    fpga_record_scale_t scale = {0};
 
     if (current_mode != MODE_OSCILLOSCOPE)
         return ESP_WAVE_WRONG_MODE;
@@ -9024,6 +9025,8 @@ static esp_wave_result_t remote_waveform(uint8_t mask, esp_wave_snapshot_t *w)
         if (mask & ESP_WAVE_MASK_CH2)
             for (uint32_t i = 0; i < FPGA_ADC_BUF_SIZE; i++) s2[i] = c2[i];
         ordered = fpga_acq_record_time_ordered();   /* published inside the same seqlock */
+        scale = fpga_acq_record_scale();
+        __DMB();
         g1 = fpga_acq_frame_generation();
         if (g1 == g0)
             break;
@@ -9033,13 +9036,12 @@ static esp_wave_result_t remote_waveform(uint8_t mask, esp_wave_snapshot_t *w)
         return ESP_WAVE_BUSY;
 
     const scope_state_t *ss = scope_state_get();
-    const uint8_t code = fpga_acq_rate_idx_get();   /* what the FPGA samples at */
+    const uint8_t code = scale.timebase_idx;
 
     w->frame_id           = g0;
     w->timebase_idx       = code;
-    /* Same rule as fft_live_rate_in_force(): a rate is claimed only when the
-     * display and the hardware agree on the code (the 2026-08-19 divergence). */
-    w->timebase_disagrees = (code != ss->timebase_idx);
+    /* A frozen record can disagree even when the two live codes match. */
+    w->timebase_disagrees = (code != ss->timebase_idx || code != fpga_acq_rate_idx_get());
     w->timebase_tier      = (uint8_t)scope_timebase_get_tier(code);
     w->sample_rate_hz     = round_u32(scope_timebase_sample_rate(code));
     w->time_ordered       = ordered;
@@ -9048,7 +9050,7 @@ static esp_wave_result_t remote_waveform(uint8_t mask, esp_wave_snapshot_t *w)
     w->head_skip          = SCOPE_RECORD_HEAD_SKIP;
     for (uint8_t c = 0; c < 2; c++) {
         const uint8_t ch = (uint8_t)(c + 1u);
-        const uint8_t r = c ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx;
+        const uint8_t r = scale.vdiv_idx[c];
         if (!(mask & (1u << c)))
             continue;
         w->ch[c].samples    = c ? s2 : s1;

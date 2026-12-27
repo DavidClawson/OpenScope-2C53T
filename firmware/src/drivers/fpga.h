@@ -803,6 +803,13 @@ const volatile uint8_t *fpga_get_ch2_buf(void);
  * failed and writes are in-place (pre-fix behavior). */
 uint32_t fpga_acq_frame_generation(void);
 
+/* Read inside the same generation bracket as the sample buffers. */
+typedef struct {
+    uint8_t timebase_idx;
+    uint8_t vdiv_idx[2];
+} fpga_record_scale_t;
+fpga_record_scale_t fpga_acq_record_scale(void);
+
 extern volatile bool     fpga_meter_adc_sampler_enabled;
 extern volatile bool     fpga_meter_adc_use_preacq;
 extern volatile int16_t  fpga_meter_adc_selector_override;
