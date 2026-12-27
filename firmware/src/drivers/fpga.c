@@ -5189,6 +5189,12 @@ static void bb_cmd16(uint8_t hi, uint8_t lo)
 
 uint8_t fpga_bitbang_config_sequence(void)
 {
+    fpga_reader_t reader;
+    if (!fpga_reader_open(&reader)) {
+        fpga.h2_bytes_sent = 0;
+        fpga.h2_upload_done = 0;
+        return 0;
+    }
     gpio_init_type gpio_cfg;
     gpio_default_para_init(&gpio_cfg);
 
@@ -5245,8 +5251,12 @@ uint8_t fpga_bitbang_config_sequence(void)
     (void)bb_xfer(0);
     GPIOB->clr = BB_CS;
     (void)bb_xfer(0x3B);
-    for (uint32_t i = 0; i < fpga_payload.size; ++i)
-        (void)bb_xfer(fpga_payload.bytes[i]);
+    while (reader.remaining) {
+        unsigned length;
+        const uint8_t *page = fpga_reader_next(&reader, &length);
+        for (unsigned i = 0; i < length; ++i)
+            (void)bb_xfer(page[i]);
+    }
     GPIOB->scr = BB_CS;
     fpga.h2_bytes_sent  = fpga_payload.size;
     fpga.h2_upload_done = 1;
@@ -5483,6 +5493,12 @@ bool fpga_apply_coupling(uint8_t ch, uint8_t coupling)
 
 uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
 {
+    fpga_reader_t reader;
+    if (!fpga_reader_open(&reader)) {
+        fpga.h2_bytes_sent = 0;
+        fpga.h2_upload_done = 0;
+        return 0;
+    }
     gpio_init_type gpio_cfg;
     gpio_default_para_init(&gpio_cfg);
 
@@ -5798,7 +5814,11 @@ uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
     fpga.h2_rx_other_count = 0;
     fpga.h2_close_rx_len = 0;
     memset((void *)fpga.h2_close_rx, 0, sizeof(fpga.h2_close_rx));
-    spi3_pump_h2_record(fpga_payload.bytes, fpga_payload.size);
+    while (reader.remaining) {
+        unsigned length;
+        const uint8_t *page = fpga_reader_next(&reader, &length);
+        spi3_pump_h2_record(page, length);
+    }
     if (!opt->single_br) spi3_set_br(opt->cmd_br);  /* EXP-34: keep SPE untouched */
     /* Trailing clocks: Gowin runs the CRC-check / DONE / wakeup on CCLK cycles
      * AFTER the last config byte. Our sequence sent none; rosenrot00's working
