@@ -2073,18 +2073,25 @@ void draw_xy_screen(void)
 
     if (have) {
         /* Coherent snapshot (odd generation = acq commit in progress). */
-        uint8_t *const xs = xy_xs;
-        uint8_t *const ys = xy_ys;
+        have = false;
         for (int t = 0; t < 4; t++) {
             uint32_t g0 = fpga_acq_frame_generation();
-            memcpy(xs, (const void *)xb, FPGA_ADC_BUF_SIZE);
-            memcpy(ys, (const void *)yb, FPGA_ADC_BUF_SIZE);
-            if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
+            if (g0 & 1u) continue;
+            memcpy(xy_xs, (const void *)xb, FPGA_ADC_BUF_SIZE);
+            memcpy(xy_ys, (const void *)yb, FPGA_ADC_BUF_SIZE);
+            bool peak = fpga_acq_record_peak();
+            if (fpga_acq_frame_generation() == g0) {
+                have = !peak;
                 break;
+            }
         }
+    }
 
+    if (have) {
+        const uint8_t *xs = xy_xs, *ys = xy_ys;
+        /* Exclude the record seam from both the centring servo and plot. */
         uint8_t xmin = 255, xmax = 0, ymin = 255, ymax = 0;
-        for (uint16_t i = 0; i < FPGA_ADC_BUF_SIZE; i++) {
+        for (uint16_t i = SCOPE_RECORD_HEAD_SKIP; i < FPGA_ADC_BUF_SIZE; i++) {
             if (xs[i] < xmin) xmin = xs[i];
             if (xs[i] > xmax) xmax = xs[i];
             if (ys[i] < ymin) ymin = ys[i];
@@ -2126,12 +2133,12 @@ void draw_xy_screen(void)
         const int yl = 0,       yh = (int)side - 1;
         const int cyb = (int)cy - (int)SCOPE_TOP;
         int pbx = 0, pby = 0;
-        for (uint16_t i = 0; i < FPGA_ADC_BUF_SIZE; i++) {
+        for (uint16_t i = SCOPE_RECORD_HEAD_SKIP; i < FPGA_ADC_BUF_SIZE; i++) {
             int bx = (int)cx + ((int)xs[i] - xmid) * half * 2 / rng;
             int by = cyb - ((int)ys[i] - ymid) * half * 2 / rng;
             if (bx < xl) bx = xl; else if (bx > xh) bx = xh;
             if (by < yl) by = yl; else if (by > yh) by = yh;
-            if (i > 0) {
+            if (i > SCOPE_RECORD_HEAD_SKIP) {
                 int adx = bx > pbx ? bx - pbx : pbx - bx;
                 int ady = by > pby ? by - pby : pby - by;
                 if (adx < chord && ady < chord)
@@ -2164,8 +2171,8 @@ void draw_xy_screen(void)
                 c = th->background;
             xy_row[rx] = c;
         }
-        lcd_set_window(x0, (uint16_t)(y0 + ry), side, 1);
-        lcd_write_pixels(xy_row, side);
+        /* Keep the USB screenshot shadow in step with the LCD. */
+        lcd_blit_rect(x0, (uint16_t)(y0 + ry), side, 1, xy_row);
     }
 
     if (!have)
