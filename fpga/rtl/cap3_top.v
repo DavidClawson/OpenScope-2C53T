@@ -341,7 +341,16 @@ begin reg01 <= {sr, si};              // timebase write "01 xx"
                  13'd27:  diag_q <= reg08;
                  13'd28:  diag_q <= {reg08f, 4'd0};
                  13'd29:  diag_q <= {1'b1, f_armed, f_hit, f_full, fast, fast ? f_asked : asked, reg0f};
+`ifdef SWITCH_BENCH
+                 // EXP-107. Only the diagnostic tail changes. Never put a
+                 // generated pattern into the analog sample windows.
+                 13'd30:  diag_q <= `SWITCH_BENCH;  // role
+                 13'd31:  diag_q <= 8'h01;          // protocol version
+                 default: diag_q <= (`SWITCH_BENCH == 2 && c2[15:9] != 0)
+                                      ? c2[10:3] ^ {7'd0, c2[11]} : 8'h80;
+`else
                  default: diag_q <= 8'h80;
+`endif
     endcase
     always @* begin
         if (bidx == 13'd0)      bval = {1'b0, frames};

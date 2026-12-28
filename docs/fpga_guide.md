@@ -6,6 +6,9 @@ replacement with open-source tools. This page explains what we know, so you can
 change it or build something else. The design and the build are in
 [`fpga/`](../fpga/).
 
+For the optional two-design guest, see the [restart switching experiment](experiments/fpga-switch/README.md)
+and the 100-round-trip measurements from the instrument/streaming build.
+
 ## What it can do so far
 
 Both pictures show the same signal: pulses of about 10 µs, 100 times a second.

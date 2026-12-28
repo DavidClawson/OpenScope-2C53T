@@ -24,7 +24,7 @@ def read_header(path):
     return name[1], wire
 
 
-def pack(wire):
+def pack(wire, role=1):
     lib = c.CDLL(find_library("lz4") or "liblz4.so.1")
     out = c.create_string_buffer(PAGE + 64)
     body = bytearray()
@@ -34,24 +34,36 @@ def pack(wire):
         if n <= 0:
             raise ValueError("LZ4 failed")
         body += struct.pack("<H", n) + out.raw[:n]
-    # FPG1, instrument role, stored body length, wire length, wire CRC32.
-    return struct.pack("<4sIIII", b"FPG1", 1, len(body), WIRE, zlib.crc32(wire)) + body
+    # FPG1, design role, stored body length, wire length, wire CRC32.
+    return struct.pack("<4sIIII", b"FPG1", role, len(body), WIRE, zlib.crc32(wire)) + body
 
 
-def generate(path, target):
-    name, wire = read_header(path)
-    blob = pack(wire)
-    lines = ["#define FPGA_BITSTREAM_NAME " + name,
-             "static const uint8_t packed_wire[] = {"]
+def array(lines, symbol, wire, role):
+    blob = pack(wire, role)
+    lines.append(f"static const uint8_t {symbol}[] = {{")
     for i in range(0, len(blob), 24):
         lines.append(",".join(map(str, blob[i:i + 24])) + ",")
-    target.write_text("\n".join(lines + ["};", ""]), encoding="ascii")
-    print(f"FPGA payload: {len(wire)} wire bytes, {len(blob)} stored bytes")
+    lines.append("};")
+    print(f"{symbol}: {len(wire)} wire bytes, {len(blob)} stored bytes")
+
+
+def generate(path, target, pattern=None):
+    name, wire = read_header(path)
+    lines = ["#define FPGA_BITSTREAM_NAME " + name]
+    array(lines, "packed_wire", wire, 1)
+    if pattern:
+        other_name, other = read_header(pattern)
+        if name == other_name or wire == other:
+            raise ValueError("the two designs must be distinct")
+        lines.append("#define FPGA_PATTERN_NAME " + other_name)
+        array(lines, "packed_pattern", other, 2)
+    target.write_text("\n".join(lines + [""]), encoding="ascii")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
+    parser.add_argument("--pattern", type=Path)
     args = parser.parse_args()
-    generate(args.source, args.target)
+    generate(args.source, args.target, args.pattern)

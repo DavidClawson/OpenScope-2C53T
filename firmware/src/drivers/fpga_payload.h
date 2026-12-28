@@ -9,8 +9,15 @@ typedef struct {
     uint32_t size;
 } fpga_payload_t;
 
+#ifdef FPGA_SWITCH_BENCH
+const fpga_payload_t *fpga_design_payload(void);
+const char *fpga_design_name(void);
+#define fpga_payload (*fpga_design_payload())
+#define fpga_payload_name fpga_design_name()
+#else
 extern const fpga_payload_t fpga_payload;
 extern const char fpga_payload_name[];
+#endif
 
 /* One reader per transfer. The caller owns SPI3 until the last byte.
  * Consume each page before requesting the next one. */

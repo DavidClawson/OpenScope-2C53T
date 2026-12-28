@@ -4,6 +4,9 @@
  */
 
 #include "power.h"
+#ifdef FPGA_SWITCH_BENCH
+#include "fpga_design.h"
+#endif
 
 bool power_charge_req_valid(uint32_t ctrlsts, bool charge_req)
 {
@@ -112,6 +115,9 @@ power_boot_t power_boot_decide(void)
     bool held = lows >= 2;
 
     uint32_t ctrlsts = CRM->ctrlsts;
+#ifdef FPGA_SWITCH_BENCH
+    fpga_design_boot(ctrlsts);
+#endif
     CRM->ctrlsts_bit.rstfc = 1;            /* clear for the next boot */
 
     bool req = (g_power_req[0] == POWER_REQ_CHARGE) &&

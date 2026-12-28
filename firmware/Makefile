@@ -1323,12 +1323,35 @@ guest-ownfpga-coldtrace: clean all
 guest-ownfpga-lz4:
 	$(MAKE) BUILD_DIR=build-ownfpga-lz4 OWNFPGA_LZ4=1 all
 
+# EXP-107. Only this guest needs the two routed switch designs.
+.PHONY: guest-fpga-switch test-fpga-switch test-fpga-switch-images
+guest-fpga-switch:
+	$(MAKE) BUILD_DIR=build-fpga-switch OWNFPGA_LZ4=1 SWITCH_BENCH=1 all
+
+test-fpga-switch: | $(BUILD_DIR)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/drivers tests/test_fpga_design.c -o $(BUILD_DIR)/test_fpga_design
+	$(BUILD_DIR)/test_fpga_design
+
+test-fpga-switch-images: guest-fpga-switch
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/drivers -Ibuild-fpga-switch \
+	    -DFPGA_PAYLOAD_LZ4 -DFPGA_SWITCH_BENCH tests/test_fpga_design_reader.c \
+	    src/drivers/fpga_payload.c -o build-fpga-switch/test_fpga_design_reader
+	build-fpga-switch/test_fpga_design_reader
+
 ifeq ($(OWNFPGA_LZ4),1)
 CFLAGS += $(OWNFPGA_FLAGS) -DFPGA_PAYLOAD_LZ4 -I$(BUILD_DIR)
 LDSCRIPT = ld/at32f403a_guest.ld
 $(BUILD_DIR)/fpga_payload.o: $(BUILD_DIR)/packed_fpga.h src/drivers/fpga_blocks.h
+ifeq ($(SWITCH_BENCH),1)
+CFLAGS += -DFPGA_SWITCH_BENCH
+$(BUILD_DIR)/switch-%.h: ../fpga/out/switch-%/scope.fs ../scripts/fs2header.py | $(BUILD_DIR)
+	python3 ../scripts/fs2header.py $< $@ --name openscope-$*
+$(BUILD_DIR)/packed_fpga.h: $(BUILD_DIR)/switch-scope.h $(BUILD_DIR)/switch-pattern.h ../scripts/pack_fpga.py
+	python3 ../scripts/pack_fpga.py $< $@ --pattern $(BUILD_DIR)/switch-pattern.h
+else
 $(BUILD_DIR)/packed_fpga.h: src/drivers/fpga_bitstream_own.h ../scripts/pack_fpga.py | $(BUILD_DIR)
 	python3 ../scripts/pack_fpga.py $< $@
+endif
 endif
 
 test-fpga-packing:

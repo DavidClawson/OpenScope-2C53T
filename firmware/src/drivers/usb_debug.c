@@ -67,6 +67,9 @@
 #include "../ui/meter_voltage_wave.h"
 
 #include "fpga_payload.h"
+#ifdef FPGA_SWITCH_BENCH
+#include "fpga_design.h"
+#endif
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -3930,6 +3933,31 @@ static void cmd_fpga_bus_reacquire(void)
     usb_send_str("  PB4(MISO) input pull-up (stock idle), PC6=HIGH, SPE=1.\r\n");
     usb_send_str("  Config port left untouched. `fpga reinit` now drives it.\r\n");
 }
+
+#ifdef FPGA_SWITCH_BENCH
+static void cmd_fpga_design(const char *args)
+{
+    if (!fpga_design_check()) {
+        usb_send_str("ERR: FPGA check failed\r\n");
+        return;
+    }
+    if (!*args) {
+        usb_debug_printf("design=%s id=%u version=%u verified=512\r\n",
+                         fpga_payload_name, fpga_design_id(), DESIGN_VERSION);
+        return;
+    }
+    unsigned id = !strcmp(args, "scope") ? DESIGN_SCOPE :
+                  !strcmp(args, "pattern") ? DESIGN_PATTERN : 0;
+    if (!id || id == fpga_design_id()) {
+        usb_send_str("ERR: select the other design (scope or pattern)\r\n");
+        return;
+    }
+    usb_send_str("Switch requested. Check design after reconnect.\r\n");
+    vTaskDelay(pdMS_TO_TICKS(100));
+    fpga_design_reset(id);
+    usb_send_str("ERR: switch refused. Use idle scope with GEN off.\r\n");
+}
+#endif
 
 /* fpga configbb — run the GPIO bit-bang SSPI config on demand (H7 step 1).
  * Fires the SAME bit-bang loader coldtrace uses at boot, but from the shell on
@@ -8605,6 +8633,10 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga busrelease                 Hand SPI3 to an external master (one-way, EXPERIMENTAL)\r\n"),
     CMD_V("fpga busreacquire", cmd_fpga_bus_reacquire, SC_EXACT,
           "fpga busreacquire               Take SPI3 back after busrelease (H7 capture prep)\r\n"),
+#ifdef FPGA_SWITCH_BENCH
+    CMD_A("fpga design", cmd_fpga_design, SC_SPI3,
+          "fpga design [scope|pattern]     Verify, or restart into another design\r\n"),
+#endif
     CMD_V("fpga configbb", cmd_fpga_configbb, SC_EXACT,
           "fpga configbb                   Run GPIO bit-bang SSPI config on demand (H7 step 1)\r\n"),
     CMD_V("fpga stock diag", cmd_fpga_stock_diag, SC_EXACT,

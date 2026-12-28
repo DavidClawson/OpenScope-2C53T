@@ -49,6 +49,10 @@ extern void system_clock_config(void);
 #include "rtt.h"
 #include "fault.h"
 #include "power.h"
+#ifdef FPGA_SWITCH_BENCH
+#include "fpga_design.h"
+#include "font.h"
+#endif
 #include "charge_screen.h"
 #include "redraw_gate.h"
 #include "drawstat.h"
@@ -1296,6 +1300,20 @@ int main(void)
     wdt_counter_reload();
     fpga_init();
     wdt_counter_reload();
+#ifdef FPGA_SWITCH_BENCH
+    if (!fpga_design_check()) {
+        /* The alternate request was consumed before upload. A bare reset
+         * tries scope once. Never schedule acquisition against a bad ID. */
+        if (fpga_design_id() == DESIGN_PATTERN) NVIC_SystemReset();
+        lcd_clear(COLOR_BLACK);
+        font_draw_string_center(160, 90, "FPGA check failed", COLOR_WHITE, COLOR_BLACK, &font_medium);
+        font_draw_string_center(160, 120, "MENU + RESET for IAP", COLOR_WHITE, COLOR_BLACK, &font_medium);
+        while (power_button_held()) wdt_counter_reload();
+        while (!power_button_held()) wdt_counter_reload();
+        power_off();
+    }
+    if (fpga_design_requested()) current_mode = MODE_OSCILLOSCOPE;
+#endif
 #endif
 
     /* User settings: bind the W25Q region layer, load the newest saved record
