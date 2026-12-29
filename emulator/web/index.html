@@ -41,6 +41,7 @@
   .bar button, .bar a, .bar select { padding:6px 12px; }
   .bar a { border:1px solid var(--edge); border-radius:6px; background:var(--key); color:var(--text); text-decoration:none; }
   .bar a:hover { border-color:var(--dim); }
+  .bar button.review { color:#e3b341; } .bar button.review.bad { color:#ff7b72; }
   input { font:inherit; color:var(--text); background:#0d1014; border:1px solid var(--edge); border-radius:6px; padding:5px 8px; }
   input:focus-visible { outline:2px solid #79b0ff; }
   table { width:100%; border-collapse:collapse; table-layout:fixed; }
@@ -104,6 +105,7 @@
         <button id="copy">Copy file</button>
         <a id="github" target="_blank" rel="noopener">Open on GitHub</a>
         <button id="download">Download file</button>
+        <button id="review" class="review" hidden></button>
         <button id="discard">Undo my changes</button>
         <span id="sent" role="status"></span>
       </div>
@@ -112,7 +114,7 @@
       <input id="find" type="search" placeholder="Find a text" aria-label="Find a text">
       <select id="only" class="tr" aria-label="Which texts">
         <option value="all">All texts</option><option value="todo">Not translated</option>
-        <option value="issues">Doesn't fit</option><option value="mine">My changes</option>
+        <option value="issues">Needs review</option><option value="mine">My changes</option>
       </select>
       <span id="count"></span>
     </div>
@@ -317,6 +319,16 @@ function filter() {
     n += on;
   }
   $('count').textContent = lang ? `${n} shown. ${texts.filter(t => m[t.en]).length} of ${texts.length} translated.` : `${n} of ${texts.length} texts`;
+  review();
+}
+
+// Next to Copy and Download: how many rows the "Needs review" filter shows, so
+// a file with a problem is not sent without noticing. Drafts still download.
+function review() {
+  const n = lang ? texts.filter(t => t.state?.issues).length : 0, b = $('review');
+  b.hidden = !n;
+  b.textContent = `${n} ${n > 1 ? 'entries need' : 'entry needs'} review`;
+  b.classList.toggle('bad', !!lang && texts.some(t => t.state?.issues && t.el.classList.contains('bad')));
 }
 
 function edit(row, text) {
@@ -325,6 +337,7 @@ function edit(row, text) {
   store();
   judge(row);
   $('count').textContent = `${texts.filter(t => map()[t.en]).length} of ${texts.length} translated.`;
+  review();
   refresh(row);
 }
 
@@ -394,6 +407,7 @@ $('copy').addEventListener('click', async () => {
   catch { download(); told('This browser would not copy, so the file was downloaded.'); }
 });
 $('download').addEventListener('click', download);
+$('review').addEventListener('click', () => { $('only').value = 'issues'; filter(); $('find').scrollIntoView({ block: 'start' }); });
 $('discard').addEventListener('click', () => {
   const n = Object.keys(edits[lang.code]).length;
   if (!n) return told('There are no changes to undo.');
