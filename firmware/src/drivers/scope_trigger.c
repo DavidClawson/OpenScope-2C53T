@@ -5,6 +5,7 @@
 
 #include "scope_trigger.h"
 #include "at32f403a_407.h"
+#include "mcu_cal.h"
 
 /* DAC peripheral registers (AT32F403A, base 0x40007400 — STM32F1-compatible).
  * Stock writes these exact addresses in FUN_080018a4. */
@@ -23,18 +24,13 @@
 #define SCOPE_TRIG_RANGES 10
 
 /*
- * PLACEHOLDER per-range cal table (factory cal unrecoverable — see header).
- * Full-scale linear: base=0, upper=4095 for every range, so
+ * Per-range CH1 offset-DAC calibration (bank 0, timebase >= 0x05).
+ * PRIMARY source: memory-mapped factory page at 0x08006000 (mcu_cal.h),
+ * queried on demand so no static RAM is used.
+ * FALLBACK: full-scale linear placeholders (base=0, upper=4095), so
  *   level -100 -> 0,  level 0 -> ~2047 (mid),  level +100 -> 4095.
- * This makes the formula trivially verifiable on a scope and is replaced once a
- * real per-range calibration is regenerated.
+ * `cal offset` (usb_debug.c) reports which source is live.
  */
-static const uint16_t cal_base[SCOPE_TRIG_RANGES] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-};
-static const uint16_t cal_upper[SCOPE_TRIG_RANGES] = {
-    4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095,
-};
 
 /* Stock divisor constant (float @0x08001a54 in APP_2C53T_V1.2.0 = 200.0f). */
 #define TRIG_DIVISOR 200.0f
@@ -81,8 +77,10 @@ uint16_t scope_trigger_dac_compute(int range, int level)
     if (level < -100) level = -100;
     if (level >  100) level =  100;
 
-    float upper = (float)cal_upper[range];
-    float base  = (float)cal_base[range];
+    uint16_t b = 0u, u = 4095u;
+    (void)mcu_cal_offset_pair(1u, 0u, (uint8_t)range, &b, &u);
+    float upper = (float)u;
+    float base  = (float)b;
     /* Stock: ((upper - base) / 200.0) * (level + 100) + base */
     float dac = ((upper - base) / TRIG_DIVISOR) * (float)(level + 100) + base;
 
