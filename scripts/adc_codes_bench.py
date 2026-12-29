@@ -24,6 +24,8 @@ OFFSET = 28                  # a record holds ADC code - 28
 LO, HI = OFFSET + 4, 251     # codes judged: clear of both rails
 MISSING = 0.3                # of what its neighbours get. Fixed before the first run
 ENOUGH = 60                  # readings the neighbours need, or the code isn't judged
+# Range 5: at range 7 (the first version) 12 Vpp covers ~135 codes and CH1 sits low; 5 covers
+# all 220 on both channels (unit #1, 2026-12-29).
 RATES = ((0x07, "12.5 MS/s"), (0x04, "125 MS/s"))
 
 
@@ -93,7 +95,7 @@ def main():
             sc.cmd(c)
         sc.trigger_mode("auto"); sc.trigger_level(0)
         for ch in (1, 2):
-            sc.vdiv(ch, 7); j.waveform("triangle", ch); j.offset(0, ch); j.amp(12.0, ch)
+            sc.vdiv(ch, 5); j.waveform("triangle", ch); j.offset(0, ch); j.amp(12.0, ch)
         j.output(True, True)
         for code, name in RATES:
             f = round(0.97 * fs[code] / 1024)            # just under one period a record
