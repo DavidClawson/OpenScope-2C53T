@@ -12,6 +12,10 @@
 
 #include <string.h>
 
+/* Sound switch (settings menu item 1). One gate for both the continuity
+ * beep and the forced preview beep, so the setting means one thing. */
+#include "soundlight.h"
+
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -238,7 +242,15 @@ static void buzzer_task(void *arg)
         if (!force_active && buzzer_force_until_tick != 0) {
             buzzer_force_until_tick = 0;
         }
-        buzzer_active_now = force_active || continuity_short_active(now);
+        /* Always sample PC3 edges so unmuting never sees a stale delta.
+         * Sound off gates both the forced preview beep and continuity. */
+        bool short_now = continuity_short_active(now);
+        if (!soundlight_beep_ok()) {
+            buzzer_force_until_tick = 0;
+            buzzer_active_now = false;
+        } else {
+            buzzer_active_now = force_active || short_now;
+        }
 
         /* The timer makes the tone; this only starts and stops it, so a
          * `beep` from the shell is left alone while no short is present.

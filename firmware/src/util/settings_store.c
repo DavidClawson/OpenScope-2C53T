@@ -11,12 +11,13 @@
  */
 
 #include "settings_store.h"
-
+#include "config.h"
 #include "flash_regions.h"
 #include "theme.h"
 #include "scope_state.h"
 #include "scope_layout.h"
 #include "math_channel.h"
+#include "soundlight.h"
 #include "ui.h"
 #include "auto_off.h"
 
@@ -63,10 +64,11 @@ static void stamp(device_config_t *cfg)
  *
  * The two functions must stay symmetric: a field captured but not applied is a
  * setting that silently does not restore, which is the exact failure this
- * whole task was fixing. Fields NOT listed here (fft_*, siggen_*, brightness,
- * language, sound) are carried through untouched — they are
+ * whole task was fixing. Fields NOT listed here (fft_*, siggen_*,
+ * language) are carried through untouched — they are
  * stored and round-tripped but nothing in the firmware owns them yet, and
- * config.h says so.
+ * config.h says so. Brightness and sound are owned by soundlight.c and
+ * pass through its hooks below.
  * ═══════════════════════════════════════════════════════════════════ */
 
 void settings_store_capture(device_config_t *cfg)
@@ -103,6 +105,7 @@ void settings_store_capture(device_config_t *cfg)
 
     cfg->auto_shutdown_mins = auto_off_mins();
     cfg->scope_bars_mode = (uint8_t)scope_bars_mode_get();
+    soundlight_capture(cfg);
 
     stamp(cfg);
 }
@@ -146,6 +149,8 @@ void settings_store_apply(const device_config_t *cfg)
     auto_off_set_mins(cfg->auto_shutdown_mins);
     scope_bars_mode_set((scope_bars_mode_t)clamp_idx(cfg->scope_bars_mode, SCOPE_BARS_MODE_COUNT,
                                                      SCOPE_BARS_ALWAYS));
+    /* Brightness / sound: owned by soundlight.c. */
+    soundlight_apply(cfg);
 
     /* Deliberately NOT restored: ss->running (a scope always boots running),
      * the cursor state, and channel position — session state, not settings.
