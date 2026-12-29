@@ -7,7 +7,7 @@ The same at 12.5 MS/s, where the converters are clocked ten times slower, tells
 a speed fault from a fault that is always there.
 
 Setup: JDS6600 CH1 -> scope CH1 and CH2 -> CH2, guest-ownfpga-coldtrace.
-  python3 scripts/adc_codes_bench.py [--records 60] [--out hist.json]
+  python3 scripts/adc_codes_bench.py [--records 150] [--out hist.json]
   python3 scripts/adc_codes_bench.py --selftest     the maths, no hardware
 """
 import argparse
@@ -72,7 +72,7 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--records", type=int, default=60)
+    ap.add_argument("--records", type=int, default=150)   # 60 left ~30 codes unjudged at range 5 (EXP-106)
     ap.add_argument("--out")
     ap.add_argument("--scope", default="/dev/ttyACM0")
     ap.add_argument("--jds", default="/dev/ttyUSB0")
