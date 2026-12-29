@@ -35,6 +35,7 @@
 #include "trig_edge.h"
 #include "trig_pos.h"
 #include "scope_mask.h"
+#include "xy_servo.h"
 #ifdef FEATURE_FFT
 #include "fft_live.h"
 #include "fft_test_signals.h"
@@ -2042,16 +2043,18 @@ void draw_xy_screen(void)
      * the way out), and the shared persistence buffer, borrowed here for the
      * phosphor trail (X-Y and the time-domain persistence overlay never run
      * at once), starts clean. */
-    static int  xy_dac1 = 2048, xy_dac2 = 2048;
+    static xy_servo_t xy_sv1, xy_sv2;            /* when each DAC may move (#194) */
     static bool xy_seeded = false;               /* the auto-scale below */
+    const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (xy_reseed) {
         xy_reseed = false;
-        xy_dac1 = xy_saved1 ? (int)xy_saved1 : 2048;
-        xy_dac2 = xy_saved2 ? (int)xy_saved2 : 2048;
+        const uint32_t g = fpga_acq_frame_generation();
+        xy_servo_reset(&xy_sv1, xy_saved1 ? (int)xy_saved1 : 2048, g, now_ms);
+        xy_servo_reset(&xy_sv2, xy_saved2 ? (int)xy_saved2 : 2048, g, now_ms);
         scope_trigger_dac_init();
         scope_trigger_ch2_init();
-        scope_trigger_dac_raw((uint16_t)xy_dac1);
-        scope_trigger_ch2_raw((uint16_t)xy_dac2);
+        scope_trigger_dac_raw((uint16_t)xy_sv1.dac);
+        scope_trigger_ch2_raw((uint16_t)xy_sv2.dac);
         if (!persist_is_initialized()) persist_init();
         persist_set_mode(PERSIST_LOW);             /* short phosphor tail */
         persist_clear();
@@ -2088,6 +2091,7 @@ void draw_xy_screen(void)
 
     persist_decay();                     /* fade the whole buffer once per frame */
 
+    uint32_t snap_gen = 1u;                      /* odd = no coherent snapshot */
     if (have) {
         /* Coherent snapshot (odd generation = acq commit in progress). */
         have = false;
@@ -2099,6 +2103,7 @@ void draw_xy_screen(void)
             bool peak = fpga_acq_record_peak();
             if (fpga_acq_frame_generation() == g0) {
                 have = !peak;
+                snap_gen = g0;
                 break;
             }
         }
@@ -2129,18 +2134,14 @@ void draw_xy_screen(void)
         }
         if (rng < 4) rng = 4;
 
-        /* Auto-centre servo on the offset DACs (baseline -> ADC mid-scale). */
-        int e1 = 128 - xmid_raw, e2 = 128 - ymid_raw;
-        if (e1 > 4 || e1 < -4) {
-            xy_dac1 += e1 * 5;
-            if (xy_dac1 < 0) xy_dac1 = 0; else if (xy_dac1 > 4095) xy_dac1 = 4095;
-            scope_trigger_dac_raw((uint16_t)xy_dac1);
-        }
-        if (e2 > 4 || e2 < -4) {
-            xy_dac2 += e2 * 5;
-            if (xy_dac2 < 0) xy_dac2 = 0; else if (xy_dac2 > 4095) xy_dac2 = 4095;
-            scope_trigger_ch2_raw((uint16_t)xy_dac2);
-        }
+        /* Auto-centre servo on the offset DACs (baseline -> ADC mid-scale).
+         * A step only on a new record taken after the last step settled, so
+         * none while stopped (xy_servo.h; until 2026-12-29 one on every
+         * redraw, #194). */
+        if (xy_servo_step(&xy_sv1, xmid_raw, snap_gen, now_ms))
+            scope_trigger_dac_raw((uint16_t)xy_sv1.dac);
+        if (xy_servo_step(&xy_sv2, ymid_raw, snap_gen, now_ms))
+            scope_trigger_ch2_raw((uint16_t)xy_sv2.dac);
 
         /* Plot into the persistence buffer, buffer coords (x 0..319,
          * y 0..PERSIST_HEIGHT-1 = screen y - SCOPE_TOP). Y inverted. */

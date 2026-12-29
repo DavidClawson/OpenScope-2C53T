@@ -55,6 +55,7 @@ C_SOURCES += src/ui/scope_cal.c
 C_SOURCES += src/ui/scope_timebase.c
 C_SOURCES += src/ui/scope_cursor.c
 C_SOURCES += src/ui/scope_freq.c
+C_SOURCES += src/ui/xy_servo.c
 C_SOURCES += src/tasks/input_handler.c
 C_SOURCES += src/tasks/remote_ops.c
 C_SOURCES += src/drivers/flash_fs.c
@@ -677,6 +678,15 @@ $(BUILD_DIR)/test_scope_freq: tests/test_scope_freq.c src/ui/scope_freq.c src/ui
 test-scope-freq: $(BUILD_DIR)/test_scope_freq
 	./$<
 
+# X-Y offset servo (#194): when the view may move an offset DAC. The rule, a
+# frozen record (STOP), and a hardware model swept over DAC lag and record
+# period, with the old rule (a step on every redraw) as the negative control.
+$(BUILD_DIR)/test_xy_servo: tests/test_xy_servo.c src/ui/xy_servo.c src/ui/xy_servo.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/ui $< src/ui/xy_servo.c -o $@
+
+test-xy-servo: $(BUILD_DIR)/test_xy_servo
+	./$<
+
 # Settings persistence: config.c + settings_store.c against a NOR flash model
 # (erase sets 0xFF, program only clears bits, page programs cannot cross a page),
 # with power cuts injected into the real write path.
@@ -861,7 +871,7 @@ $(BUILD_DIR)/test_avg_sample: tests/test_avg_sample.c src/dsp/avg_sample.h src/d
 test-avg-sample: $(BUILD_DIR)/test_avg_sample
 	./$<
 
-.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-acq-force test-acq-seek test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-calerase guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
+.PHONY: all clean disasm size renode soak-test soak-quick flash flash-dfu bootloader flash-bootloader flash-all guest guest-warmtest guest-usart-silent emu test-meter-data test-meter-auto test-meter-voltage-wave test-fpga-meter-plan test-stock-meter-literals test-meter test-scope-measure test-scope-cal test-scope-timebase test-scope-freq test-xy-servo test-redraw-gate test-fft-live test-trig-edge test-component test-acq-gate test-acq-force test-acq-seek test-mask-pf test-fuse test-config-persist guest-persist guest-caldump guest-coldtrace-calerase guest-coldtrace-slow guest-coldtrace-la guest-ownfpga-coldtrace ownfpga-header guest-debugclk guest-configA-gap guest-configA-csdummy guest-configA-gapless guest-bringup guest-bringup-bb guest-bringup-bb-slow guest-coldtrace-hwspi guest-bringup-bb-faithful fpga-alt-header guest-coldtrace-meter test-bode test-shmem-layout test-font test-lcd-shadow
 
 # Bode sweep maths (step frequency, gain/phase, -3 dB bandwidth) and
 # bode_init(), which since the 2026-11-11 RAM diet fills a caller-owned result
