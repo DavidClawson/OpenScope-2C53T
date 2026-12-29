@@ -165,6 +165,7 @@ const volatile uint8_t *fpga_get_ch1_buf(void) { return fpga.ch1_buf; }
 const volatile uint8_t *fpga_get_ch2_buf(void) { return fpga.ch2_buf; }
 bool     fpga_data_ready(void)             { return data_ready; }
 uint32_t fpga_acq_frame_generation(void)   { return frame_gen; }
+void     fpga_acq_seek_hurry_set(bool on)  { (void)on; }   /* no trigger waits here */
 bool     fpga_acq_record_time_ordered(void){ return ordered; }
 uint8_t  fpga_acq_rate_idx_get(void)       { return rate_idx; }
 uint8_t  fpga_acq_trig_source_get(void)    { return trig_src; }

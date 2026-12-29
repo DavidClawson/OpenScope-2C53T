@@ -1234,6 +1234,7 @@ void     fpga_acq_auto_live_set(bool on);
 bool     fpga_acq_auto_live_get(void);
 void     fpga_acq_seek_set(bool on);        /* acq_seek.h */
 bool     fpga_acq_seek_get(void);
+void     fpga_acq_seek_hurry_set(bool on);  /* Autoset: aim at once */
 void     fpga_acq_edge_filter_set(bool on);    /* MCU-side trigger edge filter (EXP-55 follow-up) */
 bool     fpga_acq_edge_filter_get(void);
 /* true when the latest committed record was un-rotated at its seam, so the

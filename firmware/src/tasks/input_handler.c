@@ -23,6 +23,7 @@
 #include "scope_state.h"
 #include "scope_layout.h"
 #include "scope_cal.h"
+#include "scope_autoset.h"
 #include "../ui/scope_timebase.h"
 #include "../dsp/trig_pos.h"
 #include "../dsp/trig_level.h"
@@ -773,6 +774,20 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
     uint8_t cmd = DCMD_REDRAW_ALL;
     char pb[24];
 
+    /* Any key but POWER stops a running autoset, its settings left where it
+     * got to; AUTO itself only stops it (pressing it again to stop must not
+     * start another). */
+    if (scope_autoset_busy() && button != BTN_POWER) {
+        scope_autoset_cancel();
+        if (button == BTN_AUTO) {
+            popup_and_redraw(dq, "Autoset stopped");
+            uint32_t now = settings_now_ms();
+            settings_store_note_change(now);
+            (void)settings_store_service(now);
+            return cmd;
+        }
+    }
+
     /* Softkeys (docs/specs/platform/softkey-ui.md): in the meter, the four
      * buttons under the screen do what the bar above them says. Caught here,
      * before the per-button cases, so the meter never falls into another
@@ -992,9 +1007,10 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
                 break;
             }
 #endif
-            /* Time view: kept free for Autoset (#68). It was the mask key
-             * until 2026-12-21; the mask is Measure -> Mask. */
-            popup_and_redraw(dq, "No Autoset yet");
+            /* Time view: Autoset (#68, tasks/scope_autoset.c). It was the
+             * mask key until 2026-12-21; the mask is Measure -> Mask. */
+            if (!scope_autoset_start(dq))
+                popup_and_redraw(dq, "Autoset: time view only");
         }
         break;
 

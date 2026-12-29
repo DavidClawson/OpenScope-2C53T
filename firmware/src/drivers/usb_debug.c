@@ -64,6 +64,7 @@
 #include "../dsp/trig_level.h"
 #include "../ui/scope_mask.h"
 #include "../ui/scope_record.h"
+#include "../tasks/scope_autoset.h"
 #include "../ui/meter_voltage_wave.h"
 
 #include "fpga_cal_table.h"
@@ -3749,6 +3750,15 @@ static void cmd_fpga_scope_measure(const char *args)
                          (unsigned)m1.clipped, (unsigned)m2.clipped, (unsigned)pk, (unsigned)(fr1 != NULL));
         usb_delay_ms(60);
     }
+}
+
+/* `fpga scope autoset`: the autoset's state (AUTO in the time view), one
+ * line. Read only; bench scripts poll it for `phase off`. */
+static void cmd_fpga_scope_autoset(void)
+{
+    char b[224];
+    scope_autoset_status(b, sizeof b);
+    usb_debug_printf("%s\r\n", b);
 }
 
 /* `fpga scope cal` — print what the firmware believes about vertical scale.
@@ -8625,6 +8635,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga wire scope [ch1|ch2|both] Wire-word entry + runtime scope blocks\r\n"),
     CMD_A("fpga scope range", cmd_fpga_scope_range, SC_NEEDARGS,
           "fpga scope range <0-9> <1|2|both>  Coarse frontend range; channel is MANDATORY\r\n"),
+    CMD_V("fpga scope autoset", cmd_fpga_scope_autoset, SC_EXACT,
+          "fpga scope autoset              The autoset's state (AUTO key), one line\r\n"),
     CMD_V("fpga scope cal", cmd_fpga_scope_cal, SC_EXACT,
           "fpga scope cal                  Dump the compiled vertical cal table (mV/count, V/div, tier)\r\n"),
     CMD_A("fpga scope vdiv", cmd_fpga_scope_vdiv, 0,

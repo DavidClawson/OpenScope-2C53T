@@ -81,6 +81,7 @@ BENCH_SHELL = (
     "spi3 opread",
     # measurements and reads
     "fpga scope measure", "fpga scope freq", "fpga scope cal", "fpga scope coupling",
+    "fpga scope autoset",
     "spi3 read", "spi3 frame", "gpio read", "gpio scan",
     "meter dump", "meter trace", "meter frontend", "meter adc-snapshot",
     "cal status", "settings", "ui dump", "flash jedec", "flash read", "flash dump",
