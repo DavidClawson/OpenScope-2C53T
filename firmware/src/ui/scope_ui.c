@@ -516,10 +516,19 @@ static void draw_mask_slot(const theme_t *th)
  * time, is within 3.4% when it does, and is never wrong. The reading is
  * HELD across a short run of refusals so the cell does not strobe at the
  * tearing rate; after FREQ_HOLD_FRAMES refusals it blanks, because a stale
- * number with no expiry is a wrong number that used to be right. */
+ * number with no expiry is a wrong number that used to be right.
+ *
+ * The hold counts CAPTURES, not strip draws. The strip is drawn by the
+ * throttled refresh in main.c, by every full repaint (X-Y every 200 ms,
+ * persistence once a second, any key press) and by the mask slot, so
+ * counting draws let a held reading expire after fewer than
+ * FREQ_HOLD_FRAMES records at slow timebases. A refusal advances the
+ * counter only when the record's generation differs from the last one
+ * counted; under STOP the generation stands still, so the hold does too. */
 static float    g_freq_hz[2];
 static uint16_t g_freq_stale[2];
 static bool     g_freq_fs_low[2];
+static uint32_t g_freq_gen[2] = { UINT32_MAX, UINT32_MAX };
 
 /* An FS_LOW refusal (#120) is not held: it is not a torn record between
  * good ones but a reading the estimator says may be a fold, and holding the
@@ -532,11 +541,12 @@ static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, floa
                    "estimator window must match the capture buffer");
     bool fe = false;
     scope_freq_t fr = { 0 };
+    uint32_t g0 = 0u;
     if (have && fs > 0.0f) {
         /* Generation retry (P0.2): a commit landing mid-estimate re-runs the
          * estimate on the settled frame instead of burning a hold frame. */
         for (int attempt = 0; attempt < 3; attempt++) {
-            uint32_t g0 = fpga_acq_frame_generation();
+            g0 = fpga_acq_frame_generation();
             fe = scope_freq_estimate((const uint8_t *)buf, FPGA_ADC_BUF_SIZE, fs, &fr);
             if ((g0 & 1u) == 0u && fpga_acq_frame_generation() == g0)
                 break;
@@ -546,19 +556,26 @@ static float strip_freq(uint8_t ch, bool have, const volatile uint8_t *buf, floa
         g_freq_hz[ch] = fr.hz;
         g_freq_stale[ch] = 0u;
         g_freq_fs_low[ch] = false;
+        g_freq_gen[ch] = g0;
     } else if (!have || fs <= 0.0f) {
         g_freq_hz[ch] = 0.0f;               /* no record or no rate: nothing to hold */
         g_freq_fs_low[ch] = false;
+        g_freq_gen[ch] = UINT32_MAX;
     } else if (fr.why == SCOPE_FREQ_WHY_FS_LOW) {
         g_freq_hz[ch] = 0.0f;
         g_freq_stale[ch] = FREQ_HOLD_FRAMES;
         g_freq_fs_low[ch] = true;
+        g_freq_gen[ch] = g0;
+    } else if (g0 == g_freq_gen[ch]) {
+        /* Same record drawn again (a repaint, the mask slot): already counted. */
     } else if (g_freq_stale[ch] < FREQ_HOLD_FRAMES) {
         g_freq_stale[ch]++;
         g_freq_fs_low[ch] = false;          /* a torn or too-slow record: not fs low */
+        g_freq_gen[ch] = g0;
     } else {
         g_freq_hz[ch] = 0.0f;
         g_freq_fs_low[ch] = false;
+        g_freq_gen[ch] = g0;
     }
     *fs_low = g_freq_fs_low[ch] && g_freq_hz[ch] <= 0.0f;
     return g_freq_hz[ch];
@@ -2477,10 +2494,16 @@ void draw_scope_live_frame(void)
         }
     }
 
-    /* ⚠ Measurement badges are NOT refreshed here — REVERTED 2026-08-14.
+    /* ⚠ The measurement strip is NOT refreshed here — REVERTED 2026-08-14.
      * DO NOT REINSTATE WITHOUT READING THIS.
      *
-     * Calling draw_measurement_badges() from this function KILLED ACQUISITION
+     * It is refreshed by scope_ui_strip_refresh(), from the throttled call in
+     * vDisplayTask (main.c): about 4 Hz, only on a newly committed capture,
+     * never on a heartbeat frame, and by every full repaint. The history
+     * below is why it must stay off this capture-rate path.
+     *
+     * Calling the badge refresh (then draw_measurement_badges(), since
+     * replaced by the strip) from this function KILLED ACQUISITION
      * on the bench: OK: reached exactly 20 and stopped, TO: climbed forever,
      * and it survived two full FPGA power cycles and a pinhole reset.
      * Reproduced on BOTH guest-persist and guest-coldtrace, so it was not the
@@ -3236,10 +3259,10 @@ void draw_waterfall_screen(void)
 #endif /* FEATURE_FFT */
 
 /*
- * Throttled badge refresh, called from the display task (main.c) at a low
- * fixed rate -- NOT from the capture-rate compositor (see the 2026-08-14
- * warning in scope_ui_draw_waveform_area). Same code a full repaint runs, so
- * the badges show what a repaint would; the caller gates on a new committed
+ * Throttled measurement-strip refresh, called from the display task (main.c)
+ * at a low fixed rate -- NOT from the capture-rate compositor (see the
+ * 2026-08-14 warning in draw_scope_live_frame). Same code a full repaint runs,
+ * so the strip shows what a repaint would; the caller gates on a new committed
  * frame so a settled screen is not re-measured.
  */
 void scope_ui_strip_refresh(void)
