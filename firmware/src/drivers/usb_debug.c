@@ -42,6 +42,7 @@
 #define DEBUG_SHELL_RTT_ONLY 0
 #endif
 #include "scope_trigger.h"
+#include "fpga_verdict.h"
 #include "fpga.h"
 #include "acq_gate.h"
 #include "lcd.h"
@@ -1054,15 +1055,12 @@ static void cmd_status(void)
                                  (int)fpga.probe_id_bit_close);
             else
                 usb_debug_printf("IDCODE after close: silent\r\n");
-            usb_debug_printf("config verdict: %s\r\n",
-                !fpga.probe_close_read
-                    ? "unknown (no IDCODE read after the upload)"
-                : !answers
-                    ? "port closed: configured, usually from an earlier boot"
-                      " (a dead bus reads the same)"
-                : (done && sr != 0xFFFFFFFFu)
-                    ? "configured by this upload (DONE_FINAL set, port still answers)"
-                    : "NOT configured (port still answers, no DONE_FINAL)");
+            /* Shared with `fpga configbb` (fpga_verdict.h). The boot path's
+             * before-load IDCODE is not used here, so these are the same four
+             * lines as before (tests/test_fpga_verdict.c [3]). */
+            usb_debug_printf("config verdict: %s\r\n", fpga_config_verdict_text(
+                fpga_config_verdict(FV_NOT_READ, sr,
+                    !fpga.probe_close_read ? FV_NOT_READ : answers ? FV_ANSWERS : FV_SILENT)));
 
             if (fpga_acq_pos_supported())     /* builds with our own bitstream */
                 usb_debug_printf("FPGA design in use: %s\r\n", fpga_wrong_design()
@@ -3948,11 +3946,32 @@ static void cmd_fpga_configbb(void)
                   ((uint32_t)fpga.cfg_status_reg[1] << 16) |
                   ((uint32_t)fpga.cfg_status_reg[2] << 8) |
                   (uint32_t)fpga.cfg_status_reg[3];
-    usb_debug_printf("post-upload STATUS(0x41): %02X %02X %02X %02X (raw=%08lX)\r\n",
+    /* ANCHOR FIRST. Until 2026-12-29 this printed "CONFIG TOOK" from STATUS
+     * bit 13 alone, and on EXP-107's live load (a running design, port
+     * closed) STATUS read F07073FC, bit 13 set by chance. The loader reads
+     * IDCODE before the load (not in the FPGA_CONFIG_B_FAITHFUL build, which
+     * sends stock's prelude byte for byte, no reads). */
+#if FPGA_CONFIG_B_FAITHFUL
+    const fv_idcode_t before = FV_NOT_READ;
+    usb_send_str("  IDCODE(0x11) before the load: not read (faithful loader)\r\n");
+#else
+    const fv_idcode_t before = fpga.probe_id_bit >= 0 ? FV_ANSWERS : FV_SILENT;
+    usb_debug_printf("  IDCODE(0x11) before the load: %s\r\n", before == FV_ANSWERS
+                     ? "0x0120681B answers" : "silent -- the config port was already closed");
+#endif
+    const fv_idcode_t after = !fpga.probe_close_read ? FV_NOT_READ
+                            : fpga.probe_id_bit_close >= 0 ? FV_ANSWERS : FV_SILENT;
+    const fv_t v = fpga_config_verdict(before, sr, after);
+    usb_debug_printf("post-upload STATUS(0x41): %02X %02X %02X %02X (raw=%08lX)%s\r\n",
                      fpga.cfg_status_reg[0], fpga.cfg_status_reg[1],
-                     fpga.cfg_status_reg[2], fpga.cfg_status_reg[3], sr);
+                     fpga.cfg_status_reg[2], fpga.cfg_status_reg[3], sr,
+                     before == FV_SILENT ? "  read on a closed port: ignore" : "");
+    /* Always printed: scripts look for this line (fpga_reload_bench.py). */
     usb_debug_printf("  DONE_FINAL(bit13)=%s  flags:%s%s%s%s\r\n",
-                     (sr & (1u << 13)) ? "YES -- CONFIG TOOK" : "no -- the wall",
+                     before == FV_SILENT ? "not a reading (port closed)"
+                     : fpga_config_verdict_took(v) ? "YES -- CONFIG TOOK"
+                     : (sr & (1u << 13)) ? "set, but the IDCODE readings say no"
+                                         : "no -- the wall",
                      (sr & (1u << 0))  ? " CRC_ERR" : "",
                      (sr & (1u << 2))  ? " ID_FAIL" : "",
                      (sr & (1u << 12)) ? " GWVLD"   : "",
@@ -3960,9 +3979,10 @@ static void cmd_fpga_configbb(void)
     /* Our config can set DONE_FINAL and leave the port answering (review
      * of #109), so an answering IDCODE alone is not a failure. */
     usb_debug_printf("  close IDCODE(0x11)=%s  opcode-phase term: %s\r\n",
-                     fpga.probe_id_bit_close >= 0 ? "0x0120681B answers"
-                                                  : "silent",
+                     after == FV_ANSWERS ? "0x0120681B answers"
+                     : after == FV_SILENT ? "silent" : "not read",
                      fpga_opphase_trusted() ? "trusted" : "NOT trusted");
+    usb_debug_printf("  config verdict: %s\r\n", fpga_config_verdict_text(v));
 #else
     usb_send_str("configbb: not compiled — rebuild with FPGA_CONFIG_B "
                  "(make guest-bringup-bb)\r\n");
