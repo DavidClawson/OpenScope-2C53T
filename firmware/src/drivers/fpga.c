@@ -3613,6 +3613,10 @@ bool fpga_acq_auto_live_get(void)    { return acq_auto_live; }
 static volatile bool       acq_seek_on = true;
 void fpga_acq_seek_set(bool on) { acq_seek_on = on; }
 bool fpga_acq_seek_get(void)    { return acq_seek_on; }
+/* No wait for the user's own trigger before aiming: for Autoset, which needs
+ * records soon and does not care where they start. */
+static volatile bool       acq_seek_hurry = false;
+void fpga_acq_seek_hurry_set(bool on) { acq_seek_hurry = on; }
 bool fpga_holdlog_start(void)
 {
     if (!acq_holdlog)
@@ -4624,7 +4628,7 @@ static void fpga_warmtest_acq_task(void *pv)
                     seek_stale = true;
                     stale_until = last_read_tick + acq_seek_stale_ms(fs);
                 } else if (code != 0 && !seek_failed) {
-                    if (last_read_tick - last_handover_tick >= acq_seek_wait_ms(fs, free_run)) {
+                    if (last_read_tick - last_handover_tick >= acq_seek_wait_ms(fs, free_run || acq_seek_hurry)) {
                         if (src != acq_trig_src) fpga_scope_write_reg(0x06, src);
                         fpga_scope_write_reg(0x08, code);
                         seek = true;
