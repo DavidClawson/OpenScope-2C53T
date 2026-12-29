@@ -7,7 +7,7 @@ The same at 12.5 MS/s, where the converters are clocked ten times slower, tells
 a speed fault from a fault that is always there.
 
 Setup: JDS6600 CH1 -> scope CH1 and CH2 -> CH2, guest-ownfpga-coldtrace.
-  python3 scripts/adc_codes_bench.py [--records 60] [--out hist.json]
+  python3 scripts/adc_codes_bench.py [--records 150] [--out hist.json]
   python3 scripts/adc_codes_bench.py --selftest     the maths, no hardware
 """
 import argparse
@@ -24,6 +24,8 @@ OFFSET = 28                  # a record holds ADC code - 28
 LO, HI = OFFSET + 4, 251     # codes judged: clear of both rails
 MISSING = 0.3                # of what its neighbours get. Fixed before the first run
 ENOUGH = 60                  # readings the neighbours need, or the code isn't judged
+# Range 5: at range 7 (the first version) 12 Vpp covers ~135 codes and CH1 sits low; 5 covers
+# all 220 on both channels (unit #1, 2026-12-29).
 RATES = ((0x07, "12.5 MS/s"), (0x04, "125 MS/s"))
 
 
@@ -70,7 +72,7 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--records", type=int, default=60)
+    ap.add_argument("--records", type=int, default=150)   # 60 left ~30 codes unjudged at range 5 (EXP-106)
     ap.add_argument("--out")
     ap.add_argument("--scope", default="/dev/ttyACM0")
     ap.add_argument("--jds", default="/dev/ttyUSB0")
@@ -93,7 +95,7 @@ def main():
             sc.cmd(c)
         sc.trigger_mode("auto"); sc.trigger_level(0)
         for ch in (1, 2):
-            sc.vdiv(ch, 7); j.waveform("triangle", ch); j.offset(0, ch); j.amp(12.0, ch)
+            sc.vdiv(ch, 5); j.waveform("triangle", ch); j.offset(0, ch); j.amp(12.0, ch)
         j.output(True, True)
         for code, name in RATES:
             f = round(0.97 * fs[code] / 1024)            # just under one period a record

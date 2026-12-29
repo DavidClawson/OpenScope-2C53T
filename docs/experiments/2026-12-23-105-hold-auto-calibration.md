@@ -1,10 +1,10 @@
 # EXP-105 — Does holding AUTO on stock rebuild the calibration table?
 
-- **Date:** prepared 2026-12-23, not run yet
+- **Date:** prepared 2026-12-23, run 2026-12-29
 - **Unit:** bench unit #1
 - **Build:** stock V1.2.0 (`APP_2C53T_V1.2.0_251015.bin`), read back with the v0.6.0-rc3 `caldump` image;
   `make guest-coldtrace-calerase` for `cal backup` / `erase` / `restore`
-- **Status:** OPEN
+- **Status:** PASS (parts 0, 1 and 2), one unit
 
 ## 1. Problem
 A unit's calibration page (`0x08006000`) has been treated as impossible to recreate (#28).
@@ -120,21 +120,56 @@ Page F against page A is judged like page C. **Only a pass here supports recover
 
 | precondition | expected | measured |
 |---|---|---|
-| page A's table = the archived one | 0 of 240 bytes differ | |
-| `cal_usb_backup.py` exit status, every page | 0 | |
+| page A's table = the archived one | 0 of 240 bytes differ | 0 of 240 (7 settings bytes differ, `0x03`-`0x16`) |
+| `cal_usb_backup.py` exit status, every page | 0 | 0 on all six |
 
 ## 4. Control
 
 | control | expected | measured | passed? |
 |---|---|---|---|
-| B against A: stock ran and saved, AUTO not held | table identical, some settings bytes changed | | |
+| B against A: stock ran and saved, AUTO not held | table identical, some settings bytes changed | table identical; 2 bytes changed (`0x184`, `0x18C`) | yes |
 
-| E against A: stock really started from its defaults | table differs, 18 of 120 within 8 | | |
+| E against A: stock really started from its defaults | table differs, 18 of 120 within 8 | 114 of 120 differ, 18 within 8, max 115 | yes |
 
 If B's table differs from A's, stock changes it by itself and C proves nothing: VOID.
 If no settings byte changed either, there is no sign that stock saved: check that first.
 
 ## 5. Results
+
+All six pages were read by `caldump` (v0.6.0-rc3) with `cal_usb_backup.py`, which reads twice and
+checks the device's CRC. Unit #1, inputs empty, USB straight into the PC.
+
+### Part 0: erase and restore
+| Step | live page | backup | match |
+|---|---|---|---|
+| before | `C221D02A` | `C221D02A` (already there) | yes |
+| `cal backup` | `C221D02A` | `C221D02A` | yes |
+| `cal erase CONFIRM` | blank (`F154670A`) | `C221D02A` | no |
+| `cal restore CONFIRM` | `C221D02A` | `C221D02A` | **yes** |
+
+The W25Q backup then survived three runs of stock, and `cal restore force CONFIRM` worked twice
+more (before part 2, and at the end).
+
+### Parts 1 and 2: the table against page A
+
+| Page | How | Box on screen | changed | within 8 of A | max | median |
+|---|---|---|---|---|---|---|
+| B (`40C9AE2D`) | stock, AUTO not held | - | 0 | 120 | 0 | 0 |
+| C (`D0007FF5`) | from A, 10 min warm, hold AUTO | ~1.5 min | 48 | **117** | 19 | 0 |
+| D (`096F6B82`) | from C, no warm-up wait (unit warm) | ~1.5 min | 56 | **120** | 5 | 0 |
+| E (`39D19E7D`) | blank page, stock, AUTO not held (asked for the language) | - | 114 | 18 | 115 | -7.5 |
+| F (`E816EB24`) | from E, 10 min warm, hold AUTO | ~4-5 min | 96 | **116** | 11 | 0 |
+
+Times are the user's reading of the screen.
+
+- C's three entries over 8 (`0x062` +9, `0x0B2` -18, `0x0DA` -19) were back in D (1708, 3304,
+  3302 against 1705, 3304, 3304): run-to-run scatter.
+- F's four entries over 8 are neighbours, `0x03E`-`0x04A`, all 10 or 11 **low** (A 1716/1710/1709/1709,
+  F 1705/1700/1698/1698). They started about 110 below; the routine seems to stop just short when it
+  comes from below. Not tested with a second AUTO.
+- |F - A| over the 120 entries: 0 (24), 1 (37), 2 (26), 3 (20), 4 (4), 5 (4), 7 (1), 10 (1), 11 (3).
+
+Pages: `local/bench/2026-12-28/A.bin`-`F.bin` (private repo). Page A was put back at the end.
 
 ## 6. Blind spots
 - Part 1 starts from a good table, so on its own it does not show recovery from a lost page.
@@ -146,3 +181,13 @@ If no settings byte changed either, there is no sign that stock saved: check tha
   since then looks the same as an inaccurate routine; page D separates that from noise only.
 
 ## 7. Conclusion
+**Holding AUTO on stock V1.2.0 with the inputs empty rebuilds the 120-entry table to this unit's
+factory values, from its own table and from a blank page.** Both runs from a good table and the run
+from defaults met the pass mark fixed beforehand (117, 120 and 116 of 120 within 8; 108 needed).
+
+Also established: `cal backup` / `erase` / `restore` work on hardware, and stock saves the table at a
+normal power-off.
+
+Not established: any unit but #1; whether a second AUTO closes F's four low entries; anything
+about volts per division, the meter or the rest of the page; and whether the result holds with a
+voltage on the input (emulation says it would silently not).
