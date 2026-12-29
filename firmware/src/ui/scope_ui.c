@@ -76,9 +76,7 @@
 #define FREQ_HOLD_FRAMES  8u
 
 /* Quick-change popup */
-#define POPUP_W         200
-#define POPUP_H         36
-#define POPUP_X         ((LCD_WIDTH - POPUP_W) / 2)
+#define POPUP_H         36          /* the width follows the text: popup_rect() */
 #define POPUP_Y         ((LCD_HEIGHT - POPUP_H) / 2)
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -93,6 +91,10 @@ static uint8_t popup_frames = 0;  /* Countdown: show for N frames then dismiss *
  * path repaints it every frame anyway. Without this, every live frame would
  * repaint the box and the text would strobe at the capture rate. */
 static bool popup_painted = false;
+/* Width of the box this popup replaces while it is still up. The new box
+ * covers at least that much, or a stopped scope would keep the old ends. */
+static uint16_t popup_cover_w = 0;
+static const font_t *popup_rect(uint16_t *x, uint16_t *w);
 
 #define POPUP_DURATION 10  /* ~500ms at 20fps */
 
@@ -110,6 +112,9 @@ static uint32_t ov_until;
 void scope_show_popup(const char *text)
 {
     int i = 0;
+    uint16_t old_x, old_w = 0;
+    if (popup_frames > 0 || ov_drawn) (void)popup_rect(&old_x, &old_w);
+    popup_cover_w = old_w;
     while (text[i] && i < (int)sizeof(popup_text) - 1) {
         popup_text[i] = text[i];
         i++;
@@ -126,25 +131,44 @@ void scope_show_popup(const char *text)
     }
 }
 
-static void draw_overlay_box(void)
+/* The popup's box and font: as wide as the text needs, and the medium font
+ * for a text too long for the large one. Every popup goes through here, in
+ * the scope and in the other modes. Until 2026-12-22 the scope had a fixed
+ * 200 px box, which cut longer texts off at both ends (#160). */
+static const font_t *popup_rect(uint16_t *x, uint16_t *w)
 {
-    const theme_t *th = theme_get();
     const font_t *f = &font_large;
     uint16_t tw = font_string_width(popup_text, f);
     if (tw > LCD_WIDTH - 28) { f = &font_medium; tw = font_string_width(popup_text, f); }
-    uint16_t w = tw + 24;
-    if (w > LCD_WIDTH - 4) w = LCD_WIDTH - 4;
-    uint16_t h = (uint16_t)(f->height + 12);
-    uint16_t x = (uint16_t)((LCD_WIDTH - w) / 2);
-    uint16_t y = (uint16_t)((LCD_HEIGHT - h) / 2);
+    uint16_t bw = (uint16_t)(tw + 24);
+    if (bw < popup_cover_w)  bw = (uint16_t)(popup_cover_w + ((popup_cover_w ^ bw) & 1u));
+    if (bw > LCD_WIDTH - 4)  bw = LCD_WIDTH - 4;
+    *x = (uint16_t)((LCD_WIDTH - bw) / 2);
+    *w = bw;
+    return f;
+}
+
+/* Every pixel once: a popup must not flash. */
+static void draw_popup_rect(const theme_t *th)
+{
+    uint16_t x, w;
+    const font_t *f = popup_rect(&x, &w);
+    const uint16_t y = POPUP_Y;
+    uint16_t tw = (uint16_t)(font_string_width(popup_text, f) + 22);   /* the text's own part */
+    if (tw > w - 2) tw = (uint16_t)(w - 2);
+    const uint16_t side = (uint16_t)((w - 2 - tw) / 2);
+    const uint16_t ty = (uint16_t)(y + (POPUP_H - f->height) / 2);
+
     lcd_fill_rect(x, y, w, 1, th->highlight);
-    lcd_fill_rect(x, y + h - 1, w, 1, th->highlight);
-    lcd_fill_rect(x, y + 1, 1, h - 2, th->highlight);
-    lcd_fill_rect(x + w - 1, y + 1, 1, h - 2, th->highlight);
-    lcd_fill_rect(x + 1, y + 1, w - 2, 5, th->background);
-    font_draw_string_box(x + 1, y + 6, w - 2, popup_text, th->text_primary,
+    lcd_fill_rect(x, y + POPUP_H - 1, w, 1, th->highlight);
+    lcd_fill_rect(x, y + 1, 1, POPUP_H - 2, th->highlight);
+    lcd_fill_rect(x + w - 1, y + 1, 1, POPUP_H - 2, th->highlight);
+    lcd_fill_rect(x + 1, y + 1, w - 2, ty - y - 1, th->background);
+    if (side) lcd_fill_rect(x + 1, ty, side, f->height, th->background);
+    font_draw_string_box(x + 1 + side, ty, tw, popup_text, th->text_primary,
                          th->background, f, FONT_ALIGN_CENTER);
-    lcd_fill_rect(x + 1, y + 6 + f->height, w - 2, (uint16_t)(h - 7 - f->height), th->background);
+    if (w - 2 - tw - side) lcd_fill_rect(x + 1 + side + tw, ty, w - 2 - tw - side, f->height, th->background);
+    lcd_fill_rect(x + 1, ty + f->height, w - 2, y + POPUP_H - 1 - ty - f->height, th->background);
 }
 
 int ui_popup_overlay_service(bool screen_repainted)
@@ -156,7 +180,7 @@ int ui_popup_overlay_service(bool screen_repainted)
         return 2;                       /* expired: caller repaints the screen */
     }
     if (!ov_drawn || screen_repainted) {
-        draw_overlay_box();
+        draw_popup_rect(theme_get());
         ov_drawn = true;
         return 1;
     }
@@ -599,18 +623,7 @@ void draw_fpga_design_notice(void)
 
 static void draw_popup_box(const theme_t *th)
 {
-    /* Dark box with border */
-    lcd_fill_rect(POPUP_X, POPUP_Y, POPUP_W, POPUP_H, th->background);
-    /* Top/bottom border */
-    lcd_fill_rect(POPUP_X, POPUP_Y, POPUP_W, 1, th->highlight);
-    lcd_fill_rect(POPUP_X, POPUP_Y + POPUP_H - 1, POPUP_W, 1, th->highlight);
-    /* Left/right border */
-    lcd_fill_rect(POPUP_X, POPUP_Y, 1, POPUP_H, th->highlight);
-    lcd_fill_rect(POPUP_X + POPUP_W - 1, POPUP_Y, 1, POPUP_H, th->highlight);
-
-    /* Centered text */
-    font_draw_string_center(LCD_WIDTH / 2, POPUP_Y + 10, popup_text,
-                            th->text_primary, th->background, &font_large);
+    draw_popup_rect(th);
     popup_painted = true;
 }
 
@@ -1364,6 +1377,17 @@ static void draw_hline_dashed(uint16_t y, uint16_t x_left, uint16_t x_right,
     }
 }
 
+/* A vertical cursor's name beside its line, never on it: the left cursor's to
+ * the left and the right one's to the right, or the other side at the edge. */
+static void draw_vcursor_label(uint16_t x, bool left, const char *name, uint16_t color)
+{
+    const uint16_t w = font_string_width(name, &font_small);
+    if (left  && x < w + 2u)               left = false;
+    if (!left && x + 3u + w > LCD_WIDTH)   left = true;
+    font_draw_string(left ? (uint16_t)(x - w - 2u) : (uint16_t)(x + 3u), SCOPE_TOP,
+                     name, color, color, &font_small);
+}
+
 static void draw_cursors(void)
 {
     const scope_state_t *ss = scope_state_get();
@@ -1384,12 +1408,9 @@ static void draw_cursors(void)
         draw_vline_dashed(c->v2_x, SCOPE_TOP, SCOPE_BOT,
                           v2_active ? color_active : color_inactive, v2_active);
 
-        font_draw_string(c->v1_x > 12 ? c->v1_x - 10 : 0, SCOPE_TOP,
-                         "V1", v1_active ? color_active : color_inactive,
-                         v1_active ? color_active : color_inactive, &font_small);
-        font_draw_string(c->v2_x > 12 ? c->v2_x - 10 : 0, SCOPE_TOP,
-                         "V2", v2_active ? color_active : color_inactive,
-                         v2_active ? color_active : color_inactive, &font_small);
+        const bool v1_left = (c->v1_x <= c->v2_x);
+        draw_vcursor_label(c->v1_x, v1_left,  "V1", v1_active ? color_active : color_inactive);
+        draw_vcursor_label(c->v2_x, !v1_left, "V2", v2_active ? color_active : color_inactive);
     }
 
     if (c->mode == CURSOR_HORIZONTAL || c->mode == CURSOR_BOTH) {
@@ -2342,6 +2363,8 @@ void draw_scope_live_frame(void)
     /* Popup hole, clamped into the band so a future move of either rectangle
      * cannot produce an inverted or out-of-band window. */
     bool     hole     = (popup_frames > 0);
+    uint16_t hole_x = 0, hole_w = 0;
+    if (hole) (void)popup_rect(&hole_x, &hole_w);
     uint16_t hole_top = POPUP_Y;
     uint16_t hole_bot = POPUP_Y + POPUP_H;
     if (hole_top < SCOPE_TOP) hole_top = SCOPE_TOP;
@@ -2397,7 +2420,7 @@ void draw_scope_live_frame(void)
         uint8_t  nseg = 1;
         seg_top[0] = SCOPE_TOP;
         seg_bot[0] = band_bot;
-        if (hole && x >= POPUP_X && x < POPUP_X + POPUP_W) {
+        if (hole && x >= hole_x && x < hole_x + hole_w) {
             seg_bot[0] = hole_top;
             seg_top[1] = hole_bot;
             seg_bot[1] = band_bot;

@@ -260,7 +260,7 @@ UNSAFE_ONLY_LINES = (
 )
 NEVER_LINES = (
     "fwload 1024 DEADBEEF a", "fwapply", "fwswap b", "cal backup",
-    "cal restore force CONFIRM", "flash wtest 0x1000 CONFIRM", "mem write 0x40010C10 0x800",
+    "cal restore force CONFIRM", "cal erase CONFIRM", "flash wtest 0x1000 CONFIRM", "mem write 0x40010C10 0x800",
     "mode startup meter", "mode startup", "reboot bootloader", "gpio set B11 1",
     "gpio mode A6 out", "bench restore", "spi3 armtest pb11", "fpga dbgclk 10", "fpga dbgarm",
     "fpga reinit", "fpga reinit 0 100 600 c9", "fpga reinit 0 100 600 rl",

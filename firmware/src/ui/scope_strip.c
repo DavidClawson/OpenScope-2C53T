@@ -183,7 +183,10 @@ static void duty(scope_strip_cell_t *c, const scope_strip_input_t *in)
     float d = in->m.duty_pct;
     if (d < 0.0f) d = 0.0f;
     const unsigned t = (unsigned)(d * 10.0f + 0.5f);
-    snprintf(c->value, sizeof c->value, "%u.%u%%", t / 10u, t % 10u);
+    /* "100%", not "100.0%": no value wider than "99.9%", so a translated
+     * label of up to 37 px still fits beside it (Russian "Duty" is 36, #160). */
+    if (t >= 1000u) snprintf(c->value, sizeof c->value, "%u%%", t / 10u);
+    else            snprintf(c->value, sizeof c->value, "%u.%u%%", t / 10u, t % 10u);
 }
 
 /* 10-90% edge time. Samples times the sample interval where the code's rate

@@ -226,9 +226,9 @@ void draw_resistor_calc_screen(void)
 
     /* ── Resistor body ───────────────────────────────────── */
     uint16_t body_x = 40;
-    uint16_t body_y = 55;
+    uint16_t body_y = 44;
     uint16_t body_w = 240;
-    uint16_t body_h = 40;
+    uint16_t body_h = 32;
 
     /* Lead wires */
     lcd_fill_rect(20, body_y + body_h / 2 - 1, 20, 3, th->text_secondary);
@@ -249,9 +249,9 @@ void draw_resistor_calc_screen(void)
 
     /* Band positions on the resistor body */
     uint16_t band_x[4] = {
-        body_x + 30,        /* Band 1 */
-        body_x + 55,        /* Band 2 */
-        body_x + 80,        /* Multiplier */
+        body_x + 22,        /* Band 1. 44 px apart: room for the labels below */
+        body_x + 66,        /* Band 2 */
+        body_x + 110,       /* Multiplier */
         body_x + body_w - 50, /* Tolerance (gap before it) */
     };
 
@@ -268,7 +268,7 @@ void draw_resistor_calc_screen(void)
     }
 
     /* ── Band labels below resistor ──────────────────────── */
-    uint16_t label_y = body_y + body_h + 8;
+    uint16_t label_y = body_y + body_h + 5;
     const char *band_labels[4] = { "Digit1", "Digit2", "Multi", "Toler" };
 
     for (int i = 0; i < 4; i++) {
@@ -279,11 +279,11 @@ void draw_resistor_calc_screen(void)
 
     /* Active band color name */
     const char *active_color_name = band_color_names[color_idx[active_band]];
-    font_draw_string_center(LCD_WIDTH / 2, label_y + 16, active_color_name,
+    font_draw_string_center(LCD_WIDTH / 2, label_y + 14, active_color_name,
                             th->highlight, th->background, &font_medium);
 
     /* ── Calculated value ────────────────────────────────── */
-    uint16_t val_y = 140;
+    uint16_t val_y = 118;
     float expected = resistor_calc_get_value();
     char val_buf[24];
 
@@ -299,7 +299,7 @@ void draw_resistor_calc_screen(void)
                      th->ch1, th->background, &font_medium);
 
     /* ── Measured comparison ─────────────────────────────── */
-    uint16_t meas_y = val_y + 30;
+    uint16_t meas_y = val_y + 27;
 
     if (has_measurement) {
         font_draw_string(16, meas_y, "Measured:",
@@ -336,15 +336,16 @@ void draw_resistor_calc_screen(void)
         uint16_t result_color = pass ? th->success : th->warning;
         const char *result_str = pass ? "PASS" : "FAIL";
 
-        /* Result badge */
+        /* Result badge, clear of the hints (y 206). The deviation is at the
+         * right edge, so a longer word has the whole row up to it. */
         uint16_t badge_y = meas_y + 28;
         uint16_t badge_w = font_string_width(result_str, &font_large);
         lcd_fill_rect(16, badge_y - 1, badge_w + 16, 26, result_color);
         font_draw_string(24, badge_y, result_str,
                          th->background, result_color, &font_large);
 
-        font_draw_string(badge_w + 40, badge_y + 4, dev_buf,
-                         result_color, th->background, &font_medium);
+        font_draw_string_right(LCD_WIDTH - 16, badge_y + 4, dev_buf,
+                               result_color, th->background, &font_medium);
     } else {
         font_draw_string(16, meas_y, "Press SELECT to measure",
                          th->text_secondary, th->background, &font_small);

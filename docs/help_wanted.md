@@ -19,6 +19,9 @@ You don't need to write code for most of these. For code, start with
 
 ## With instruments
 
+[Test it yourself](test_it_yourself.md) has the equipment list, the commands and what
+to report.
+
 - **A signal source and a good multimeter.** The volts/div for ranges 4 to 7 come
   from two units, the rest from one. Put a 100 Hz sine into the scope, and compare
   the scope's Vrms with the multimeter's AC volts at a few settings.

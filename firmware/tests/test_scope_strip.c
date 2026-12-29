@@ -141,6 +141,11 @@ int main(void)
             CHECK(c[i].value[0], "preset %u cell %d (%s): empty value", p, i, c[i].label);
             CHECK(scope_strip_cell_fits(&c[i]), "preset %s cell %d: \"%s %s\" does not fit %d px",
                   scope_strip_preset_name(p), i, c[i].label, c[i].value, SCOPE_STRIP_CELL_W);
+            /* A translated Duty label may take 37 px (#160). The paddings are
+             * scope_strip.c's: 1 + label + 3 + value + 3. */
+            if (!strcmp(c[i].label, "Duty"))
+                CHECK(1 + 37 + 3 + font_string_width(c[i].value, &font_small) + 3 <= SCOPE_STRIP_CELL_W,
+                      "Duty \"%s\" leaves no room for a 37 px label", c[i].value);
             const bool dash = strcmp(c[i].value, "--") == 0;
             CHECK(dash == (c[i].tone == SCOPE_STRIP_TONE_NA), "preset %u cell %d: \"--\" and the dim tone disagree", p, i);
             if (!have) CHECK(dash, "preset %u cell %d: a value with no record (\"%s\")", p, i, c[i].value);

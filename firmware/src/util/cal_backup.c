@@ -194,21 +194,26 @@ cal_bk_status_t cal_backup_status(cal_backup_report_t *r)
 /* ── restore: W25Q -> MCU flash. The dangerous direction. ───────────── */
 
 #ifndef EMULATOR_BUILD
-/* Erase the sectors covering the cal page, then program it from the W25Q backup
- * payload, streamed. Erases in 2 KB steps so the 4 KB page is fully cleared
- * whether the part's sector is 2 KB or 4 KB (a repeat erase of one 4 KB sector
- * is a harmless no-op). Returns false on any erase/program/region-read failure. */
-static bool mcu_flash_restore_from_region(void)
+/* Erase the sectors covering the cal page; the caller unlocks. In 2 KB steps so
+ * the 4 KB page is fully cleared whether the part's sector is 2 KB or 4 KB (a
+ * repeat erase of one 4 KB sector is a harmless no-op). */
+static bool mcu_flash_erase_page(void)
 {
-    bool ok = true;
-    flash_unlock();
-
     for (uint32_t off = 0; off < CAL_BACKUP_PAYLOAD_LEN; off += 2048u) {
         if (flash_sector_erase(CAL_BACKUP_SRC_ADDR + off) != FLASH_OPERATE_DONE) {
-            ok = false;
-            break;
+            return false;
         }
     }
+    return true;
+}
+
+/* Erase the cal page, then program it from the W25Q backup payload, streamed.
+ * Returns false on any erase/program/region-read failure. */
+static bool mcu_flash_restore_from_region(void)
+{
+    flash_unlock();
+
+    bool ok = mcu_flash_erase_page();
     if (ok) {
         uint8_t buf[CAL_BK_CHUNK];
         for (uint32_t off = 0; off < CAL_BACKUP_PAYLOAD_LEN && ok; off += CAL_BK_CHUNK) {
@@ -273,6 +278,27 @@ cal_bk_status_t cal_backup_restore(bool force)
 #endif
 }
 
+#if defined(CAL_ERASE_TEST) && CAL_ERASE_TEST
+cal_bk_status_t cal_backup_erase_page(void)
+{
+    cal_backup_header_t h = {0};
+    bool backup_valid = backup_is_valid(&h, NULL);
+
+    uint32_t live_crc = 0;
+    cal_page_class_t live_class = CAL_PAGE_BLANK;
+    live_scan(&live_crc, &live_class);
+
+    if (!cal_backup_may_erase(live_class, backup_valid, h.payload_crc == live_crc)) {
+        return CAL_BK_ERR_NOT_BACKED_UP;
+    }
+    flash_unlock();
+    bool ok = mcu_flash_erase_page();
+    flash_lock();
+    live_scan(NULL, &live_class);
+    return (ok && live_class == CAL_PAGE_BLANK) ? CAL_BK_OK : CAL_BK_ERR_MCU_FLASH;
+}
+#endif
+
 cal_bk_status_t cal_backup_maybe_auto_restore(void)
 {
     cal_backup_header_t h;
@@ -298,6 +324,7 @@ const char *cal_bk_status_str(cal_bk_status_t s)
     case CAL_BK_ERR_LIVE_PRECIOUS:return "refused: live page is programmed (use force)";
     case CAL_BK_ERR_MCU_FLASH:    return "MCU flash erase/program/verify failed";
     case CAL_BK_ERR_ARG:          return "bad argument";
+    case CAL_BK_ERR_NOT_BACKED_UP:return "refused: no W25Q backup matching the live page";
     }
     return "unknown";
 }
