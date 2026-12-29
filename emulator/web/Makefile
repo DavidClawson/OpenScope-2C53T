@@ -11,7 +11,7 @@ B     = build
 # Hardware drivers are replaced by sim_hw.c; list a new UI source here if the
 # link says it is missing.
 FW_C  = $(filter-out %/charge_screen.c,$(wildcard $(SRC)/ui/*.c)) \
-        $(filter-out %/font.c,$(wildcard $(SRC)/fonts/*.c)) $(wildcard $(SRC)/dsp/*.c) $(wildcard $(SRC)/tasks/*.c) \
+        $(filter-out %/font.c,$(wildcard $(SRC)/fonts/*.c)) $(wildcard $(SRC)/dsp/*.c) $(filter-out %/remote_ops.c,$(wildcard $(SRC)/tasks/*.c)) \
         $(SRC)/util/auto_off.c \
         $(addprefix $(SRC)/drivers/,meter_data.c meter_auto.c meter_autoselect.c fpga_meter_plan.c)
 SIM_C = sim_main.c sim_rtos.c sim_lcd.c sim_text.c sim_hw.c
