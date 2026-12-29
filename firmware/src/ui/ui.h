@@ -66,6 +66,9 @@ typedef enum {
     BTN_RIGHT,
     BTN_OK,
     BTN_POWER,
+    /* MENU held 0.8 s (tap_hold.h): opens Settings. Virtual, no key of
+     * its own; a MENU tap is BTN_MENU, sent on release (#146). */
+    BTN_MENU_HOLD,
 } button_id_t;
 
 #ifdef FEATURE_FFT
@@ -124,7 +127,7 @@ extern volatile uint8_t       math_op;        /* math_op_t cast */
 extern volatile bool          persist_enabled;
 
 #define SETTINGS_ITEM_COUNT     12
-#define SETTINGS_OSC_ITEM_COUNT 9
+#define SETTINGS_OSC_ITEM_COUNT 3
 #define SETTINGS_ABOUT_LINES    5
 #define METER_SUBMODE_COUNT     11
 /* Meter views (softkey UI, 2026-10-06), cycled by the View softkey (PRM):

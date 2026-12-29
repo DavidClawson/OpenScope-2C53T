@@ -4,7 +4,7 @@
 #   emulator/run_emulator.sh                 build the emulator image, start Renode, open the viewer
 #   emulator/run_emulator.sh --no-build      reuse firmware/build (must be a `make emu` build)
 #   emulator/run_emulator.sh 3               LCD at 3x (1-4, default 2)
-#   emulator/run_emulator.sh menu menu menu  press keys once Renode answers (here: to the scope)
+#   emulator/run_emulator.sh menu menu       press keys once Renode answers (here: to the scope)
 #
 # Closing the viewer (Q, Esc or the window's close button) stops Renode.
 # Needs: Renode (RENODE=/path/to/renode, default /Applications/Renode.app),

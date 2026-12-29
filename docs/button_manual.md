@@ -8,15 +8,19 @@ Emulator (`emulator/run_emulator.sh`, see `emulator/README.md`): click the key p
 
 ## Mode Switching
 
-The device has 4 modes, cycled by pressing **MENU**:
+Tap **MENU** to move to the next instrument:
 
 ```
-Oscilloscope  -->  Multimeter  -->  Signal Generator  -->  Settings
-      ^                                                       |
-      +-------------------------------------------------------+
+Oscilloscope  -->  Multimeter  -->  Signal Generator
+      ^                                  |
+      +----------------------------------+
 ```
 
-If you're inside a Settings sub-menu, **MENU** goes back to the top-level Settings list first, then cycles to Oscilloscope on the next press.
+**Hold MENU** (about 0.8 s) to open **Settings** from any of them. Settings opens while the key is still down; a shorter press is a tap, and a tap acts when you let go of the key.
+
+In Settings, tap **MENU** to go back: from a sub-menu to the Settings list, then from the list to the instrument you opened Settings from. Holding MENU there goes straight back to that instrument.
+
+(Until 2026-12-29 Settings was the fourth stop of the tap cycle, #146.)
 
 ---
 
@@ -267,7 +271,7 @@ Sine -> Square -> Triangle -> Sawtooth -> Full-Rect Sine -> Half-Rect Sine -> Pu
 | **DOWN** | Move selection down |
 | **OK** | Enter sub-menu or toggle selected option |
 | **LEFT / RIGHT** | Change the value (Auto Shutdown, Display Mode, Startup on Boot) |
-| **MENU** | Back to top-level (from sub-menu) or cycle to Oscilloscope mode |
+| **MENU** | Tap: back to the Settings list (from a sub-menu), then back to the instrument Settings was opened from. Hold: straight back to that instrument |
 
 ### Auto Shutdown (OK/LEFT/RIGHT to cycle)
 
@@ -305,18 +309,14 @@ saved (a new or erased unit) the release image (`guest-coldtrace`) starts in
 ### Oscilloscope Settings Sub-menu (depth 1)
 
 ```
-> CH1 Coupling      [DC / AC / GND]
-  CH1 Probe         [1X / 10X]
-  CH1 20M Limit     [ON / OFF]
-  CH2 Coupling      [DC / AC / GND]
-  CH2 Probe         [1X / 10X]
-  CH2 20M Limit     [ON / OFF]
-  Trigger Mode      [Auto / Normal / Single]
-  Trigger Edge      [Rising / Falling]
+> CH1 20M Limit     [n/a]
+  CH2 20M Limit     [n/a]
   Softkeys          [Always / Auto-hide / Off]
 ```
 
 Press **OK** on any item to cycle its value. **MENU** to go back.
+
+The 20M limit rows read `n/a`: no hardware path for the bandwidth limit is known (EXP-70). Coupling, probe, trigger mode and trigger edge were on this page until 2026-12-29 and now live only on the scope's softkeys, where they had always been: the **CH1** / **CH2** menu (Coupling, Probe) and the **Trigger** menu (Mode, Slope).
 
 ### Math / Persist Sub-menu (depth 3)
 
@@ -361,7 +361,8 @@ Shows device info, pool status, heap free, license. **MENU** or **OK** to go bac
 +--------+------------------+------------------+------------------+------------------+
 |  Key   |   Oscilloscope   |    Multimeter    |    Signal Gen    |     Settings     |
 +--------+------------------+------------------+------------------+------------------+
-| MENU   | -> Multimeter    | -> Signal Gen    | -> Settings      | Back / -> Scope  |
+| MENU   | -> Multimeter    | -> Signal Gen    | -> Scope         | Back             |
+| (held) | -> Settings      | -> Settings      | -> Settings      | Back             |
 | CH1    | Coupling DC/AC   |        -         |        -         |        -         |
 | CH2    | Coupling DC/AC   |        -         |        -         |        -         |
 | UP     | V/div up         |        -         | Amplitude up     | Selection up     |

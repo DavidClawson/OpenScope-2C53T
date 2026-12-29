@@ -5,7 +5,7 @@
  * written by renode/st7789v_peripheral.py) above a panel of the
  * instrument's keys. Click a key, or use the keyboard:
  *
- *   M=MENU  A=AUTO  S=SAVE (also saves a screenshot)  1=CH1  2=CH2  P=PRM
+ *   M=MENU (H=MENU held: Settings)  A=AUTO  S=SAVE (also saves a screenshot)  1=CH1  2=CH2  P=PRM
  *   Space=SELECT  T=TRIGGER  V=MOVE  Arrows  Enter=OK
  *   F12 (or the SHOT key)=screenshot only  Q/Esc=quit
  *
@@ -27,7 +27,7 @@
  *   or by hand: cd firmware && make renode-interactive, then ./lcd_viewer
  *   ./lcd_viewer [scale] [key ...]  LCD scale 1-4 (default 2); key names
  *                    (menu, move, trigger, ok, ...) are pressed in order
- *                    once Renode answers, e.g. ./lcd_viewer menu menu menu
+ *                    once Renode answers, e.g. ./lcd_viewer menu menu
  *   RENODE_MONITOR_PORT=n  if the monitor is not on 1234
  */
 
@@ -76,7 +76,8 @@
 
 /* Button ids: button_id_t in firmware/src/ui/ui.h (the mailbox takes id + 1). */
 enum { ID_CH1 = 1, ID_CH2, ID_MOVE, ID_SELECT, ID_TRIGGER, ID_PRM, ID_AUTO,
-       ID_SAVE, ID_MENU, ID_UP, ID_DOWN, ID_LEFT, ID_RIGHT, ID_OK };
+       ID_SAVE, ID_MENU, ID_UP, ID_DOWN, ID_LEFT, ID_RIGHT, ID_OK,
+       ID_MENU_HOLD = 16 };   /* MENU held 0.8 s: Settings (tap_hold.h, #146) */
 
 enum { BLK_FUNC, BLK_ARROWS };
 
@@ -94,6 +95,7 @@ typedef struct {
 
 static pkey_t keys[] = {
     { "MENU",    "M",     "MENU",    ID_MENU,    SDLK_M,      0,           BLK_FUNC,   0, 0, C_TEXT, {0}, 0 },
+    { "SETUP",   "H",     "MENU-HOLD", ID_MENU_HOLD, SDLK_H,   0,           BLK_ARROWS, 0, 0, C_TEXT, {0}, 0 },
     { "AUTO",    "A",     "AUTO",    ID_AUTO,    SDLK_A,      0,           BLK_FUNC,   1, 0, C_TEXT, {0}, 0 },
     { "SAVE",    "S",     "SAVE",    ID_SAVE,    SDLK_S,      0,           BLK_FUNC,   2, 0, C_TEXT, {0}, 0 },
     { "CH1",     "1",     "CH1",     ID_CH1,     SDLK_1,      0,           BLK_FUNC,   0, 1, C_CH1,  {0}, 0 },
@@ -468,7 +470,7 @@ int main(int argc, char *argv[])
             if (keys[i].id != 0 && SDL_strcasecmp(argv[a], keys[i].name) == 0) found = i;
         if (found < 0) {
             fprintf(stderr, "unknown key '%s' (menu auto save ch1 ch2 prm select trigger "
-                            "move up down left right ok)\n", argv[a]);
+                            "move up down left right ok menu-hold)\n", argv[a]);
             SDL_Quit();
             return 2;
         }

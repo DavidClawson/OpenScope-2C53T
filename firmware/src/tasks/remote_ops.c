@@ -29,6 +29,7 @@
  */
 
 #include "remote_ops.h"
+#include "input_handler.h"
 #include "ui.h"
 #include "scope_state.h"
 #include "scope_cal.h"
@@ -246,33 +247,9 @@ static bool in_range(int32_t i, int32_t lo, int32_t hi) { return i >= lo && i <=
  * the next. Entering the current mode again re-enters nothing. */
 static esp_apply_result_t apply_mode(uint8_t mode)
 {
-    const device_mode_t m = (device_mode_t)mode;
-
     if (mode >= (uint8_t)MODE_COUNT)
         return ESP_APPLY_BAD_ARG;
-    meter_autoselect_cancel();
-    if (m != current_mode) {
-        if (current_mode == MODE_OSCILLOSCOPE)
-            scope_menu_reset();             /* come back to the main bar */
-        scope_bars_hide();
-        current_mode = m;
-        if (current_mode == MODE_SETTINGS) {
-            settings_selected = 0;
-            settings_depth = 0;
-        }
-        if (current_mode == MODE_MULTIMETER) {
-            fpga_request_meter_mode(meter_submode);   /* background: no frozen buttons */
-        } else if (current_mode == MODE_SIGNAL_GEN) {
-            fpga_enter_siggen_mode();
-        } else if (current_mode == MODE_OSCILLOSCOPE) {
-            fpga_enter_scope_mode();
-        } else {
-            GPIOC->clr = (1U << 11);        /* PC11 LOW: meter disable */
-        }
-    } else if (m == MODE_SETTINGS) {
-        settings_depth = 0;                 /* back to the top of the menu, like MENU */
-        settings_sub_selected = 0;
-    }
+    input_enter_mode((device_mode_t)mode);  /* the same entry as the keys */
     /* A mode change is a deliberate boundary, as on MENU. */
     (void)settings_store_flush(now_ms());
     return ESP_APPLY_OK;

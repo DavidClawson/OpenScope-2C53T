@@ -61,10 +61,11 @@ EXPORT void sim_step(int ms)
     }
 }
 
-/* A key press (button_id_t), as the key scan would post it. */
+/* A key press (button_id_t), as the key scan would post it: BTN_MENU_HOLD
+ * for MENU held, BTN_MENU for a tap (tap_hold.h). */
 EXPORT int sim_key(int id)
 {
-    if (off || id <= BTN_NONE || id > BTN_POWER) return 0;
+    if (off || id <= BTN_NONE || id > BTN_MENU_HOLD) return 0;
     return input_inject_button((button_id_t)id);
 }
 /* POWER is also read as a level while its countdown runs. */

@@ -48,7 +48,9 @@ First power-on with custom firmware. Nothing connected, just verify the basics.
 - [ ] Uptime counter increments in status bar (shows time ticking)
 
 ### 1.2 Mode switching (MENU button)
-- [ ] MENU cycles: Scope → Meter → SigGen → Settings → Scope
+- [ ] MENU tapped cycles: Scope → Meter → SigGen → Scope
+- [ ] MENU held ~0.8 s opens Settings from each mode; a tap there goes back to that mode
+- [ ] A quick MENU tap never opens Settings; a long hold never also moves to the next mode
 - [ ] Each mode screen draws correctly (no garbage pixels, no freezing)
 - [ ] Status bar updates mode name (SCOPE / METER / SIGGEN / SETTINGS)
 

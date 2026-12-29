@@ -958,8 +958,8 @@ static void vInputTask(void *pvParameters)
             const uint8_t k = (uint8_t)(g_emu_key - 1u);
             g_emu_key = 0u;
             /* Only real buttons: 1 would queue BTN_NONE and anything past
-             * BTN_POWER an id no handler knows (review of #63). */
-            if (k > (uint8_t)BTN_NONE && k <= (uint8_t)BTN_POWER)
+             * BTN_MENU_HOLD an id no handler knows (review of #63). */
+            if (k > (uint8_t)BTN_NONE && k <= (uint8_t)BTN_MENU_HOLD)
                 (void)input_inject_button((button_id_t)k);
         }
 #endif

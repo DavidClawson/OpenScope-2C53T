@@ -15,7 +15,7 @@ bar, and the rightmost key is always `◂ Back`. The other keys keep one meaning
 - **OK ▶‖:** Run/Stop, Hold, or Output.
 - **AUTO:** Autoset or auto function.
 - **SAVE:** screenshot.
-- **MENU:** mode.
+- **MENU:** mode: a tap moves to the next instrument (scope, meter, signal generator); held about 0.8 s it opens Settings.
 - **POWER**
 
 Every screen defaults to a **big, across-the-bench reading**. Every state change says what
@@ -146,6 +146,8 @@ round. Moved items keep their row, with the date and the reason.
 | No Max / Min / Mean until there is a 0 V reference | A gain-only calibration has no zero (F44); +Pk/−Pk from the mean instead | 2026-12-16 |
 | Trigger source and edge share one key (Slope: CH1 ↑ → CH1 ↓ → CH2 ↑ → CH2 ↓) | The Trigger menu has four keys: Mode · Slope · Level · Back | 2026-12-16 |
 | Colours and fonts are chosen through the four themes, not per request | Taste varies; themes let everyone have theirs | 2026-12-16 |
+| A MENU tap cycles the three instruments; holding MENU (0.8 s) opens Settings, and MENU in Settings goes back to the instrument it was opened from | #146: Settings "should [not] be a place you go often". The cost of two meanings on one key: a tap acts when the key is let go, not when it goes down (`src/util/tap_hold.h`, `make test-tap-hold`) | 2026-12-29 |
+| A setting that is on a softkey has no second home in Settings | #146. Oscilloscope Settings lost CH1/CH2 Coupling and Probe and Trigger Mode and Edge; it keeps the two 20M Limit rows and Softkeys | 2026-12-29 |
 
 **Open** (asked in the current round)
 

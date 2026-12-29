@@ -30,6 +30,12 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t display_queue);
  */
 void input_handle_settings_ok(void);
 
+/* Switch to mode `m` as MENU does: FPGA and frontend set up for it, the
+ * scope's menus and bars reset. Opening Settings remembers the mode it came
+ * from, which MENU goes back to. The same mode again only goes back to the
+ * top of the Settings menu. Input task only (remote_ops runs there too). */
+void input_enter_mode(device_mode_t m);
+
 /* Auto power-off (util/auto_off.h), input task only.
  * input_auto_off_activity(): call for everything taken off the input queue.
  * Restarts the idle timer; returns true if a countdown was on screen and this

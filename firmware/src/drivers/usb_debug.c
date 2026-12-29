@@ -8268,7 +8268,7 @@ static void cmd_btn(const char *args)
         {"ch1", BTN_CH1}, {"ch2", BTN_CH2}, {"move", BTN_MOVE}, {"select", BTN_SELECT},
         {"trigger", BTN_TRIGGER}, {"prm", BTN_PRM}, {"auto", BTN_AUTO}, {"save", BTN_SAVE},
         {"menu", BTN_MENU}, {"up", BTN_UP}, {"down", BTN_DOWN}, {"left", BTN_LEFT},
-        {"right", BTN_RIGHT}, {"ok", BTN_OK},
+        {"right", BTN_RIGHT}, {"ok", BTN_OK}, {"menu-hold", BTN_MENU_HOLD},
     };
     while (*args == ' ') args++;
     size_t len = 0;
@@ -8290,7 +8290,7 @@ static void cmd_btn(const char *args)
             return;
         }
     }
-    usb_send_str("usage: btn ch1|ch2|move|select|trigger|prm|auto|save|menu|up|down|left|right|ok [1..50]\r\n"
+    usb_send_str("usage: btn ch1|ch2|move|select|trigger|prm|auto|save|menu|up|down|left|right|ok|menu-hold [1..50]\r\n"
                  "(power is refused: it shuts down or enters IAP)\r\n");
 }
 
@@ -8658,7 +8658,7 @@ static const shell_cmd_t shell_cmds[] = {
     CMD_A("fpga scope edge", cmd_fpga_scope_edge, 0,
           "fpga scope edge [rising|falling] Trigger edge (display soft trigger + MCU edge filter)\r\n"),
     CMD_A("btn", cmd_btn, SC_NEEDARGS,
-          "btn <name> [n]                  Inject a button press (not power) into the UI\r\n"),
+          "btn <name> [n]                  Inject a button press (not power; menu-hold = MENU held) into the UI\r\n"),
     CMD_A("mask", cmd_mask, 0,
           "mask [status]                   Waveform pass/fail: state, counts, last verdict\r\n"
           "mask teach [n] [ch1|ch2|both]   Teach from the next n good records (default 8)\r\n"

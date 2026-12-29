@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "../../firmware/src"
-KEYS = "menu ok down up right left move select trigger prm ch1 ch2 auto save".split()
+KEYS = "menu menu-hold ok down up right left move select trigger prm ch1 ch2 auto save".split()
 SIGNALS = (1, 3)            # besides the default signal: nothing new further in
 MAX_KEYS = 14
 CONV = re.compile(r"%[-+ #0-9.lhz]*[a-zA-Z]|%%")

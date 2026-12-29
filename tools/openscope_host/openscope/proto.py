@@ -61,6 +61,7 @@ BUTTONS = {
     "CH1": 1, "CH2": 2, "MOVE": 3, "SELECT": 4, "TRIGGER": 5, "PRM": 6,
     "AUTO": 7, "SAVE": 8, "MENU": 9, "UP": 10, "DOWN": 11, "LEFT": 12,
     "RIGHT": 13, "OK": 14, "POWER": 15,
+    "MENU_HOLD": 16,   # MENU held 0.8 s: opens Settings, and goes back from it (#146)
 }
 
 MODES = {0: "scope", 1: "meter", 2: "siggen", 3: "settings"}
@@ -493,15 +494,15 @@ def button_id(name_or_id) -> int:
     if isinstance(name_or_id, int):
         bid = name_or_id
     else:
-        key = str(name_or_id).upper()
+        key = str(name_or_id).upper().replace("-", "_")
         if key.isdigit():
             bid = int(key)
         elif key in BUTTONS:
             bid = BUTTONS[key]
         else:
             raise ValueError(f"unknown button {name_or_id!r}; one of {', '.join(BUTTONS)}")
-    if not 1 <= bid <= 15:
-        raise ValueError(f"button id {bid} out of range 1..15")
+    if not 1 <= bid <= 16:
+        raise ValueError(f"button id {bid} out of range 1..16")
     return bid
 
 

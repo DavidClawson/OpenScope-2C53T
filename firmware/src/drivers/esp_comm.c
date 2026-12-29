@@ -418,7 +418,7 @@ static void handle_button(const esp_packet_t *pkt)
         esp_comm_send_nak(ESP_ERR_BAD_LENGTH);
         return;
     }
-    if (pkt->payload[0] < ESP_BTN_CH1 || pkt->payload[0] > ESP_BTN_POWER) {
+    if (pkt->payload[0] < ESP_BTN_CH1 || pkt->payload[0] > ESP_BTN_MENU_HOLD) {
         esp_comm_send_nak(ESP_ERR_BAD_ARG);
         return;
     }

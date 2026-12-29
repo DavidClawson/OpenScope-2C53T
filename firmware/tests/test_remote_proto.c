@@ -441,8 +441,13 @@ static void test_button_injection(void)
 
     reset(); off = 0; esp_comm_set_button_injector(button_injector);
     route(buf, frame(buf, ESP_CMD_BUTTON, (const uint8_t *)"\x10", 1), 0);
+    CHECK(take(&off, p, 0) == ESP_RSP_ACK && injected_n == 1 && injected[0] == 16,
+          "BUTTON MENU_HOLD(16) queued exactly once, then ACK (#146)");
+
+    reset(); off = 0; esp_comm_set_button_injector(button_injector);
+    route(buf, frame(buf, ESP_CMD_BUTTON, (const uint8_t *)"\x11", 1), 0);
     CHECK(take(&off, p, 0) == ESP_RSP_NAK && p[0] == ESP_ERR_BAD_ARG && injected_n == 0,
-          "button id 16 rejected, nothing injected");
+          "button id 17 rejected, nothing injected");
 
     reset(); off = 0; esp_comm_set_button_injector(button_injector);
     route(buf, frame(buf, ESP_CMD_BUTTON, (const uint8_t *)"\x09\x09", 2), 0);

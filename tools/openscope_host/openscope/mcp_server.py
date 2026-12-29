@@ -302,14 +302,16 @@ def build_server(session: ScopeSession):
                                           idempotentHint=False, openWorldHint=False))
     def scope_press(buttons: List[str]) -> str:
         """Press front-panel buttons in order, like a person would. Names: CH1 CH2 MOVE
-        SELECT TRIGGER PRM AUTO SAVE MENU UP DOWN LEFT RIGHT OK. POWER is refused at
+        SELECT TRIGGER PRM AUTO SAVE MENU UP DOWN LEFT RIGHT OK, and MENU_HOLD (MENU held:
+        opens Settings, or goes back from it; MENU alone cycles scope, meter and signal
+        generator). POWER is refused at
         every server level (it can switch the scope off and end the session). Below
         --level unsafe, OK, LEFT and RIGHT are refused while the scope is in the
         Settings menu (STATUS mode 3), because there OK/LEFT/RIGHT on "Startup on
         Boot" erases and rewrites an MCU flash sector, OK on "Firmware Update" reboots
         the scope into the DFU bootloader (ending the session), and OK on "FPGA SPI
         Scanner" starts a sweep of over an hour that only the physical POWER button
-        stops; MENU/UP/DOWN still navigate. At unsafe nothing but POWER is filtered:
+        stops; MENU/MENU_HOLD/UP/DOWN still navigate. At unsafe nothing but POWER is filtered:
         do not activate those items unless the human asked for it. Take a screenshot
         afterwards to see the effect."""
         return expected(lambda: session.press(buttons))()

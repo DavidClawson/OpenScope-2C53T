@@ -431,7 +431,7 @@ typedef esp_apply_result_t (*esp_mode_fn)(uint8_t mode);
 typedef esp_apply_result_t (*esp_param_fn)(uint8_t key, const esp_value_t *v);
 typedef esp_apply_result_t (*esp_action_fn)(uint8_t action, uint8_t arg);
 
-/* Inject a button press (id 1..15 = button_id_t). Return false if it could
+/* Inject a button press (id 1..16 = button_id_t). Return false if it could
  * not be queued, so the host gets NAK instead of a false ACK. */
 typedef bool (*esp_button_fn)(uint8_t button_id);
 /* Block writer: the whole of `len` bytes, in order. Preferred over the
@@ -460,6 +460,7 @@ typedef void (*esp_passthrough_fn)(const uint8_t *data, uint16_t len, void *ctx)
 #define ESP_BTN_RIGHT   13
 #define ESP_BTN_OK      14
 #define ESP_BTN_POWER   15
+#define ESP_BTN_MENU_HOLD 16   /* MENU held: Settings (#146) */
 
 /* Firmware update state */
 typedef enum {

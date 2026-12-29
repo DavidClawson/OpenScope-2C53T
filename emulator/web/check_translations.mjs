@@ -8,7 +8,7 @@ import { apply, check } from './lang.js';
 const here = new URL('.', import.meta.url);
 const json = p => JSON.parse(readFileSync(fileURLToPath(new URL(p, here)), 'utf8'));
 const createSim = (await import(new URL('build/site/sim.js', here))).default;
-const KEYS = ['', 'ch1', 'ch2', 'move', 'select', 'trigger', 'prm', 'auto', 'save', 'menu', 'up', 'down', 'left', 'right', 'ok'];
+const KEYS = ['', 'ch1', 'ch2', 'move', 'select', 'trigger', 'prm', 'auto', 'save', 'menu', 'up', 'down', 'left', 'right', 'ok', 'power', 'menu-hold'];
 const texts = json('build/site/texts.json'), rows = new Map(texts.map(t => [t.en, t]));
 const screens = json('screens.json'), dir = '../../translations/';
 const only = process.argv.slice(2);

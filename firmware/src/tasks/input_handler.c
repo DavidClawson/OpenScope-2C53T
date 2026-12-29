@@ -72,35 +72,56 @@ static uint32_t settings_now_ms(void)
 static void channel_cycle_coupling(uint8_t ch, channel_state_t *c, const char *name,
                                    char *pb, size_t n);
 
+/* The mode MENU goes back to from Settings: the one it was opened from. */
+static device_mode_t settings_return = MODE_OSCILLOSCOPE;
+
+void input_enter_mode(device_mode_t m)
+{
+    meter_autoselect_cancel();
+    if (m >= MODE_COUNT) return;
+    if (m == current_mode) {
+        if (m == MODE_SETTINGS) {           /* back to the top of the menu, like MENU */
+            settings_depth = 0;
+            settings_sub_selected = 0;
+        }
+        return;
+    }
+    if (current_mode == MODE_OSCILLOSCOPE)
+        scope_menu_reset();                 /* come back to the main bar */
+    scope_bars_hide();
+    if (m == MODE_SETTINGS) {
+        settings_return = current_mode;
+        settings_selected = 0;
+        settings_depth = 0;
+    }
+    current_mode = m;
+    /* Tell the FPGA which mode we're entering.
+     * Each mode needs different FPGA commands and analog MUX config. */
+    if (current_mode == MODE_MULTIMETER) {
+        fpga_request_meter_mode(meter_submode);   /* background: no frozen buttons */
+    } else if (current_mode == MODE_SIGNAL_GEN) {
+        fpga_enter_siggen_mode();
+    } else if (current_mode == MODE_OSCILLOSCOPE) {
+        fpga_enter_scope_mode();
+    } else {
+        GPIOC->clr = (1U << 11);  /* PC11 LOW — meter disable */
+    }
+}
+
 static void osc_settings_adjust(int dir)
 {
     scope_state_t *ss = scope_state_get();
+    /* Coupling, probe, trigger mode and edge left this menu on 2026-12-29:
+     * the CH1/CH2 and Trigger softkeys have them (#146). Here they had
+     * also bypassed scope_cycle_trigger_mode(). */
     switch (settings_sub_selected) {
-    case 0: /* CH1 Coupling -- the relay, DC <-> AC; two states, so dir is moot */
-        { char t[24]; channel_cycle_coupling(0, &ss->ch1, "CH1", t, sizeof(t)); }
-        break;
-    case 1: /* CH1 Probe */
-        ss->ch1.probe = (probe_t)((ss->ch1.probe + PROBE_COUNT + dir) % PROBE_COUNT);
-        break;
-    case 2: /* CH1 20M Limit -- no hardware path known; see the menu row */
+    case 0: /* CH1 20M Limit -- no hardware path known; see the menu row */
         ss->ch1.bw_limit = false;
         break;
-    case 3: /* CH2 Coupling -- the relay, DC <-> AC; two states, so dir is moot */
-        { char t[24]; channel_cycle_coupling(1, &ss->ch2, "CH2", t, sizeof(t)); }
-        break;
-    case 4: /* CH2 Probe */
-        ss->ch2.probe = (probe_t)((ss->ch2.probe + PROBE_COUNT + dir) % PROBE_COUNT);
-        break;
-    case 5: /* CH2 20M Limit -- no hardware path known; see the menu row */
+    case 1: /* CH2 20M Limit -- no hardware path known; see the menu row */
         ss->ch2.bw_limit = false;
         break;
-    case 6: /* Trigger Mode */
-        ss->trigger.mode = (trigger_mode_t)((ss->trigger.mode + TRIG_COUNT + dir) % TRIG_COUNT);
-        break;
-    case 7: /* Trigger Edge */
-        ss->trigger.edge = (trigger_edge_t)((ss->trigger.edge + TRIG_EDGE_COUNT + dir) % TRIG_EDGE_COUNT);
-        break;
-    case 8: /* Softkeys: Always / Auto-hide / Off (scope_layout.h) */
+    case 2: /* Softkeys: Always / Auto-hide / Off (scope_layout.h) */
         scope_bars_mode_set((scope_bars_mode_t)((scope_bars_mode_get() + SCOPE_BARS_MODE_COUNT + dir)
                                                 % SCOPE_BARS_MODE_COUNT));
         break;
@@ -165,20 +186,11 @@ void input_handle_settings_ok(void)
     } else if (settings_depth == 1) {
         /* Oscilloscope settings sub-menu */
         switch (settings_sub_selected) {
-        /* Coupling through the relay, as on the CH1/CH2 buttons; the popup
-         * text is discarded here -- the menu redraw shows the label, which
-         * only changes when the relay did. */
-        case 0: { char t[24]; channel_cycle_coupling(0, &ss->ch1, "CH1", t, sizeof(t)); } break;
-        case 1: scope_cycle_probe(&ss->ch1); break;
         /* 20M limit: refused. Its only consumer was an unobeyed USART bit,
          * so it was label-only in every build (EXP-70 audit). */
-        case 2: ss->ch1.bw_limit = false; break;
-        case 3: { char t[24]; channel_cycle_coupling(1, &ss->ch2, "CH2", t, sizeof(t)); } break;
-        case 4: scope_cycle_probe(&ss->ch2); break;
-        case 5: ss->ch2.bw_limit = false; break;
-        case 6: scope_cycle_trigger_mode(ss); break;
-        case 7: scope_cycle_trigger_edge(ss); break;
-        case 8: osc_settings_adjust(1); break;
+        case 0: ss->ch1.bw_limit = false; break;
+        case 1: ss->ch2.bw_limit = false; break;
+        case 2: osc_settings_adjust(1); break;
         default: break;
         }
     } else if (settings_depth == 2) {
@@ -819,34 +831,32 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
 
     /* -- Mode / Navigation ---------------------------------------- */
 
+    /* MENU tapped cycles the instruments: scope -> meter -> signal
+     * generator -> scope. In Settings it backs out of a sub-menu, then goes
+     * back to the mode Settings was opened from. MENU held (BTN_MENU_HOLD,
+     * 0.8 s, tap_hold.h) opens Settings from any mode, and in Settings goes
+     * back. Until 2026-12-29 Settings was the fourth stop of the tap cycle
+     * (#146: "I don't think it should be a place you go often"). */
     case BTN_MENU:
-        meter_autoselect_cancel();
         if (current_mode == MODE_SETTINGS && settings_depth > 0) {
+            meter_autoselect_cancel();
             settings_depth = 0;
             settings_sub_selected = 0;
+        } else if (current_mode == MODE_SETTINGS) {
+            input_enter_mode(settings_return);
         } else {
-            if (current_mode == MODE_OSCILLOSCOPE)
-                scope_menu_reset();         /* come back to the main bar */
-            scope_bars_hide();
-            current_mode = (device_mode_t)((current_mode + 1) % MODE_COUNT);
-            if (current_mode == MODE_SETTINGS) {
-                settings_selected = 0;
-                settings_depth = 0;
-            }
-            /* Tell the FPGA which mode we're entering.
-             * Each mode needs different FPGA commands and analog MUX config. */
-            if (current_mode == MODE_MULTIMETER) {
-                fpga_request_meter_mode(meter_submode);   /* background: no frozen buttons */
-            } else if (current_mode == MODE_SIGNAL_GEN) {
-                fpga_enter_siggen_mode();
-            } else if (current_mode == MODE_OSCILLOSCOPE) {
-                fpga_enter_scope_mode();
-            } else {
-                GPIOC->clr = (1U << 11);  /* PC11 LOW — meter disable */
-            }
+            input_enter_mode(current_mode == MODE_OSCILLOSCOPE ? MODE_MULTIMETER
+                           : current_mode == MODE_MULTIMETER  ? MODE_SIGNAL_GEN
+                           :                                    MODE_OSCILLOSCOPE);
         }
         /* Leaving a mode, or backing out of the settings menu, is a deliberate
          * boundary: commit now rather than waiting out the settle window. */
+        (void)settings_store_flush(settings_now_ms());
+        send_cmd(dq, cmd);
+        break;
+
+    case BTN_MENU_HOLD:
+        input_enter_mode(current_mode == MODE_SETTINGS ? settings_return : MODE_SETTINGS);
         (void)settings_store_flush(settings_now_ms());
         send_cmd(dq, cmd);
         break;
@@ -1464,7 +1474,7 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
 
     /* Any scope key keeps the softkey bar up; CH1/CH2 open a menu, which
      * brings it up (scope_layout.h). */
-    if (current_mode == MODE_OSCILLOSCOPE && button != BTN_MENU)
+    if (current_mode == MODE_OSCILLOSCOPE && button != BTN_MENU && button != BTN_MENU_HOLD)
         scope_bars_after_key(scope_menu_was, scope_menu_get() != SCOPE_MENU_MAIN, settings_now_ms());
 
     /* Settings persistence, once per button, after the handler has had its

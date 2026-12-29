@@ -4,7 +4,7 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const names = ['', 'ch1', 'ch2', 'move', 'select', 'trigger', 'prm', 'auto', 'save', 'menu', 'up', 'down', 'left', 'right', 'ok'];
+const names = ['', 'ch1', 'ch2', 'move', 'select', 'trigger', 'prm', 'auto', 'save', 'menu', 'up', 'down', 'left', 'right', 'ok', 'power', 'menu-hold'];
 const [js, out, ...keys] = process.argv.slice(2);
 const sim = await (await import(pathToFileURL(resolve(js)))).default();
 sim._sim_boot();

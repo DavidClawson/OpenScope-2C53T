@@ -209,7 +209,10 @@ class TestButtons(unittest.TestCase):
     def test_names_and_ids(self):
         self.assertEqual(proto.button_id("menu"), 9)
         self.assertEqual(proto.button_id("15"), 15)
-        for bad in ("FOO", "0", "16", 99):
+        # MENU held (#146): the firmware's BTN_MENU_HOLD, under both spellings
+        self.assertEqual(proto.button_id("MENU_HOLD"), 16)
+        self.assertEqual(proto.button_id("menu-hold"), 16)
+        for bad in ("FOO", "0", "17", 99):
             with self.assertRaises(ValueError):
                 proto.button_id(bad)
 

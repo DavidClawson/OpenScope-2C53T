@@ -79,12 +79,12 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         name="button id lower bound unchecked (id 0 queued)",
-        old="if (pkt->payload[0] < ESP_BTN_CH1 || pkt->payload[0] > ESP_BTN_POWER) {",
-        new="if (pkt->payload[0] > ESP_BTN_POWER) {",
+        old="if (pkt->payload[0] < ESP_BTN_CH1 || pkt->payload[0] > ESP_BTN_MENU_HOLD) {",
+        new="if (pkt->payload[0] > ESP_BTN_MENU_HOLD) {",
     ),
     Mutation(
         name="button id upper bound unchecked",
-        old="if (pkt->payload[0] < ESP_BTN_CH1 || pkt->payload[0] > ESP_BTN_POWER) {",
+        old="if (pkt->payload[0] < ESP_BTN_CH1 || pkt->payload[0] > ESP_BTN_MENU_HOLD) {",
         new="if (pkt->payload[0] < ESP_BTN_CH1) {",
     ),
     Mutation(

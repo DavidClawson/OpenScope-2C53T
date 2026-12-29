@@ -13,6 +13,7 @@
  */
 
 #include "button_scan.h"
+#include "tap_hold.h"
 
 /* ═══════════════════════════════════════════════════════════════════
  * Hardware-confirmed button bit → button_id_t mapping
@@ -49,6 +50,7 @@ static const button_id_t bit_to_button[15] = {
 #define REPEAT_INITIAL   250   /* 500ms after confirm before first repeat */
 #define REPEAT_INTERVAL   75   /* 150ms between repeats (~6.7/sec) */
 #define NUM_BUTTONS       15
+#define MENU_BIT          9    /* bit_to_button[9] == BTN_MENU */
 
 /* Buttons that auto-repeat when held (directional navigation) */
 static const uint16_t repeat_mask =
@@ -62,6 +64,7 @@ static volatile uint16_t s_raw_state = 0;
 static uint8_t s_debounce[NUM_BUTTONS] = {0};
 static uint16_t s_repeat[NUM_BUTTONS] = {0};
 static uint8_t s_started = 0;
+static tap_hold_t s_menu;      /* MENU: tap on release, hold at 0.8 s (#146) */
 
 /* ═══════════════════════════════════════════════════════════════════
  * GPIO helpers — reconfigure pins each scan phase
@@ -209,11 +212,22 @@ void TMR3_GLOBAL_IRQHandler(void) {
      * repeats fire every REPEAT_INTERVAL ticks (150ms, ~6.7/sec).
      *
      * POWER long-press is NOT handled here — the input task polls GPIO
-     * directly for the 3-2-1 countdown (see input_handler.c BTN_POWER). */
+     * directly for the 3-2-1 countdown (see input_handler.c BTN_POWER).
+     *
+     * MENU is the one key with two meanings: BTN_MENU on release after a
+     * tap, BTN_MENU_HOLD at 0.8 s while still down (tap_hold.h). */
     BaseType_t any_woken = pdFALSE;
 
     for (int i = 0; i < NUM_BUTTONS; i++) {
         uint16_t mask = (1 << i);
+        if (i == MENU_BIT) {
+            tap_hold_event_t e = tap_hold_step(&s_menu, (events & mask) != 0);
+            if (e != TAP_HOLD_NONE) {
+                button_id_t btn = (e == TAP_HOLD_HELD) ? BTN_MENU_HOLD : BTN_MENU;
+                xQueueSendFromISR(s_button_queue, &btn, &any_woken);
+            }
+            continue;
+        }
         if (events & mask) {
             if (s_debounce[i] < 0xFF) s_debounce[i]++;
             if (s_debounce[i] == DEBOUNCE_CONFIRM) {

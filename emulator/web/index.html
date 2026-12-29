@@ -150,9 +150,13 @@ const ARROWS = [
 const RIGHT = [
   { id:2, name:'ch2', label:'CH2', key:'2', cls:'ch2' },
   { id:8, name:'save', label:'SAVE', key:'s' },
-  { id:9, name:'menu', label:'MENU', key:'m' },
+  { id:9, name:'menu', label:'MENU', key:'m', hold:16 },
 ];
 const KEYS = [...SOFT, ...LEFT, ...ARROWS, ...RIGHT];
+// MENU held is BTN_MENU_HOLD (16), not a key of its own: a script writes it
+// 'menu-hold' (screens.json).
+const VIRTUAL = { 'menu-hold': 16 };
+const keyId = k => VIRTUAL[k] ?? KEYS.find(x => x.name === k).id;
 const $ = id => document.getElementById(id);
 const ctx = $('lcd').getContext('2d');
 const image = ctx.createImageData(320, 240);
@@ -180,7 +184,7 @@ async function start(keys = '', row = null) {
   s._sim_step(2500);
   path.forEach((k, i) => {
     if (k === 'power') s._sim_power_held(1);
-    s._sim_key(KEYS.find(x => x.name === k).id);
+    s._sim_key(keyId(k));
     s._sim_step(use && i === path.length - 1 ? use.after : 150);
   });
   if (path.length && !use) s._sim_step(1500);
@@ -211,6 +215,9 @@ function down(k) {
   k.el.classList.add('down');
   if (sim._sim_is_off()) { held.set(k, 0); restart(); return; }
   if (k.name === 'power') sim._sim_power_held(1);
+  // MENU, as button_scan.c does it (tap_hold.h): held 0.8 s it opens
+  // Settings at once; a shorter press acts when it is let go.
+  if (k.hold) { held.set(k, setTimeout(() => { sim._sim_key(k.hold); held.set(k, -1); }, 800)); return; }
   sim._sim_key(k.id);
   // Arrow repeat as button_scan.c does it: 500 ms, then every 150 ms.
   const again = () => { sim._sim_key(k.id); held.set(k, setTimeout(again, 150)); };
@@ -218,8 +225,10 @@ function down(k) {
 }
 function up(k) {
   if (!held.has(k)) return;
-  clearTimeout(held.get(k));
+  const t = held.get(k);
+  clearTimeout(t);
   held.delete(k);
+  if (k.hold && t > 0 && sim) sim._sim_key(k.id);   /* a tap: on release */
   k.el.classList.remove('down');
   if (k.name === 'power') sim._sim_power_held(0);
 }
@@ -230,6 +239,7 @@ function build(row, list) {
     b.innerHTML = k.icon ?? k.label;
     b.className = `${k.name === 'down' ? 'down-key' : k.name} ${k.cls ?? ''}`;
     if (k.icon) { b.setAttribute('aria-label', k.label); b.title = k.label; }
+    if (k.hold) b.title = 'MENU: tap for the next mode, hold for Settings';
     const h = document.createElement('kbd');
     h.textContent = k.hint ?? k.key.toUpperCase();
     b.append(h);

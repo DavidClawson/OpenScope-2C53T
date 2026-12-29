@@ -570,6 +570,15 @@ $(BUILD_DIR)/test_scope_measure: tests/test_scope_measure.c src/ui/scope_measure
 test-scope-measure: $(BUILD_DIR)/test_scope_measure
 	$<
 
+$(BUILD_DIR)/test_tap_hold: tests/test_tap_hold.c src/util/tap_hold.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/util $< -o $@
+
+# MENU's tap and hold (#146): every press length 0-3 s, a glitch mid-hold,
+# and a negative control (no release debounce splits a hold into two taps).
+.PHONY: test-tap-hold
+test-tap-hold: $(BUILD_DIR)/test_tap_hold
+	$<
+
 $(BUILD_DIR)/test_scope_cal: tests/test_scope_cal.c src/ui/scope_cal.c src/ui/scope_cal.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Isrc/ui $< src/ui/scope_cal.c -lm -o $@
 

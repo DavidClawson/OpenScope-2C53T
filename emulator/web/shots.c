@@ -14,7 +14,7 @@ void sim_power_held(int); int sim_is_off(void); const unsigned char *sim_frame(v
 int main(int argc, char **argv)
 {
     static const char *const names[] = { "", "ch1", "ch2", "move", "select", "trigger", "prm",
-        "auto", "save", "menu", "up", "down", "left", "right", "ok", "power" };
+        "auto", "save", "menu", "up", "down", "left", "right", "ok", "power", "menu-hold" };
     if (argc < 2) { fprintf(stderr, "usage: shots out.ppm [signal=N] [key|ms ...]\n"); return 2; }
     sim_boot();
     for (int a = 2; a < argc; a++)
@@ -24,7 +24,7 @@ int main(int argc, char **argv)
         if (!strncmp(argv[a], "signal=", 7)) continue;
         if (argv[a][0] >= '0' && argv[a][0] <= '9') { sim_step(atoi(argv[a])); continue; }
         int id = 0;
-        for (int i = 1; i <= BTN_POWER; i++) if (!strcmp(argv[a], names[i])) id = i;
+        for (int i = 1; i <= BTN_MENU_HOLD; i++) if (!strcmp(argv[a], names[i])) id = i;
         if (!id) { fprintf(stderr, "unknown key '%s'\n", argv[a]); return 2; }
         if (id == BTN_POWER) sim_power_held(1);
         if (!sim_key(id)) { fprintf(stderr, "key '%s' was not taken\n", argv[a]); return 1; }
