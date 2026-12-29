@@ -135,9 +135,49 @@ scope_cal_tier_t scope_cal_get_tier(uint8_t ch, uint8_t range_idx)
     return tier_by_range[range_idx];
 }
 
+float scope_cal_round_125(float v)
+{
+    if (!(v > 0.0f))
+        return 0.0f;
+    /* Largest 1-2-5 step at or below v, allowing v to fall short of a step by
+     * SCOPE_CAL_ROUND_SLACK: a range whose 32 counts are 0.99 V gets 1 V/div
+     * (the screen then shows 1 % more than the converter's span), not 500 mV
+     * at twice the zoom. */
+    /* Literal decades, not a running x10: that drifts (1 V came out as
+     * 0.99999994 and printed as "1000mV"). */
+    static const float steps[3] = { 1.0f, 2.0f, 5.0f };
+    static const float decades[] = { 1e-6f, 1e-5f, 1e-4f, 1e-3f, 1e-2f, 1e-1f, 1.0f,
+                                     10.0f, 100.0f, 1e3f, 1e4f, 1e5f };
+    float best = 0.0f;
+    for (unsigned k = 0; k < sizeof decades / sizeof decades[0]; k++) {
+        for (int i = 0; i < 3; i++) {
+            const float s = steps[i] * decades[k];
+            if (s * (1.0f - SCOPE_CAL_ROUND_SLACK) <= v)
+                best = s;
+        }
+    }
+    return best;
+}
+
+/* The round step at the BNC, before the probe factor (which is 1 or 10 and so
+ * keeps a step round). */
+static float round_vdiv_bnc(uint8_t ch, uint8_t range_idx)
+{
+    return scope_cal_round_125(scope_cal_mv_per_count(ch, range_idx) / 1000.0f *
+                               SCOPE_CAL_COUNTS_PER_DIV);
+}
+
 float scope_cal_volts_per_div(uint8_t ch, uint8_t range_idx)
 {
-    return scope_cal_volts_per_count(ch, range_idx) * SCOPE_CAL_COUNTS_PER_DIV;
+    return round_vdiv_bnc(ch, range_idx) * scope_cal_probe_factor(ch);
+}
+
+float scope_cal_counts_per_div(uint8_t ch, uint8_t range_idx)
+{
+    const float mv = scope_cal_mv_per_count(ch, range_idx);
+    if (mv <= 0.0f)
+        return 0.0f;
+    return round_vdiv_bnc(ch, range_idx) * 1000.0f / mv;
 }
 
 int scope_cal_true_scale_ok(uint8_t ch, uint8_t range_idx)
@@ -171,6 +211,9 @@ static void format_range_label(uint8_t ch, uint8_t range_idx, float v,
 
     if (v < 1.0f) {
         snprintf(out, n, "%s%umV", mark, (unsigned)(v * 1000.0f + 0.5f));
+    } else if (v - (float)(unsigned)(v + 0.5f) < 0.005f &&
+               v - (float)(unsigned)(v + 0.5f) > -0.005f) {
+        snprintf(out, n, "%s%uV", mark, (unsigned)(v + 0.5f));   /* a round step: "2V" */
     } else {
         const unsigned centivolts = (unsigned)(v * 100.0f + 0.5f);
         snprintf(out, n, "%s%u.%02uV", mark, centivolts / 100u, centivolts % 100u);
@@ -184,7 +227,5 @@ void scope_cal_range_label(uint8_t ch, uint8_t range_idx, char *out, uint32_t n)
 
 void scope_cal_range_label_bnc(uint8_t ch, uint8_t range_idx, char *out, uint32_t n)
 {
-    format_range_label(ch, range_idx,
-                       scope_cal_mv_per_count(ch, range_idx) / 1000.0f * SCOPE_CAL_COUNTS_PER_DIV,
-                       out, n);
+    format_range_label(ch, range_idx, round_vdiv_bnc(ch, range_idx), out, n);
 }

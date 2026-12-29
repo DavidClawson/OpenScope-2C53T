@@ -186,16 +186,58 @@ static void test_provisional_ranges_still_produce_a_number(void)
     }
 }
 
+/* A 1-2-5 value: mantissa 1, 2 or 5 times a power of ten. */
+static int is_125(float v)
+{
+    if (!(v > 0.0f)) return 0;
+    while (v >= 10.0f - 1e-4f) v /= 10.0f;
+    while (v < 1.0f - 1e-4f) v *= 10.0f;
+    return fabsf(v - 1.0f) < 1e-3f || fabsf(v - 2.0f) < 1e-3f || fabsf(v - 5.0f) < 1e-3f;
+}
+
+/* Since 2026-12-29 (#146) volts/div is a round step, and the drawn scale
+ * (counts per division) is derived from it: the two must multiply back to the
+ * step through the gain, or the grid and the label disagree. */
 static void test_volts_per_div_is_derived(void)
 {
+    const int unity = (SCOPE_CAL_SOURCE_SCALE == 1.0f);
     for (uint8_t ch = 1; ch <= 2; ch++) {
         for (uint8_t r = 0; r < SCOPE_CAL_RANGE_COUNT; r++) {
-            const float want = scope_cal_volts_per_count(ch, r) *
-                               SCOPE_CAL_COUNTS_PER_DIV;
-            CHECK(fabsf(scope_cal_volts_per_div(ch, r) - want) < 1e-6f,
-                  "ch%u r%u: volts/div must be gain * counts-per-div", ch, r);
+            const float vd  = scope_cal_volts_per_div(ch, r);
+            const float cpd = scope_cal_counts_per_div(ch, r);
+            const float native = scope_cal_volts_per_count(ch, r) * SCOPE_CAL_COUNTS_PER_DIV;
+            CHECK(is_125(vd), "ch%u r%u: %.4g V/div is not a 1-2-5 step", ch, r, (double)vd);
+            CHECK(fabsf(cpd * scope_cal_volts_per_count(ch, r) - vd) < vd * 1e-5f,
+                  "ch%u r%u: counts/div x gain must give the V/div", ch, r);
+            /* Never more than the converter can show, within the slack, and
+             * the step just below the range's own (not two steps down). */
+            CHECK(cpd <= SCOPE_CAL_COUNTS_PER_DIV / (1.0f - SCOPE_CAL_ROUND_SLACK) + 1e-3f,
+                  "ch%u r%u: %.2f counts/div is more than 256/8 allows", ch, r, (double)cpd);
+            CHECK(vd > native / 2.5f,
+                  "ch%u r%u: %.4g V/div skips a step below %.4g", ch, r, (double)vd, (double)native);
+            /* On the shipped table every range is 1.25-1.29x its step. */
+            CHECK(!unity || (native / vd > 1.2f && native / vd < 1.3f),
+                  "ch%u r%u: zoom %.3f outside 1.2-1.3", ch, r, (double)(native / vd));
         }
     }
+    CHECK(scope_cal_counts_per_div(1, SCOPE_CAL_RANGE_COUNT) == 0.0f,
+          "no calibration: counts/div 0");
+}
+
+static void test_round_125(void)
+{
+    static const struct { float in, out; } c[] = {
+        { 0.0129f, 0.01f }, { 0.0255f, 0.02f }, { 0.0636f, 0.05f }, { 1.268f, 1.0f },
+        { 12.29f, 10.0f }, { 2.0f, 2.0f }, { 0.99f, 1.0f },  /* within the 3 % slack */
+        { 0.96f, 0.5f },                                     /* outside it */
+        { 4.9f, 5.0f }, { 4.8f, 2.0f }, { 199.0f, 200.0f },
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++)
+        CHECK(fabsf(scope_cal_round_125(c[i].in) - c[i].out) < c[i].out * 1e-5f,
+              "round_125(%g) = %g, want %g", (double)c[i].in,
+              (double)scope_cal_round_125(c[i].in), (double)c[i].out);
+    CHECK(scope_cal_round_125(0.0f) == 0.0f && scope_cal_round_125(-1.0f) == 0.0f,
+          "round_125 of nothing is 0");
 }
 
 static void test_labels(void)
@@ -217,33 +259,39 @@ static void test_labels(void)
      * rows test's job, and only the format and marking are checked here. */
     const int unity = (SCOPE_CAL_SOURCE_SCALE == 1.0f);
 
-    /* 39.63 mV/count * 1.0 source scale * 32 counts/div = 1.268 V/div. */
-    CHECK(!unity || strcmp(buf, "1.27V") == 0,
-          "r6 label should be derived as 1.27V, got \"%s\"", buf);
+    /* 39.63 mV/count * 32 counts = 1.268 V, whose step is 1 V/div. */
+    CHECK(!unity || strcmp(buf, "1V") == 0,
+          "r6 label should be 1V, got \"%s\"", buf);
 
     /* Provisional -> same number, marked. */
     scope_cal_range_label(1, 9, buf, sizeof(buf));
     CHECK(buf[0] == '~', "r9 is PROVISIONAL and must be marked, got \"%s\"", buf);
 
-    /* Sub-volt divisions read in mV. 19.92 * 32 = 637.4 mV. */
+    /* Sub-volt divisions read in mV. 19.92 * 32 = 637.4 mV -> 500 mV. */
     scope_cal_range_label(1, 5, buf, sizeof(buf));
-    CHECK(!unity || strcmp(buf, "637mV") == 0,
-          "r5 label should be derived as 637mV, got \"%s\"", buf);
+    CHECK(!unity || strcmp(buf, "500mV") == 0,
+          "r5 label should be 500mV, got \"%s\"", buf);
 
-    /* The most sensitive range. 0.4028 * 32 = 12.9 mV. */
+    /* The most sensitive range. 0.4028 * 32 = 12.9 mV -> 10 mV. */
     scope_cal_range_label(1, 0, buf, sizeof(buf));
-    CHECK(!unity || strcmp(buf, "13mV") == 0,
-          "r0 label should be derived as 13mV, got \"%s\"", buf);
+    CHECK(!unity || strcmp(buf, "10mV") == 0,
+          "r0 label should be 10mV, got \"%s\"", buf);
+
+    /* The least sensitive, provisional: 384.2 * 32 = 12.3 V -> ~10 V. */
+    scope_cal_range_label(1, 9, buf, sizeof(buf));
+    CHECK(!unity || strcmp(buf, "~10V") == 0,
+          "r9 label should be ~10V, got \"%s\"", buf);
 
     /*
-     * And the point of the whole exercise: the derived label must NOT equal
-     * the nominal vdiv_table label it replaces. r5's nominal label was
-     * "200mV" and r6's was "500mV", both roughly 3x out.
+     * The withdrawn nominal vdiv_table labels were "200mV" for r5 and
+     * "500mV" for r6, roughly 3x out. The round steps happen to share their
+     * spelling one range over (r5 is now 500mV), so the check is that each
+     * range carries ITS step, not stock's.
      */
     scope_cal_range_label(1, 5, buf, sizeof(buf));
-    CHECK(strcmp(buf, "200mV") != 0, "r5 must not still read as the nominal 200mV");
+    CHECK(!unity || strcmp(buf, "200mV") != 0, "r5 must not read as the nominal 200mV");
     scope_cal_range_label(1, 6, buf, sizeof(buf));
-    CHECK(strcmp(buf, "500mV") != 0, "r6 must not still read as the nominal 500mV");
+    CHECK(!unity || strcmp(buf, "500mV") != 0, "r6 must not read as the nominal 500mV");
 
     /* A tiny buffer must truncate safely, not overrun. */
     char small[3];
@@ -331,6 +379,7 @@ int main(void)
     test_measured_tier_claims_hold();
     test_provisional_ranges_still_produce_a_number();
     test_volts_per_div_is_derived();
+    test_round_125();
     test_labels();
     test_probe_factor();
 

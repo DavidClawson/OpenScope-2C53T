@@ -97,6 +97,13 @@ extern "C" {
 #define SCOPE_CAL_RANGE_COUNT   10u
 
 /*
+ * The converter's 256 counts over the plot's eight divisions: what one
+ * division would be worth if a range were drawn edge to edge. Since
+ * 2026-12-29 the fixed-scale view draws each range at a round volts/div
+ * instead (scope_cal_counts_per_div(), about 25 counts), so this is no longer
+ * the drawn scale; it is the yardstick the round step is taken from. The
+ * history below is that of the old drawn scale.
+ *
  * Counts per screen division, fixed by the renderer, NOT by the hardware.
  *
  * scope_ui.c maps a sample to y as SCOPE_MID_Y - (sample-128)*SCOPE_H/256 and
@@ -185,12 +192,30 @@ scope_cal_tier_t scope_cal_get_tier(uint8_t ch, uint8_t range_idx);
 int scope_cal_true_scale_ok(uint8_t ch, uint8_t range_idx);
 
 /*
- * Volts per screen division, derived from the measured gain and the
- * renderer's counts-per-division. This is the number the status bar should
- * show, because it is the number the grid actually means. Returns 0.0f when
- * uncalibrated.
+ * Volts per screen division: a round 1-2-5 step (10 mV ... 10 V at 1x).
+ * Since 2026-12-29 (#146) it is NOT the gain times 32 counts: each range's
+ * 32 counts are 1.25-1.29x a round step (12.9 mV, 25.5, 63.6, 126, 250, 637,
+ * 1268, 2514, 6192, 12294 mV at the BNC), so the step is the largest 1-2-5
+ * value at or below that, and the renderer draws the range at
+ * scope_cal_counts_per_div() counts a division to make the grid mean it.
+ * This is the number the status bar shows, because it is the number the grid
+ * means on the fixed-scale view. Returns 0.0f when uncalibrated.
  */
 float scope_cal_volts_per_div(uint8_t ch, uint8_t range_idx);
+
+/*
+ * ADC counts in one screen division at scope_cal_volts_per_div(): the round
+ * step over the gain, e.g. 500 mV / 19.92 mV = 25.1 counts on range 5. Less
+ * than SCOPE_CAL_COUNTS_PER_DIV, so eight divisions show a little less than
+ * the converter's 256 counts (the rest is off the top and bottom, as on a
+ * bench scope). Probe-independent. 0.0f when uncalibrated.
+ */
+float scope_cal_counts_per_div(uint8_t ch, uint8_t range_idx);
+
+/* The largest 1-2-5 value (..., 0.1, 0.2, 0.5, 1, 2, 5, ...) at or below v,
+ * or within SCOPE_CAL_ROUND_SLACK below it. 0 for v <= 0. */
+#define SCOPE_CAL_ROUND_SLACK  0.03f
+float scope_cal_round_125(float v);
 
 /*
  * Status-bar label for a range, e.g. "1.37V", "699mV", "~8.9V" (provisional,

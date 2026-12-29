@@ -144,17 +144,20 @@ typedef struct {
     bool            running;        /* Acquisition running/stopped */
     cursor_state_t  cursor;         /* Cursor measurement state */
 
-    /* Vertical graticule mode. false (default) = AUTOFIT: each channel's trace
-     * is scaled from its own min/max to fill the band, so the grid is a
-     * position reference, not a volts reference. true = TRUE SCALE: the trace
-     * is drawn at a FIXED SCOPE_CAL_COUNTS_PER_DIV counts per division, so one
-     * grid division means exactly the volts/div the status bar prints — but
-     * only on ranges scope_cal calls usable; a NONE range always autofits.
+    /* Vertical graticule mode. true (the default since 2026-12-29, #146) =
+     * FIXED SCALE: each channel is drawn at scope_cal_counts_per_div() counts
+     * a division, so one grid division is exactly the round volts/div the
+     * badge prints (10 mV ... 10 V at 1x) -- on ranges scope_cal calls usable;
+     * a NONE range always autofits. false = AUTOFIT: each trace is scaled from
+     * its own min/max to fill the band, so the grid is a position reference,
+     * not a volts reference.
      *
-     * Off by default because true scale needs the baseline centred (DAC1/PA4
-     * for CH1, TMR13/PA6 for CH2, via `fpga scope center`); uncentred, a
-     * DC-offset trace sits off-screen, which is honest but surprising. Toggle
-     * on the bench with `fpga scope graticule true`. */
+     * Until 2026-12-29 autofit was the default, because fixed scale needs the
+     * baseline near ADC 128 (DAC1/PA4 for CH1, TMR13/PA6 for CH2, armed at
+     * boot; `fpga scope center` refines it) and an uncentred DC offset pushes
+     * the trace off the band, which is honest but surprising. Settings >
+     * Oscilloscope > Vertical, `fpga scope graticule true|auto`, or the remote
+     * GRATICULE key. Not saved: every boot starts on fixed scale. */
     bool            true_scale;
 
     /* Software display trigger. true (default) = each frame's render window is

@@ -172,17 +172,20 @@ static void draw_settings_osc(void)
     draw_page_title("Oscilloscope", th);
 
     /* Coupling, probe, trigger mode and edge left this page on 2026-12-29:
-     * the CH1/CH2 and Trigger softkeys have them (#146). Three rows fit,
+     * the CH1/CH2 and Trigger softkeys have them (#146). Four rows fit,
      * so the scroll is kept only for a longer list later. */
     int scroll = 0;
     if (settings_sub_selected >= MENU_VISIBLE)
         scroll = settings_sub_selected - MENU_VISIBLE + 1;
 
+    /* Fixed: a grid division is the round volts/div on the badge (#146). */
     draw_menu_item(0, scroll, settings_sub_selected,
-                   "CH1 20M Limit", "n/a", th);   /* no hardware path known (EXP-70) */
+                   "Vertical", scope_state_get()->true_scale ? "Fixed" : "Autofit", th);
     draw_menu_item(1, scroll, settings_sub_selected,
-                   "CH2 20M Limit", "n/a", th);   /* no hardware path known (EXP-70) */
+                   "CH1 20M Limit", "n/a", th);   /* no hardware path known (EXP-70) */
     draw_menu_item(2, scroll, settings_sub_selected,
+                   "CH2 20M Limit", "n/a", th);   /* no hardware path known (EXP-70) */
+    draw_menu_item(3, scroll, settings_sub_selected,
                    "Softkeys", scope_bars_mode_name(), th);
 }
 

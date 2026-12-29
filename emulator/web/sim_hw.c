@@ -59,7 +59,11 @@ static const channel_state_t *chan(int ch)
     return ch ? &ss->ch2 : &ss->ch1;
 }
 
-/* ADC code (0..255, 128 = 0 V) of channel ch at time t, before noise. */
+/* ADC code of channel ch at time t, before noise. 0 V is raw 156, so the
+ * record (raw - 28, record_code()) carries it at 128: where the boot offset
+ * arms (DAC1 2048, TMR13 2544) and `fpga scope center` put a centred baseline
+ * on the instrument, and where the fixed-scale view draws 0 V. Until
+ * 2026-12-29 0 V was raw 128 (record 100), which only autofit could hide. */
 static double adc(int ch, double t)
 {
     const src_t *s = &presets[preset][ch];
@@ -68,7 +72,7 @@ static double adc(int ch, double t)
     if (c->coupling != COUPLING_GND)
         v = volts(s, t) + (c->coupling == COUPLING_DC ? s->dc : 0);
     const float k = scope_cal_volts_per_count((uint8_t)(ch + 1), c->vdiv_idx);
-    return 128.0 + (k > 0 ? v / k : 0);
+    return 128.0 - (double)FPGA_ADC_OFFSET + (k > 0 ? v / k : 0);
 }
 
 /* ── scope capture ──────────────────────────────────────────────────── */

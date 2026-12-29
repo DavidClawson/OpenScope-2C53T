@@ -123,7 +123,10 @@ turns them off and gives the arrows back to V/div.
 
 V/div and timebase labels are derived from bench measurements (`scope_cal.h`,
 `scope_timebase.h`); a range or code with no measurement reads `--`, a
-provisional one carries `~`.
+provisional one carries `~`. Since 2026-12-29 the V/div is a round 1-2-5 step
+(each range's measured 32 counts, about 1.27x a step, rounded down to it) and
+the trace is drawn at that step, so the grid can be read in volts
+(Settings › Oscilloscope › Vertical).
 
 ### Mask pass/fail (time view)
 
@@ -309,12 +312,15 @@ saved (a new or erased unit) the release image (`guest-coldtrace`) starts in
 ### Oscilloscope Settings Sub-menu (depth 1)
 
 ```
-> CH1 20M Limit     [n/a]
+> Vertical          [Fixed / Autofit]
+  CH1 20M Limit     [n/a]
   CH2 20M Limit     [n/a]
   Softkeys          [Always / Auto-hide / Off]
 ```
 
 Press **OK** on any item to cycle its value. **MENU** to go back.
+
+**Vertical.** *Fixed* (the default) draws each channel at the volts/div on its badge, a round 1-2-5 step from 10 mV to 10 V (×10 with a 10X probe), so a division on the grid is that many volts. A large DC offset can push the trace off its band, as on any scope at a fixed volts/div. *Autofit* stretches each trace to fill its band, so the shape is always visible but the grid no longer means volts. The choice is not saved: every boot starts on Fixed.
 
 The 20M limit rows read `n/a`: no hardware path for the bandwidth limit is known (EXP-70). Coupling, probe, trigger mode and trigger edge were on this page until 2026-12-29 and now live only on the scope's softkeys, where they had always been: the **CH1** / **CH2** menu (Coupling, Probe) and the **Trigger** menu (Mode, Slope).
 

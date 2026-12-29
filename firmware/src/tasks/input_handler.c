@@ -115,13 +115,16 @@ static void osc_settings_adjust(int dir)
      * the CH1/CH2 and Trigger softkeys have them (#146). Here they had
      * also bypassed scope_cycle_trigger_mode(). */
     switch (settings_sub_selected) {
-    case 0: /* CH1 20M Limit -- no hardware path known; see the menu row */
+    case 0: /* Vertical: Fixed (grid == volts/div) / Autofit; two states, so dir is moot */
+        ss->true_scale = !ss->true_scale;
+        break;
+    case 1: /* CH1 20M Limit -- no hardware path known; see the menu row */
         ss->ch1.bw_limit = false;
         break;
-    case 1: /* CH2 20M Limit -- no hardware path known; see the menu row */
+    case 2: /* CH2 20M Limit -- no hardware path known; see the menu row */
         ss->ch2.bw_limit = false;
         break;
-    case 2: /* Softkeys: Always / Auto-hide / Off (scope_layout.h) */
+    case 3: /* Softkeys: Always / Auto-hide / Off (scope_layout.h) */
         scope_bars_mode_set((scope_bars_mode_t)((scope_bars_mode_get() + SCOPE_BARS_MODE_COUNT + dir)
                                                 % SCOPE_BARS_MODE_COUNT));
         break;
@@ -188,9 +191,10 @@ void input_handle_settings_ok(void)
         switch (settings_sub_selected) {
         /* 20M limit: refused. Its only consumer was an unobeyed USART bit,
          * so it was label-only in every build (EXP-70 audit). */
-        case 0: ss->ch1.bw_limit = false; break;
-        case 1: ss->ch2.bw_limit = false; break;
-        case 2: osc_settings_adjust(1); break;
+        case 0: osc_settings_adjust(1); break;     /* Vertical */
+        case 1: ss->ch1.bw_limit = false; break;
+        case 2: ss->ch2.bw_limit = false; break;
+        case 3: osc_settings_adjust(1); break;     /* Softkeys */
         default: break;
         }
     } else if (settings_depth == 2) {
