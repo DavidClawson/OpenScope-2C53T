@@ -16,6 +16,7 @@ recommended path is a **full RTL rebuild** through the proven open toolchain
 reusing the decoded mechanisms and dropping stock quirks (zero-config PLL,
 static BLKSEL, tie-0 compromises). Two hardware verifications (S0) gate the
 final clock plan: the ADC clock frequency and the oscillator's physical pin.
+**[2026-12-24: the ADC clock is measured, 125 MHz on both converters under stock, [#183](https://github.com/DavidClawson/OpenScope-2C53T/issues/183).]**
 
 Headroom, RESOLVED (M36): chipdb bel census (vendor-data-built, round-trip
 validated) = 288 logic tiles × (8 LUT + 6 DFF + 6 ALU) = **2304 LUT / 1728 FF
@@ -89,6 +90,8 @@ ADC clock). Resolution **[H H-PLL-OSC]**: dedicated hardwired input (geography:
 PLL db(0,0), FB pins db(2-3,0), osc db(4,0) — one column-0 clock strip) +
 power-on default dividers. **Consequence: the actual ADC clock frequency has
 never been measured — S0 must measure it before finalizing the clock plan.**
+**[Superseded: stock does configure its PLL (M40), and the clock is 125 MHz, measured
+2026-12-24.]**
 
 ### 2.4 Dataflow & control
 
@@ -269,8 +272,8 @@ patterns) + the tools in §7.
 
 ## 8. Risks
 
-- **R1** ADC clock frequency unknown → capture-rate plan may shift after S0.
-  Mitigation: S1/S2 are PLL-agnostic.
+- ~~**R1** ADC clock frequency unknown → capture-rate plan may shift after S0.
+  Mitigation: S1/S2 are PLL-agnostic.~~ **Closed 2026-12-24:** 125 MHz ([#183](https://github.com/DavidClawson/OpenScope-2C53T/issues/183)).
 - **R2** Open-toolchain GW1N-2 gaps (nextpnr PLL config? pinout completeness
   for IOL5?) — Mitigation: staged plan; vendor .dat package-data extraction.
 - **R3** MCU protocol coupling — readback format must match stock until MCU

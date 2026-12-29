@@ -1,5 +1,12 @@
 # 11 — Bench prediction sheet: the ADC-clock measurement (S0 item 2)
 
+> **RESULT, 2026-12-24: 125.00 MHz** at both converters (AD9288 pins 14 and 47), under stock
+> V1.2.0, at all seven time settings tried from 10 ns to 500 ms per division. Measured by
+> [@StarF666](https://github.com/StarF666) with an R&S HMO1002 on one unit
+> ([#183](https://github.com/DavidClawson/OpenScope-2C53T/issues/183), with the probe points). This is the first row
+> of the prediction table: the divider values are literal. Not measured: the duty cycle and
+> the phase between the two clocks. The rest of this page is as written before the measurement.
+
 > Written 2026-12-10 after M42 §4 + the DS100/UG286 doc pass. One Saleae
 > channel, one probe point, maximum information: this measurement settles
 > H-FREQ-SEM, arbitrates D1(a)-vs-(b) rate planning, and reconciles (or kills)

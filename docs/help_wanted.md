@@ -26,10 +26,6 @@ to report.
   from two units, the rest from one. Put a 100 Hz sine into the scope, and compare
   the scope's Vrms with the multimeter's AC volts at a few settings.
 - **A known current.** We have no check of the meter's current ranges under OpenScope.
-- **A logic analyzer.** We don't know what clock FNIRSI's design sends to the
-  converters. The candidates are 50, 62.5 and 125 MHz; read the
-  [prediction sheet](../reverse_engineering/fpga-bitstream/docs/11-bench-prediction-sheet.md)
-  before you probe.
 - **Board photos.** Two board revisions are known
   ([details](board_revisions.md)). If yours looks different, photos near the
   FPGA, the flash chip and the input stage are very useful.

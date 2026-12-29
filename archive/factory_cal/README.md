@@ -261,3 +261,14 @@ What `scripts/cal_page_decode.py` shows against the two V1.4 pages:
 | Word `0x038` (first table-A word) | **`0xE61F` (58911)**, where both V1.4 pages hold ~1600 (`0x0645`, `0x0659`). The CRC matches the device, so it is the stored value, not a transcription error. Its meaning on this revision is open. |
 | Tail `0x130–0x1FF` | differs in 207/208 bytes from the V1.4 pages, which are byte-identical to each other there: the tail is not per-unit calibration, and it is not shared across board revisions/factory firmware either |
 | Rest `0x200–0xFFF` | erased except 4 bytes from `0x800`, as on V1.4 |
+
+## `starf666_never_flashed_mcu_settings_page_0x08006000.bin` — 2026-12-24
+
+Contributed by @StarF666 in [issue #28](https://github.com/DavidClawson/OpenScope-2C53T/issues/28#issuecomment-8031076687). Board `2C53T-V1.4_20250507`, stock V1.2.0, never custom-flashed before `caldump` v0.6.0-rc3, which read the page over USB. CRC32 `EB17AD6F`, sha256 `b2849a42879ede31ef158c454b96173ee417a5c9fac36829abcd204720d57dbe`.
+
+| | Reading |
+|---|---|
+| Signature / sentinel | `0x55` / `3289`, both valid |
+| Calibration | same layout; 119 of the 120 table words are in the usual range |
+| Word `0x0B0` (CH1, bank 0, range 0, upper) | **`0x8CB8` (36024)**, too large for a 12-bit DAC. The page came this way from the factory or from stock: no custom firmware had run. `unlabelled_rev_saulvalenzuela23`'s bad word is in the same pair |
+| Tail `0x130–0x1FF` | **differs from unit #3's in 184 of 208 bytes.** Both are V1.4 and never flashed, so the tail unit #1 and unit #3 share is not common to all V1.4 units |
