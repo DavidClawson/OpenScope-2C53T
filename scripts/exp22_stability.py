@@ -409,13 +409,15 @@ def centre_ch1_host(sc, target=114.0, tol=4.0, dac=2400, slope=0.125, iters=8):
 def trigger_scenarios():
     """Each entry: what to drive, which mode/level/timebase, and what a
     correct acquisition loop does. `expect`: advance | hold | single |
-    advance-negctl (AUTO fallback: advances, and no record has a trigger)."""
+    advance-negctl (AUTO fallback: advances, and no record has a trigger).
+    `fresh`: after the settle, wait for this many new commits before the
+    first grab, so no record from before a setting change is judged."""
     base = dict(wave="sine", f=201.2, amp=2.0, off=0.0, tb=0x10, mode="normal",
                 level=0, expect="advance", n=5, gap=0.4, settle=1.5,
                 body=False, negctl=False, auto_window=0.0,
                 edge="rising", edgefilter=True, check_edge=None,
                 unrotate=True, check_order=None, check_breaks=None,
-                hpos=160, check_hpos=None, alt_f=None)
+                hpos=160, check_hpos=None, alt_f=None, fresh=0)
     def s(name, **kw):
         d = dict(base, name=name); d.update(kw); return d
     return [
@@ -439,9 +441,9 @@ def trigger_scenarios():
         # committed record's edge is readable by the host from the slope
         # around the un-rotated trigger index.
         s("EDGE rising",  wave="triangle", f=2.0, amp=2.0, off=0.0, tb=0x12,
-          n=8, gap=1.0, settle=3.0, check_edge="rising", check_order="ordered"),
+          n=8, gap=1.0, settle=3.0, fresh=2, check_edge="rising", check_order="ordered"),
         s("EDGE falling", wave="triangle", f=2.0, amp=2.0, off=0.0, tb=0x12,
-          n=8, gap=1.0, settle=3.0, edge="falling", check_edge="falling"),
+          n=8, gap=1.0, settle=3.0, fresh=2, edge="falling", check_edge="falling"),
         # n=24, not 12: the capture cycle (~612 ms at 0x12) drifts slowly
         # against the 500 ms triangle, so with the filter off the edge that
         # fires comes in RUNS of 6-11 records (2026-10-06: rrrrrrffffff,
@@ -452,7 +454,7 @@ def trigger_scenarios():
         # a cycle model has stock's locking near 2.7 instead. So this control,
         # and only this one, may show its mix at either drive.
         s("NEGCTL edge filter off", wave="triangle", f=2.0, amp=2.0, off=0.0, tb=0x12,
-          n=24, gap=1.0, settle=3.0, edgefilter=False, check_edge="mixed", alt_f=2.7),
+          n=24, gap=1.0, settle=3.0, fresh=2, edgefilter=False, check_edge="mixed", alt_f=2.7),
         # Un-rotation (dev plan 2.3): strobed records in time order, seam at
         # index 0, trigger at 512. Negative control: raw records keep the seam
         # wherever the FPGA's pointer stopped.
@@ -518,6 +520,13 @@ def apply_trigger_scenario(sc, sg, scen, state):
         sc.trigger_mode(scen["mode"])
         state["mode"] = scen["mode"]
     time.sleep(scen["settle"])
+    if scen["fresh"]:
+        # A fixed settle is not enough after an edge switch: on 2026-12-21
+        # EDGE falling's first grab (gen 2092) was still the last record
+        # committed under Rising, 3 s after the switch. The filter acts at
+        # commit time, so any commit after this point was judged under the
+        # new setting.
+        fresh_frame(sc, commits=scen["fresh"], timeout=12.0)
 
 
 def run_trigger_scenario(sc, scen):
