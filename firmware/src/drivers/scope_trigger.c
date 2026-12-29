@@ -4,6 +4,8 @@
  */
 
 #include "scope_trigger.h"
+#include "scope_zero.h"
+#include <stdbool.h>
 #include "at32f403a_407.h"
 
 /* DAC peripheral registers (AT32F403A, base 0x40007400 — STM32F1-compatible).
@@ -75,9 +77,17 @@ void scope_trigger_dac_init(void)
     inited = 1;
 }
 
+/* The unit's factory calibration page (scope_zero.h). */
+#define FACTORY_CAL_PAGE ((const uint8_t *)0x08006000u)
+
 uint16_t scope_trigger_dac_compute(int range, int level)
 {
     if (range < 0 || range >= SCOPE_TRIG_RANGES) range = 0;
+    /* The unit's own pair when its page holds one (2026-12-29); the
+     * placeholder below only when it does not. */
+    uint16_t pc;
+    if (scope_zero_level_code(FACTORY_CAL_PAGE, 0, (uint8_t)range, level, &pc))
+        return pc;
     if (level < -100) level = -100;
     if (level >  100) level =  100;
 
@@ -176,8 +186,38 @@ void scope_trigger_ch2_raw(uint16_t code)
 
 void scope_trigger_ch2_set(int range, int level)
 {
-    /* Same cal formula as CH1 (ripcord contract 38). */
-    scope_trigger_ch2_raw(scope_trigger_dac_compute(range, level));
+    /* Same cal formula as CH1 (ripcord contract 38), on CH2's half of the
+     * page; the placeholder only without one. */
+    uint16_t pc;
+    if (range >= 0 && range < SCOPE_TRIG_RANGES &&
+        scope_zero_level_code(FACTORY_CAL_PAGE, 1, (uint8_t)range, level, &pc))
+        scope_trigger_ch2_raw(pc);
+    else
+        scope_trigger_ch2_raw(scope_trigger_dac_compute(range, level));
+}
+
+/* 0 V on the centre line for this channel and range (scope_zero.h): the
+ * unit's factory page at level +28, or the fixed boot arm (DAC1 2048, TMR13
+ * 2544) when the page holds no plausible pair. */
+static uint8_t zero_from_page[2];
+
+uint16_t scope_zero_arm(uint8_t ch, uint8_t range)
+{
+    uint16_t code;
+    const bool ok = scope_zero_code(FACTORY_CAL_PAGE, ch ? 1u : 0u, range, &code);
+    if (!ok)
+        code = ch ? SCOPE_ZERO_FALLBACK_CH2 : SCOPE_ZERO_FALLBACK_CH1;
+    zero_from_page[ch ? 1 : 0] = ok ? 1u : 0u;
+    if (ch)
+        scope_trigger_ch2_raw(code);
+    else
+        scope_trigger_dac_raw(code);
+    return code;
+}
+
+bool scope_zero_from_page(uint8_t ch)
+{
+    return zero_from_page[ch ? 1 : 0] != 0u;
 }
 
 uint16_t scope_trigger_ch2_last(void)

@@ -49,6 +49,7 @@ C_SOURCES += src/ui/bode_ui.c
 C_SOURCES += src/ui/fuse_ui.c
 C_SOURCES += src/ui/scope_state.c
 C_SOURCES += src/dsp/trig_pos.c
+C_SOURCES += src/dsp/scope_zero.c
 C_SOURCES += src/dsp/trig_level.c
 C_SOURCES += src/ui/scope_measure.c
 C_SOURCES += src/ui/scope_cal.c
@@ -916,6 +917,13 @@ test-persistence: $(BUILD_DIR)/test_persistence
 # Trigger position: key steps, reg 0x0B, time kept across timebases, labels.
 $(BUILD_DIR)/test_trig_pos: tests/test_trig_pos.c src/dsp/trig_pos.c src/dsp/trig_pos.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/trig_pos.c -o $@
+
+$(BUILD_DIR)/test_scope_zero: tests/test_scope_zero.c src/dsp/scope_zero.c src/dsp/scope_zero.h | $(BUILD_DIR)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp $< src/dsp/scope_zero.c -o $@
+
+.PHONY: test-scope-zero
+test-scope-zero: $(BUILD_DIR)/test_scope_zero
+	$<
 
 .PHONY: test-trig-pos
 test-trig-pos: $(BUILD_DIR)/test_trig_pos

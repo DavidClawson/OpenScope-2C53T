@@ -1744,6 +1744,9 @@ static void fpga_set_ch1_frontend_range(uint8_t range_idx)
     if (b & 0x02) GPIOE->scr = (1U << 4);  else GPIOE->clr = (1U << 4);  /* PE4  */
     if (b & 0x04) GPIOE->scr = (1U << 5);  else GPIOE->clr = (1U << 5);  /* PE5  */
     if (b & 0x08) GPIOE->scr = (1U << 6);  else GPIOE->clr = (1U << 6);  /* PE6  */
+    /* The offset that puts 0 V on the centre line moves with the range
+     * (scope_zero.h; it was a fixed 2048, 3 div low on unit #1). */
+    scope_zero_arm(0, range_idx);
 }
 
 static void fpga_set_ch2_frontend_range(uint8_t range_idx)
@@ -1759,6 +1762,9 @@ static void fpga_set_ch2_frontend_range(uint8_t range_idx)
 #endif
     if (b & 0x04) GPIOB->scr = (1U << 10); else GPIOB->clr = (1U << 10); /* PB10 */
     if (b & 0x08) GPIOA->scr = (1U << 10); else GPIOA->clr = (1U << 10); /* PA10 */
+#if FPGA_CH2_TRIGGER
+    scope_zero_arm(1, range_idx);    /* as CH1; TMR13 owns PA6 only in this build */
+#endif
 }
 
 /* Shared analog enables asserted in scope mode. PA6 is the CH2 offset
@@ -4753,7 +4759,8 @@ static void fpga_warmtest_acq_task(void *pv)
              * capture. Rare by construction, so it does not fight the UI
              * vertical-position control the way a per-poll re-arm would. */
             if (++fpga.spi3_timeout_count >= 32) {
-                scope_trigger_dac_raw(2048);
+                scope_zero_arm(0, scope_state_get()->ch1.vdiv_idx < VDIV_COUNT
+                                  ? scope_state_get()->ch1.vdiv_idx : (uint8_t)(VDIV_COUNT - 1));
                 fpga.spi3_timeout_count = 0;
             }
         }

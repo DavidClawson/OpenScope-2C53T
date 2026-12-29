@@ -27,6 +27,7 @@
 #define SCOPE_TRIGGER_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 /* Configure DAC1 (PA4) for single-value software-triggered output. Idempotent. */
 void scope_trigger_dac_init(void);
@@ -60,5 +61,14 @@ void scope_trigger_ch2_init(void);
 void scope_trigger_ch2_raw(uint16_t code);   /* write TMR13_C1DT (0..4095 duty) */
 void scope_trigger_ch2_set(int range, int level);
 uint16_t scope_trigger_ch2_last(void);
+
+/* The vertical zero (src/dsp/scope_zero.h): arm CH1's DAC1 (ch 0) or CH2's
+ * TMR13 (ch 1) so 0 V sits on the centre line of `range`, from the factory
+ * page, else the fixed boot values below. Returns the code written. */
+#define SCOPE_ZERO_FALLBACK_CH1  2048u
+#define SCOPE_ZERO_FALLBACK_CH2  2544u
+uint16_t scope_zero_arm(uint8_t ch, uint8_t range);
+/* Whether the last scope_zero_arm() on ch came from the page. */
+bool scope_zero_from_page(uint8_t ch);
 
 #endif /* SCOPE_TRIGGER_H */

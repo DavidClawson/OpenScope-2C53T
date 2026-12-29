@@ -42,6 +42,7 @@
 #define DEBUG_SHELL_RTT_ONLY 0
 #endif
 #include "scope_trigger.h"
+#include "scope_zero.h"
 #include "fpga.h"
 #include "acq_gate.h"
 #include "lcd.h"
@@ -2959,6 +2960,28 @@ static void cmd_fpga_scope_source(const char *args)
  * the pin's GPIO mode. Change it with the buttons (`btn ch1` / `btn ch2`):
  * that is the path under test, and a second writer here would be a second
  * place for the label and the relay to disagree. */
+/* `fpga scope zero [arm]` -- the vertical zero per channel (scope_zero.h):
+ * the range in force, the offset code the hardware holds, and the code the
+ * factory page gives for 0 V on the centre line. `arm` writes the page's
+ * codes (what every range change does). */
+static void cmd_fpga_scope_zero(const char *args)
+{
+    while (*args == ' ') args++;
+    const scope_state_t *ss = scope_state_get();
+    const bool arm = strncmp(args, "arm", 3) == 0;
+    for (uint8_t ch = 0; ch < 2; ch++) {
+        const uint8_t r = ch ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx;
+        if (arm) scope_zero_arm(ch, r);
+        uint16_t want = 0;
+        const bool page = scope_zero_code((const uint8_t *)0x08006000u, ch, r, &want);
+        usb_debug_printf("CH%u range %u: %s %u in force; factory page: %s%u\r\n",
+                         (unsigned)(ch + 1), (unsigned)r, ch ? "TMR13" : "DAC1",
+                         (unsigned)(ch ? scope_trigger_ch2_last() : scope_trigger_dac_last()),
+                         page ? "" : "no plausible pair, fallback ",
+                         (unsigned)(page ? want : (ch ? SCOPE_ZERO_FALLBACK_CH2 : SCOPE_ZERO_FALLBACK_CH1)));
+    }
+}
+
 static void cmd_fpga_scope_coupling(const char *args)
 {
     (void)args;
@@ -8647,6 +8670,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga postedge [ms]              Poll start after a handover, ms (EXP-54; derived fill + 100)\r\n"),
     CMD_A("fpga scope hpos", cmd_fpga_scope_hpos, 0,
           "fpga scope hpos [column]        Screen column of the trigger point (default 160)\r\n"),
+    CMD_A("fpga scope zero", cmd_fpga_scope_zero, 0,
+          "fpga scope zero [arm]           0 V offset code per channel vs the factory page\r\n"),
     CMD_A("fpga scope coupling", cmd_fpga_scope_coupling, 0,
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
     CMD_A("fpga scope source", cmd_fpga_scope_source, 0,
