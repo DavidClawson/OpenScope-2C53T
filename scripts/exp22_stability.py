@@ -1072,6 +1072,18 @@ def main():
         sc.cmd("fpga unrotate on")
         sc.cmd("fpga edgefilter on")
         sc.cmd("fpga scope edge rising")
+        # The trigger source is a saved setting and nothing above sets it: a
+        # unit left on CH2 (2026-12-29, after X-Y work) failed every NORMAL
+        # scenario with zero strobes while the drive is on CH1 only.
+        sc.cmd("fpga scope source 1")
+        # Coupling is saved too, and has no shell setter. On AC (corner
+        # ~9 Hz) the 2 Hz triangle of the EDGE scenarios never reaches the
+        # level: four FAILs that are the setup's, not the trigger's
+        # (2026-12-29). Refuse rather than report them.
+        cpl = sc.cmd("fpga scope coupling")
+        if not re.search(r"CH1 label DC", cpl):
+            sys.exit("CH1 is not DC coupled (CH1 menu > Coupling); the EDGE "
+                     "scenarios need DC. Set it and rerun.\n" + cpl)
         sc.cmd("fpga scope hpos 125")
         sc.trigger_mode("auto")
         sc.trigger_level(0)
