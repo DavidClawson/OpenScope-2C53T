@@ -67,6 +67,7 @@ C_SOURCES += src/drivers/buzzer_pwm.c
 C_SOURCES += src/drivers/dfu_boot.c
 C_SOURCES += src/drivers/battery.c
 C_SOURCES += src/drivers/fpga.c
+C_SOURCES += src/drivers/fpga_payload.c
 C_SOURCES += src/drivers/fpga_meter_plan.c
 C_SOURCES += src/drivers/fpga_scanner.c
 C_SOURCES += src/drivers/dac_output.c
