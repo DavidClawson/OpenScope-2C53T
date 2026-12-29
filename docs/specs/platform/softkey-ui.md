@@ -149,6 +149,7 @@ round. Moved items keep their row, with the date and the reason.
 | A MENU tap cycles the three instruments; holding MENU (0.8 s) opens Settings, and MENU in Settings goes back to the instrument it was opened from | #146: Settings "should [not] be a place you go often". The cost of two meanings on one key: a tap acts when the key is let go, not when it goes down (`src/util/tap_hold.h`, `make test-tap-hold`) | 2026-12-29 |
 | A setting that is on a softkey has no second home in Settings | #146. Oscilloscope Settings lost CH1/CH2 Coupling and Probe and Trigger Mode and Edge; it keeps the two 20M Limit rows and Softkeys | 2026-12-29 |
 | Volts/div in 1-2-5 steps, and the grid drawn at that scale by default (Settings › Oscilloscope › Vertical: Fixed / Autofit) | #146: odd steps (637 mV, 1.27 V) cannot be read off a grid. Each range's 32 counts are 1.25-1.29x a round step, so the step is that rounded down and the trace is drawn 1.27x taller; time/div follows in a second change | 2026-12-29 |
+| Time/div in 1-2-5 steps (200 ns ... 50 ms) | #146: each rate's 32 samples were 1.28x a round step, so a division now holds 25 samples and the screen shows 250 (it showed 320); the trigger position and the mask count samples, the columns only paint | 2026-12-29 |
 
 **Open** (asked in the current round)
 

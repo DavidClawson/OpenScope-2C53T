@@ -65,13 +65,13 @@ extern "C" {
 #endif
 
 /*
- * One screen column is one sample. This is a property of the RENDERER —
- * draw_channel_autofit()/draw_channel_fixed() plot buf[x] at column x — not
+ * 25 samples a 32 px division since 2026-12-29 (scope_hview.h; one sample
+ * per column before). This is a property of the RENDERER — not
  * of the capture. scope_ui.c carries a compile-time assertion tying the two
  * together, so changing the plot without changing this is a build error
  * rather than a silently wrong dt.
  */
-#define SCOPE_CURSOR_SAMPLES_PER_PIXEL   1.0f
+#define SCOPE_CURSOR_SAMPLES_PER_PIXEL   (25.0f / 32.0f)   /* scope_hview.h, since 2026-12-29 */
 
 /* What a reading is expressed in. */
 typedef enum {

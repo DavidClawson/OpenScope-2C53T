@@ -72,7 +72,7 @@ def main():
 
     try:
         print(sc.cmd("version").strip())
-        sc.cmd("mode scope"); sc.cmd("fpga scope edge rising"); sc.cmd("fpga scope hpos 160")
+        sc.cmd("mode scope"); sc.cmd("fpga scope edge rising"); sc.cmd("fpga scope hpos 125")
         sc.trigger_mode("auto"); sc.trigger_level(0); sc.vdiv(1, 5); sc.timebase(0x10)
         j.waveform("sine", 1); j.offset(0, 1); j.duty(50, 1)
         for m in ("peak", "average", "normal", "average"):
@@ -144,12 +144,12 @@ def main():
         sc.cmd("fpga scope hpos -1120"); fr = fresh_frame(sc, commits=3, timeout=10.0)
         phase = phase_err(fit(fr["ch1"], f, 12500.0, fr["off"] + fr["tx"])[2], ref, f, 12500.0)
         rec("... with the trigger off the screen", fr["tx"] == -1120 and abs(phase) < 4, "off by %+.1f samples" % phase)
-        sc.cmd("fpga scope hpos 160"); acquire("normal")
+        sc.cmd("fpga scope hpos 125"); acquire("normal")
         sc.trigger_mode("auto"); sc.trigger_level(0)
         fresh_frame(sc, commits=3); d = parse(sc.cmd("fpga scope measure 1"))
         rec("back to normal", d is not None and d["avg"] == 0)
     finally:
-        sc.cmd("fpga scope acquire normal"); sc.cmd("fpga scope hpos 160"); sc.cmd("fpga scope edge rising")
+        sc.cmd("fpga scope acquire normal"); sc.cmd("fpga scope hpos 125"); sc.cmd("fpga scope edge rising")
         sc.vdiv(1, 5); sc.timebase(0x10); sc.trigger_level(0); sc.trigger_mode("auto"); j.output(False, False)
     print("%d/%d" % (sum(res), len(res)))
     return 0 if all(res) else 1

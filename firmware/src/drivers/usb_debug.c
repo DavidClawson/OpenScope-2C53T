@@ -2876,7 +2876,7 @@ static void cmd_fpga_scope_hpos(const char *args)
         }
         scope_trig_x_set(tx);
     }
-    usb_debug_printf("trigger position: asked column %d; last window landed at %d (anchor %s)\r\n",
+    usb_debug_printf("trigger position: asked sample %d of the 250 on screen (125 = centre); last window landed at %d (anchor %s)\r\n",
                      (int)scope_trig_x(), (int)scope_ui_trig_x_actual(),
                      scope_ui_trig_anchor() == 2 ? "hardware" : scope_ui_trig_anchor() == 1 ? "soft" : "none");
     char lb[24];

@@ -2,10 +2,12 @@
  * Trigger position (M68, 2026-12-18): where the trigger sits relative to the
  * screen, and what our own FPGA design has to record for that.
  *
- * `tx` is the screen column of the trigger, 0..319 on the glass, one sample
- * per column. Outside that the trigger is off the screen: tx < 0 looks at what
- * came after it (a delay), tx > 319 at what came before. The distance people
- * think in is d = 160 - tx: the middle of the screen is d samples after the
+ * `tx` is where the trigger is in the drawn window, in SAMPLES from its left
+ * edge: 0..249 on the glass (TRIG_POS_WINDOW, 25 samples a 32 px division
+ * since 2026-12-29; it was 0..319, one sample per column). Outside that the
+ * trigger is off the screen: tx < 0 looks at what came after it (a delay),
+ * tx > 249 at what came before. The distance people think in is
+ * d = TRIG_POS_CENTRE - tx: the middle of the screen is d samples after the
  * trigger.
  *
  * The FPGA takes N (reg 0x0B), the samples from the trigger to the end of the
@@ -19,12 +21,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TRIG_POS_CENTRE   160
-#define TRIG_POS_X_MIN    8         /* on the screen, with the marker whole */
-#define TRIG_POS_X_MAX    312
-#define TRIG_POS_D_AFTER  57344     /* furthest look past the trigger, samples */
-#define TRIG_POS_D_BEFORE 848       /* furthest look before it */
+#define TRIG_POS_WINDOW   250       /* samples on the glass (scope_hview.h, asserted there) */
+#define TRIG_POS_CENTRE   (TRIG_POS_WINDOW / 2)
+#define TRIG_POS_X_MIN    6         /* on the screen, with the marker whole (8 px) */
+#define TRIG_POS_X_MAX    (TRIG_POS_WINDOW - 6)
 #define TRIG_POS_N_STOCK  512u
+#define TRIG_POS_D_AFTER  57344     /* furthest look past the trigger: reg 0x0B max 57856 - 512 */
+/* Furthest look before it: the trigger at index 1024 - 16 (N's floor) with
+ * the window starting at 0. */
+#define TRIG_POS_D_BEFORE (1024 - 16 - TRIG_POS_CENTRE)
 
 /* wide = this build's FPGA can record off-screen triggers. */
 int32_t trig_pos_clamp(int32_t tx, bool wide);

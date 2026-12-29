@@ -91,7 +91,7 @@ def main():
     print(sc.cmd("version").strip())
     found, saved, void = {}, {}, False
     try:
-        for c in ("mode scope", "fpga scope edge rising", "fpga scope hpos 160", "fpga scope acquire normal"):
+        for c in ("mode scope", "fpga scope edge rising", "fpga scope hpos 125", "fpga scope acquire normal"):
             sc.cmd(c)
         sc.trigger_mode("auto"); sc.trigger_level(0)
         for ch in (1, 2):

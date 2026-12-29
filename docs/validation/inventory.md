@@ -67,7 +67,7 @@ and a flashing `LOW` below 3.3 V.
 | CH1 / CH2 | Makes that channel active and toggles **DC ↔ AC**. The relay is read back; a popup shows "CH1 AC" or "CH1 AC NOT SET". No GND. | MEASURED (EXP-70) |
 | SELECT | Probe 1X ↔ 10X on the active channel; every volts readout ×10 | MEASURED (EXP-70) |
 | UP / DOWN | Active channel's range 0..9 (popup "CH1 643mV/div") | LIVE. Ranges 5-7 measured; 4, 8, 9 marked `~`; 0-3 `--` |
-| LEFT / RIGHT | Timebase code 0..20 (popup "H=2.56ms/div") | LIVE. Codes 14-20 measured, 13 `~`, 0-12 `--` |
+| LEFT / RIGHT | Timebase code 0..20 (popup "H=2ms/div"; "H=2.56ms/div" before 2026-12-29) | LIVE. Codes 14-20 measured, 13 `~`, 0-12 `--` |
 | MOVE | Focus cycle: V/div+time → trigger level → position → mask tolerance (if a mask exists) | LIVE |
 | …trigger-level stage, UP/DOWN | Level ±5 steps; popup "Trig +5 code 134"; dotted line moves | MEASURED (EXP-55/56) |
 | …position stage, LEFT/RIGHT | Trigger x position ±16 px (8..312); ▼ marker | LIVE |

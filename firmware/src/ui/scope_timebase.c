@@ -314,26 +314,29 @@ void scope_timebase_label(uint8_t code, char *out, uint32_t n)
         (scope_timebase_get_tier(code) == SCOPE_TB_PROVISIONAL) ? "~" : "";
 
     /* Integer formatting throughout: the shell and the LCD both build against
-     * nano.specs, which has no float printf. */
-    /* Sub-microsecond and low-microsecond steps exist since EXP-74 (0x04 is
-     * 256 ns/div), so the microsecond range keeps significant digits. */
-    if (s < 1e-6f) {
-        snprintf(out, n, "%s%uns", mark, (unsigned)(s * 1e9f + 0.5f));
-    } else if (s < 1e-5f) {
-        const unsigned c = (unsigned)(s * 1e8f + 0.5f);
-        snprintf(out, n, "%s%u.%02uus", mark, c / 100u, c % 100u);
-    } else if (s < 1e-4f) {
-        const unsigned d = (unsigned)(s * 1e7f + 0.5f);
-        snprintf(out, n, "%s%u.%uus", mark, d / 10u, d % 10u);
-    } else if (s < 1e-3f) {
-        snprintf(out, n, "%s%uus", mark, (unsigned)(s * 1e6f + 0.5f));
-    } else if (s < 1.0f) {
-        const unsigned hundredths_ms = (unsigned)(s * 1e5f + 0.5f);
-        snprintf(out, n, "%s%u.%02ums", mark,
-                 hundredths_ms / 100u, hundredths_ms % 100u);
-    } else {
-        const unsigned hundredths_s = (unsigned)(s * 100.0f + 0.5f);
-        snprintf(out, n, "%s%u.%02us", mark,
-                 hundredths_s / 100u, hundredths_s % 100u);
+     * nano.specs, which has no float printf. Three significant digits, the
+     * unit chosen AFTER rounding (0x0F's 1 ms is a hair under 1e-3 in float,
+     * and once printed "1000us"), and trailing zeros dropped: since
+     * 2026-12-29 every stock-design code is a round 1-2-5 step, and "2ms"
+     * reads as one where "2.00ms" reads as a measurement to three places. */
+    static const struct { float scale; const char *unit; } U[] = {
+        { 1e9f, "ns" }, { 1e6f, "us" }, { 1e3f, "ms" }, { 1.0f, "s" },
+    };
+    unsigned u = (s < 1e-6f) ? 0u : (s < 1e-3f) ? 1u : (s < 1.0f) ? 2u : 3u;
+    unsigned c;                                 /* hundredths of the unit */
+    for (;;) {
+        const float x = s * U[u].scale;
+        if (x >= 100.0f)     c = (unsigned)(x + 0.5f) * 100u;
+        else if (x >= 10.0f) c = (unsigned)(x * 10.0f + 0.5f) * 10u;
+        else                 c = (unsigned)(x * 100.0f + 0.5f);
+        if (c < 100000u || u == 3u)
+            break;
+        u++;                                    /* rounded up to 1000: next unit */
     }
+    if (c % 100u == 0u)
+        snprintf(out, n, "%s%u%s", mark, c / 100u, U[u].unit);
+    else if (c % 10u == 0u)
+        snprintf(out, n, "%s%u.%u%s", mark, c / 100u, (c % 100u) / 10u, U[u].unit);
+    else
+        snprintf(out, n, "%s%u.%02u%s", mark, c / 100u, c % 100u, U[u].unit);
 }

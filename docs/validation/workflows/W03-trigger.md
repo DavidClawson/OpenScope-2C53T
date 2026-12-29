@@ -10,7 +10,7 @@
 
 | Step | Do | Correct result | Result | Note |
 |---|---|---|---|---|
-| 1 | 200 Hz sine, 2 Vpp on CH1, `643mV`, `H:1.28ms`; **Trigger >** (TRIGGER) | The trigger menu: Mode · Slope (`CH1 ^`) · Level (lit) · < Back; a dense dotted level line on CH1 | | |
+| 1 | 200 Hz sine, 2 Vpp on CH1, `500mV`, `H:1ms` (`643mV`, `H:1.28ms` on images before 2026-12-29); **Trigger >** (TRIGGER) | The trigger menu: Mode · Slope (`CH1 ^`) · Level (lit) · < Back; a dense dotted level line on CH1 | | |
 | 2 | UP ×4, then DOWN ×8 | The line moves, the trigger point (▼) follows the crossing, and the trace stays stable while the level is inside the signal | | |
 | 3 | Level above the top of the signal, mode **Auto** | The trace keeps updating (untriggered, may drift); the top bar says `Auto` | | |
 | 4 | Same level, **Mode** (MOVE) → Normal | The trace holds the last triggered capture; the top bar says `Wait` | | |

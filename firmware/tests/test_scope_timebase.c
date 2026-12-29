@@ -168,18 +168,22 @@ static void test_derived_quantities(void)
 static void test_labels(void)
 {
     const struct { uint8_t code; const char *want; } lbl[] = {
-        { 0x04, "256ns" },   /* 32 / 125 MS/s */
-        { 0x05, OWN ? "512ns" : "640ns" },
-        { 0x06, "1.28us" },
-        { 0x07, "2.56us" },
-        { 0x08, "6.40us" },
-        { 0x09, "12.8us" },
-        { 0x0A, "25.6us" },
-        { 0x0B, "64.0us" },
-        { 0x0C, "128us" },
-        { 0x0E, "640us" },
-        { 0x0F, "1.28ms" },
-        { 0x10, "2.56ms" },
+        /* 25 samples a division since 2026-12-29 (scope_hview.h): a round
+         * 1-2-5 step on every stock-design code. Our own design runs 0x05 at
+         * 62.5 MS/s, which no 1-2-5 step fits. */
+        { 0x04, "200ns" },   /* 25 / 125 MS/s */
+        { 0x05, OWN ? "400ns" : "500ns" },
+        { 0x06, "1us" },
+        { 0x07, "2us" },
+        { 0x08, "5us" },
+        { 0x09, "10us" },
+        { 0x0A, "20us" },
+        { 0x0B, "50us" },
+        { 0x0C, "100us" },
+        { 0x0E, "500us" },
+        { 0x0F, "1ms" },
+        { 0x10, "2ms" },
+        { 0x14, "50ms" },   /* 500 S/s */
     };
     char buf[16];
     for (unsigned i = 0; i < sizeof(lbl) / sizeof(lbl[0]); i++) {
@@ -204,6 +208,41 @@ static void test_labels(void)
     CHECK(small[2] == '\0', "label must NUL-terminate within a 3-byte buffer");
 }
 
+/* #146 (2026-12-29): every code's time/div is a round 1-2-5 step, because the
+ * renderer draws 25 samples a division and every rate is a 1-2.5-5 step.
+ * Our own design's 0x05 (62.5 MS/s) is the one that cannot be. Negative
+ * control: at the old 32 samples a division no code passes. */
+static int is_125(double v)
+{
+    double d = 1e-9;
+    for (int k = 0; k < 14; k++, d *= 10.0)
+        for (int m = 0; m < 3; m++) {
+            const double step = d * (m == 0 ? 1.0 : m == 1 ? 2.0 : 5.0);
+            if (fabs(v / step - 1.0) < 0.005) return 1;
+        }
+    return 0;
+}
+
+static void test_divisions_are_125(void)
+{
+    int n = 0, old_ok = 0;
+    for (uint8_t c = 0; c < SCOPE_TIMEBASE_CODE_COUNT; c++) {
+        const float fs = scope_timebase_sample_rate(c);
+        if (fs <= 0.0f) continue;
+        n++;
+        if (is_125(32.0 / fs)) old_ok++;
+        if (OWN && c == 0x05u) {
+            CHECK(!is_125(scope_timebase_seconds_per_div(c)), "0x05 on our design is 400 ns, not a step");
+            continue;
+        }
+        CHECK(is_125(scope_timebase_seconds_per_div(c)),
+              "code 0x%02X: %g s/div is not a 1-2-5 step", c,
+              (double)scope_timebase_seconds_per_div(c));
+    }
+    CHECK(n == (int)SCOPE_TIMEBASE_CODE_COUNT, "%d codes have a rate", n);
+    CHECK(old_ok == 0, "negative control: %d codes were 1-2-5 at 32 samples a division", old_ok);
+}
+
 int main(void)
 {
     test_measured_codes();
@@ -213,6 +252,7 @@ int main(void)
     test_out_of_range();
     test_derived_quantities();
     test_labels();
+    test_divisions_are_125();
 
     if (failures == 0) {
         printf("test_scope_timebase: all checks passed\n");

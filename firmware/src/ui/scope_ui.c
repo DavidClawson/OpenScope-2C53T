@@ -22,6 +22,7 @@
 #include "avg_sample.h"
 #include "scope_measure.h"
 #include "scope_cal.h"
+#include "scope_hview.h"
 #include "scope_timebase.h"
 #include "scope_cursor.h"
 #include "scope_freq.h"
@@ -422,20 +423,27 @@ _Static_assert(PERSIST_HEIGHT == SCOPE_PLOT_H_MAX,
 _Static_assert(SCOPE_CAL_RANGE_COUNT == VDIV_COUNT,
                "scope_cal range table length must match VDIV_COUNT");
 
-/* The horizontal counterpart: one sample per screen column, vertical grid
- * every 32 px, so a division is 32 samples. If either changes, the seconds/div
- * label and every frequency silently start meaning something else. */
-_Static_assert(SCOPE_TIMEBASE_SAMPLES_PER_DIV == 32.0f,
+/* The horizontal counterpart: 25 samples across each 32 px division since
+ * 2026-12-29 (scope_hview.h; one sample per column before). If either
+ * changes, the seconds/div label and every frequency silently start meaning
+ * something else. */
+_Static_assert(SCOPE_TIMEBASE_SAMPLES_PER_DIV == (float)SCOPE_HVIEW_SMP_PER_DIV &&
+               SCOPE_HVIEW_PX_PER_DIV == 32,
                "grid pitch no longer matches SCOPE_TIMEBASE_SAMPLES_PER_DIV");
+_Static_assert(SCOPE_HVIEW_SAMPLES * SCOPE_HVIEW_PX_PER_DIV == LCD_WIDTH * SCOPE_HVIEW_SMP_PER_DIV,
+               "the window must fill the screen exactly");
+_Static_assert(TRIG_POS_WINDOW == SCOPE_HVIEW_SAMPLES && MASK_PF_SPAN == SCOPE_HVIEW_SAMPLES,
+               "trigger position and mask must reason over the window on the glass");
 _Static_assert(SCOPE_TIMEBASE_CODE_COUNT == TIMEBASE_COUNT,
                "timebase rate table length must match TIMEBASE_COUNT");
 
 /* The cursor readout converts a pixel delta into a sample delta with this,
  * and it is true only because draw_channel() and the live compositor
- * plot buf[x] at column x. Decimating or interpolating the plot without
+ * draw column x at sample x * 25 / 32 (col_fine). Changing the plot without
  * changing this would silently rescale every cursor dt. */
-_Static_assert(SCOPE_CURSOR_SAMPLES_PER_PIXEL == 1.0f,
-               "the plot no longer draws one sample per column — "
+_Static_assert(SCOPE_CURSOR_SAMPLES_PER_PIXEL ==
+               (float)SCOPE_HVIEW_SMP_PER_DIV / (float)SCOPE_HVIEW_PX_PER_DIV,
+               "the plot's samples per column changed — "
                "cursor dt and 1/dt would be wrong");
 
 /*
@@ -729,7 +737,7 @@ typedef struct {
 static void autofit_prep(autofit_t *a, const volatile uint8_t *buf,
                          int16_t y_top, int16_t y_bot, int8_t mask_ch)
 {
-    uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
+    const uint16_t n = SCOPE_HVIEW_READ;    /* the samples the columns read */
     const volatile int8_t *fr = fpga_acq_frac(buf);
     int mn = 255 * 256, mx = 0;
     for (uint16_t x = 0; x < n; x++) {
@@ -770,6 +778,22 @@ static inline int16_t autofit_y(const autofit_t *a, uint8_t v)
 {
     return autofit_y_fine(a, (int)v * 256);
 }
+
+/* The value column x shows, in 1/256 counts: the sample position
+ * x * 25 / 32 (scope_hview.h), interpolated linearly between its two
+ * neighbours. Reads samples 0..SCOPE_HVIEW_SAMPLES of buf. */
+static inline int col_fine(const volatile uint8_t *buf, const volatile int8_t *fr, uint16_t x)
+{
+    const uint32_t p = (uint32_t)scope_hview_pos_q8(x);
+    const uint16_t i = (uint16_t)(p >> 8);
+    const int f = (int)(p & 255u);
+    const int v0 = avg_fine(buf, fr, i);
+    if (f == 0)
+        return v0;
+    const int v1 = avg_fine(buf, fr, (uint16_t)(i + 1u));
+    return v0 + ((v1 - v0) * f) / 256;
+}
+
 
 /*
  * Fixed scale (#146, 2026-12-29, the default): the SAME transform, set so a
@@ -943,7 +967,7 @@ static int16_t trigger_marker_y_full(const scope_state_t *ss)
  *           failed elsewhere, dotted amber = refused (SKIP), amber = teaching.
  */
 static uint8_t  g_trig_anchor = 0;        /* see scope_soft_trigger_offset() */
-static int16_t  g_trig_x_actual = -1;     /* on the glass, or -1 */
+static int16_t  g_trig_x_actual = -1;     /* on the glass, in samples from the window's left edge, or -1 */
 static int32_t  g_trig_x_true = -1;       /* the same without the limits of the glass */
 static int8_t   g_trig_side = 0;          /* trigger off the screen: -1 left, +1 right */
 
@@ -956,7 +980,7 @@ static void trig_marker_rows(int x, int *lo, int *hi)
         const int e = g_trig_side < 0 ? x : LCD_WIDTH - 1 - x;
         if (e < 4) { *lo = 3 - e; *hi = 4 + e; }
     } else if (g_trig_x_actual >= 0) {
-        int dx = x - g_trig_x_actual; if (dx < 0) dx = -dx;
+        int dx = x - (int)scope_hview_col(g_trig_x_actual); if (dx < 0) dx = -dx;
         if (dx < 4) *hi = 4 - dx;
     }
 }
@@ -982,7 +1006,7 @@ static void mask_overlay_begin(void)
 static inline bool mask_px_fail(int8_t ch, int x)
 {
     return g_mask_ov_on && ch >= 0 &&
-           scope_mask_column((uint8_t)ch, x, g_trig_x_actual, g_mask_ov_gen) == SCOPE_MASK_COL_FAIL;
+           scope_mask_column((uint8_t)ch, (int)scope_hview_smp(x), g_trig_x_actual, g_mask_ov_gen) == SCOPE_MASK_COL_FAIL;
 }
 
 /* Strip colour for column x, or 0 for none; *dotted = paint every other px. */
@@ -990,8 +1014,9 @@ static uint16_t mask_strip_color(int x, const theme_t *th, bool *dotted)
 {
     *dotted = false;
     if (!g_mask_ov_on) return 0;
-    scope_mask_col_t a = scope_mask_column(0, x, g_trig_x_actual, g_mask_ov_gen);
-    scope_mask_col_t b = scope_mask_column(1, x, g_trig_x_actual, g_mask_ov_gen);
+    const int s = (int)scope_hview_smp(x);   /* the mask is in samples */
+    scope_mask_col_t a = scope_mask_column(0, s, g_trig_x_actual, g_mask_ov_gen);
+    scope_mask_col_t b = scope_mask_column(1, s, g_trig_x_actual, g_mask_ov_gen);
     scope_mask_col_t k = (a > b) ? a : b;        /* enum order = severity */
     switch (k) {
     case SCOPE_MASK_COL_PASS:       return th->success;
@@ -1024,7 +1049,7 @@ static void draw_mask_strip(const theme_t *th, uint16_t band_bot)
 static float draw_channel(const volatile uint8_t *buf, uint16_t color,
                           int16_t y_top, int16_t y_bot, int8_t mask_ch)
 {
-    uint16_t n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
+    const uint16_t n = LCD_WIDTH;
     autofit_t a;
     band_prep(&a, buf, y_top, y_bot, mask_ch);
 
@@ -1032,11 +1057,11 @@ static float draw_channel(const volatile uint8_t *buf, uint16_t color,
     const uint16_t bnd_c  = theme_get()->text_secondary;
     int16_t prev_y = -1;
     for (uint16_t x = 0; x < n; x++) {
-        int16_t y = autofit_y_fine(&a, avg_fine(buf, a.fr, x));
+        int16_t y = autofit_y_fine(&a, col_fine(buf, a.fr, x));
         uint16_t cc = mask_px_fail(mask_ch, x) ? fail_c : color;
         uint8_t blo, bhi;
         if (g_mask_bounds_on && mask_ch >= 0 && MASK_BOUND_DOT(x) &&
-            scope_mask_bound_at((uint8_t)mask_ch, x, g_trig_x_actual, &blo, &bhi)) {
+            scope_mask_bound_at((uint8_t)mask_ch, (int)scope_hview_smp(x), g_trig_x_actual, &blo, &bhi)) {
             lcd_set_pixel(x, (uint16_t)autofit_y(&a, blo), bnd_c);
             lcd_set_pixel(x, (uint16_t)autofit_y(&a, bhi), bnd_c);
         }
@@ -1113,16 +1138,17 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
     if (!ss->soft_trigger || src_buf == NULL)
         return 0;
 
-    uint16_t draw_n = (LCD_WIDTH < 512u) ? (uint16_t)LCD_WIDTH : 512u;
+    const uint16_t draw_n = SCOPE_HVIEW_READ;    /* samples the columns read */
     if (FPGA_ADC_BUF_SIZE <= draw_n)
         return 0;                                 /* no slack to slide */
     uint16_t max_start = (uint16_t)(FPGA_ADC_BUF_SIZE - draw_n);
 
-    /* Horizontal position: the column the trigger point should land on. */
+    /* Horizontal position: where in the window (samples) the trigger point
+     * should land. */
     const int32_t asked = scope_trig_x();
     int tx = (int)asked;
-    if (tx < 8) tx = 8;
-    if (tx > (int)draw_n - 8) tx = (int)draw_n - 8;
+    if (tx < TRIG_POS_X_MIN) tx = TRIG_POS_X_MIN;
+    if (tx > TRIG_POS_X_MAX) tx = TRIG_POS_X_MAX;
 
     /* 1. Hardware anchor (2026-09-22): a time-ordered record carries the
      *    hardware trigger at index 512, and the crossing nearest it IS the
@@ -1141,7 +1167,7 @@ static uint16_t scope_soft_trigger_offset(const scope_state_t *ss,
             if (start > (int32_t)max_start) start = (int32_t)max_start;
             g_trig_x_true = a - start;
             if (g_trig_x_true < 0)               g_trig_side = -1;
-            else if (g_trig_x_true >= LCD_WIDTH) g_trig_side = 1;
+            else if (g_trig_x_true >= SCOPE_HVIEW_SAMPLES) g_trig_side = 1;
             else                                 g_trig_x_actual = (int16_t)g_trig_x_true;
             g_trig_anchor = 2;
             return (uint16_t)start;
@@ -2396,8 +2422,8 @@ void draw_scope_live_frame(void)
 
     for (uint16_t x = 0; x < LCD_WIDTH; x++) {
         /* One transform, shared with the full path — see autofit_prep. */
-        int16_t y1 = a1.on ? autofit_y_fine(&a1, avg_fine(b1, a1.fr, x)) : (int16_t)SCOPE_MID_Y;
-        int16_t y2 = a2.on ? autofit_y_fine(&a2, avg_fine(b2, a2.fr, x)) : (int16_t)SCOPE_MID_Y;
+        int16_t y1 = a1.on ? autofit_y_fine(&a1, col_fine(b1, a1.fr, x)) : (int16_t)SCOPE_MID_Y;
+        int16_t y2 = a2.on ? autofit_y_fine(&a2, col_fine(b2, a2.fr, x)) : (int16_t)SCOPE_MID_Y;
 
         /* 2-px dot plus a span to the previous sample, so steep edges draw
          * as connected verticals instead of the full path's dotted gaps. */
@@ -2422,10 +2448,11 @@ void draw_scope_live_frame(void)
         int16_t bl1 = -1, bh1 = -1, bl2 = -1, bh2 = -1;
         if (g_mask_bounds_on && MASK_BOUND_DOT(x)) {
             uint8_t lo, hi;
-            if (a1.on && scope_mask_bound_at(0, (int)x, g_trig_x_actual, &lo, &hi)) {
+            const int ms = (int)scope_hview_smp(x);
+            if (a1.on && scope_mask_bound_at(0, ms, g_trig_x_actual, &lo, &hi)) {
                 bl1 = autofit_y(&a1, lo); bh1 = autofit_y(&a1, hi);
             }
-            if (a2.on && scope_mask_bound_at(1, (int)x, g_trig_x_actual, &lo, &hi)) {
+            if (a2.on && scope_mask_bound_at(1, ms, g_trig_x_actual, &lo, &hi)) {
                 bl2 = autofit_y(&a2, lo); bh2 = autofit_y(&a2, hi);
             }
         }
@@ -3025,10 +3052,12 @@ void draw_split_screen(uint32_t frame)
 
         int16_t wy = -1;
         if (trace_live) {
-            /* Start past sample 0 (scope_record.h), like the trace. */
-            if (x + SCOPE_RECORD_HEAD_SKIP < FPGA_ADC_BUF_SIZE)
+            /* Start past sample 0 (scope_record.h), like the trace, and at
+             * the trace's 25 samples a 32 px division (scope_hview.h). */
+            const int32_t si = scope_hview_smp(x) + SCOPE_RECORD_HEAD_SKIP;
+            if (si < FPGA_ADC_BUF_SIZE)
                 wy = (int16_t)scope_mid -
-                     (int16_t)(((int16_t)b1[x + SCOPE_RECORD_HEAD_SKIP] - 128) * band_h / 256);
+                     (int16_t)(((int16_t)b1[si] - 128) * band_h / 256);
         } else if (SCOPE_DEMO_REACHABLE) {
             uint8_t idx = (uint8_t)((x * 4 + frame) & 0x3F);
             wy = (int16_t)(scope_mid - (sin_lut[idx] * 25 / 100));

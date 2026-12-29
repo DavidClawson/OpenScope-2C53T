@@ -93,8 +93,9 @@ static void test_time_comes_from_the_rate_table(void)
               "code 0x%02X: a measured rate must yield seconds", code);
         CHECK(r.confidence == SCOPE_CURSOR_MEASURED,
               "code 0x%02X: confidence must follow the table tier", code);
-        CHECK(close_rel(r.value, 100.0f / fs, 1e-5f),
-              "code 0x%02X: dt %g != 100 samples / %g S/s",
+        /* 100 px is 78.125 samples: 25 a 32 px division since 2026-12-29. */
+        CHECK(close_rel(r.value, 100.0f * SCOPE_CURSOR_SAMPLES_PER_PIXEL / fs, 1e-5f),
+              "code 0x%02X: dt %g != 100 px of samples / %g S/s",
               code, (double)r.value, (double)fs);
     }
 }
@@ -146,7 +147,7 @@ static void test_one_over_dt(void)
 
     scope_cursor_reading_t r = scope_cursor_one_over_dt(code, 100);
     CHECK(r.unit == SCOPE_CURSOR_UNIT_HERTZ, "measured code must give Hz");
-    CHECK(close_rel(r.value, fs / 100.0f, 1e-5f),
+    CHECK(close_rel(r.value, fs / (100.0f * SCOPE_CURSOR_SAMPLES_PER_PIXEL), 1e-5f),
           "1/dt %g != %g / 100", (double)r.value, (double)fs);
 
     /* Sign must not survive into a frequency. */
@@ -184,13 +185,14 @@ static void test_unmeasured_timebase_falls_back_to_samples(void)
         CHECK(r.unit == SCOPE_CURSOR_UNIT_SAMPLES,
               "code 0x%02X must fall back to samples, not seconds", code);
         CHECK(r.confidence == SCOPE_CURSOR_RAW, "samples are raw, not tiered");
-        CHECK(r.value == 137.0f,
+        CHECK(r.value == 137.0f * SCOPE_CURSOR_SAMPLES_PER_PIXEL,
               "code 0x%02X: the sample count must be exact, got %g",
               code, (double)r.value);
 
+        /* 137 px = 107.03 samples, printed to the nearest sample. */
         char s[16];
         scope_cursor_format(&r, s, sizeof(s));
-        CHECK(strcmp(s, "137smp") == 0, "expected 137smp, got %s", s);
+        CHECK(strcmp(s, "107smp") == 0, "expected 107smp, got %s", s);
     }
 }
 
@@ -292,9 +294,9 @@ static void test_provisional_timebase_is_marked(void)
     CHECK(s[0] != '~', "0x0D must not carry the tilde, got %s", s);
 
     /* A 125 MS/s interval is written in ns, not rounded to 0us. */
-    const scope_cursor_reading_t f = scope_cursor_delta_t(0x04u, 10);
+    const scope_cursor_reading_t f = scope_cursor_delta_t(0x04u, 32);
     scope_cursor_format(&f, s, sizeof(s));
-    CHECK(strstr(s, "80ns") != NULL, "10 samples at 125 MS/s are 80ns, got %s", s);
+    CHECK(strstr(s, "200ns") != NULL, "one division (25 samples) at 125 MS/s is 200ns, got %s", s);
 }
 
 /* ── 4. formatting ──────────────────────────────────────────────────── */
@@ -315,10 +317,11 @@ static void test_formatting(void)
     scope_cursor_format(&r, s, sizeof(s));
     CHECK(s[0] == '-', "negative dt must print a sign, got %s", s);
 
-    /* 100 samples at 12,500 S/s (EXP-74) = 8.00 ms. */
-    r = scope_cursor_delta_t(0x10u, 100);
+    /* 320 px = 10 divisions = 250 samples at 12,500 S/s (EXP-74) = 20.0 ms,
+     * i.e. 2 ms/div. */
+    r = scope_cursor_delta_t(0x10u, 320);
     scope_cursor_format(&r, s, sizeof(s));
-    CHECK(strcmp(s, "8.00ms") == 0, "expected 8.00ms, got %s", s);
+    CHECK(strcmp(s, "20.00ms") == 0, "expected 20.00ms, got %s", s);
 
     /* A tiny buffer must truncate, not overflow. */
     char tiny[4];
@@ -346,6 +349,12 @@ static void negctl_old_constants_would_be_caught(void)
      */
     for (unsigned i = 0; i < sizeof(measured_codes); i++) {
         const uint8_t code = measured_codes[i];
+        /* Since 2026-12-29 (25 samples a division) 0x0F is exactly 1 ms/div,
+         * which is what the old constant said for every code: it is right
+         * there by coincidence, and no constant control can tell. The
+         * structural control below covers 0x0F. */
+        if (code == 0x0Fu)
+            continue;
         const float real = scope_cursor_delta_t(code, 100).value;
         const float old  = 100.0f * OLD_TIME_PER_PIXEL;
 

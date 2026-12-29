@@ -119,7 +119,7 @@ def main(out=None, codes=CODES):
 
     try:
         print(sc.cmd("version").strip())
-        sc.cmd("mode scope"); sc.cmd("fpga scope edge rising"); sc.cmd("fpga scope hpos 160"); sc.trigger_mode("auto")
+        sc.cmd("mode scope"); sc.cmd("fpga scope edge rising"); sc.cmd("fpga scope hpos 125"); sc.trigger_mode("auto")
         for c in (1, 2):
             j.waveform("sine", c); j.offset(0, c); j.amp(1.4, c); j.freq(round(125000 / CYCLE, 2), c); sc.vdiv(c, 5)
         j.output(True, True); sc.timebase(0x0D); sc.trigger_level(OFF)

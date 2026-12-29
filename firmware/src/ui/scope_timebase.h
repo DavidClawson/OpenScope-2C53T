@@ -121,10 +121,14 @@ extern "C" {
 
 /*
  * Samples per screen division — set by the renderer, not the hardware.
- * scope_ui.c: one sample per column, vertical grid every 32 px.
+ * Since 2026-12-29 (#146) the renderer draws 25 samples across each 32 px
+ * division (scope_hview.h), so s/div = 25 / fs. Every rate in the table is
+ * a 1-2.5-5 step, which makes that a round 1-2-5 time/div on every code
+ * (12.5 kS/s: 2 ms/div; it was 32 / fs = 2.56 ms). Until then one sample per
+ * column, 32 samples a division, and the odd steps #146 asked about.
  * scope_ui.c carries a compile-time assertion tying this to its geometry.
  */
-#define SCOPE_TIMEBASE_SAMPLES_PER_DIV   32.0f
+#define SCOPE_TIMEBASE_SAMPLES_PER_DIV   25.0f
 
 typedef enum {
     SCOPE_TB_NONE = 0,      /* no rate — caller must fall back to samples */

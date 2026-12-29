@@ -126,7 +126,10 @@ V/div and timebase labels are derived from bench measurements (`scope_cal.h`,
 provisional one carries `~`. Since 2026-12-29 the V/div is a round 1-2-5 step
 (each range's measured 32 counts, about 1.27x a step, rounded down to it) and
 the trace is drawn at that step, so the grid can be read in volts
-(Settings › Oscilloscope › Vertical).
+(Settings › Oscilloscope › Vertical). The time/div is a round step too
+(200 ns to 50 ms): a division holds 25 samples, so the screen shows 250 of
+each record's 1024 where it showed 320. The trigger position is counted in
+samples (125 = centred), and a press moves it 16 of them, as before.
 
 ### Mask pass/fail (time view)
 

@@ -32,7 +32,7 @@ named (F-numbers, [findings.md](../findings.md)). Your result confirms it or ret
 | ST-11 | CH1 again (menu open), then CH1 once more | `CH1 off`: trace gone, grey `1 off` in the top bar; then `CH1 on` with its menu. Same for CH2 | | |
 | ST-12 | CH1 menu → **Probe** | Popup `CH1 probe 10X`; V/div label ×10. Again: back to 1X. **< Back** returns to the main bar | | |
 | ST-13 | UP ×3, then DOWN ×3 | Popup and top bar step through V/div labels. `~` on provisional ranges, `--` on uncalibrated; never a blank or a stale label | | |
-| ST-14 | RIGHT ×3, then LEFT ×3 | `H=` steps: `641us`, `1.28ms`, `2.56ms` … (codes 14+). The popup fits its box (**F20**). | | |
+| ST-14 | RIGHT ×3, then LEFT ×3 | `H=` steps: `500us`, `1ms`, `2ms` … (codes 14+; `641us`, `1.28ms`, `2.56ms` on images before 2026-12-29). The popup fits its box (**F20**). | | |
 | ST-15 | **Arrows** (MOVE) ×3 | Popups in order: `UP/DN: Trig level` → `LT/RT: Position` → `UP/DN: V/div  LT/RT: Time`; the key's value follows (`Trig lvl`, `Position`, `V/div`) and is lit orange while not `V/div`. Each fits its box (**F20**). | | |
 | ST-16 | **Trigger >**, UP ×4 | Popup `Trig +20 code …`; a dotted level line moves up on CH1; **Level** shows the new code | | |
 | ST-17 | **< Back**, Arrows to `Position`, RIGHT ×3 | Popup `Trig at x=…`; the trigger position moves right | | |

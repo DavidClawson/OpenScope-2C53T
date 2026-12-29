@@ -3,6 +3,7 @@
  */
 
 #include "scope_state.h"
+#include "trig_pos.h"
 
 /* ═══════════════════════════════════════════════════════════════════
  * Lookup tables
@@ -88,7 +89,7 @@ void scope_state_init(scope_state_t *s)
      * from the shell because it needs a centred baseline first. */
     s->true_scale = true;    /* grid == volts/div (#146, 2026-12-29) */
     s->soft_trigger = true;
-    s->trig_x = 160;
+    s->trig_x = TRIG_POS_CENTRE;   /* samples into the window (trig_pos.h) */
 
     /* Cursor defaults */
     s->cursor.mode   = CURSOR_OFF;

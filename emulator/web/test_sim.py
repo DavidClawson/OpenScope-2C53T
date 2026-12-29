@@ -101,6 +101,31 @@ def scale_check(tmp):
     return out
 
 
+def time_check(tmp):
+    """The time/div is a round step and the grid means it (#146). Preset 0's
+    CH1 is a 2 kHz sine; the default timebase reads 100us, so a period
+    (500 us) must be 5 divisions = 160 px between rising crossings of the
+    centre row. At the old one sample a column (128 us/div) it was 125 px."""
+    f = tmp / "time.ppm"
+    run([SHOTS, f, "ch2", "ch2", "2000"])
+    px = pixels(f)
+    col = []
+    for x in range(320):
+        ys = [y for y in range(18, 186)
+              if px[(y * 320 + x) * 3] > 200 and px[(y * 320 + x) * 3 + 1] > 200
+              and px[(y * 320 + x) * 3 + 2] < 80]
+        col.append(sum(ys) / len(ys) if ys else None)
+    ups = [x for x in range(1, 320) if col[x] is not None and col[x - 1] is not None
+           and col[x - 1] > 102 >= col[x]]     # rows grow downwards
+    gaps = [b - a for a, b in zip(ups, ups[1:]) if b - a > 20]
+    if not gaps:
+        return [f"time: no full period found (crossings {ups})"]
+    if any(abs(g - 160) > 3 for g in gaps):
+        return [f"time: periods {gaps} px, should be 160 (5 div at 100us)"]
+    print(f"ok   time: period {gaps} px = 5 div")
+    return []
+
+
 def main():
     screens = json.loads((HERE / "screens.json").read_text())
     failed, seen = 0, {}
@@ -112,7 +137,7 @@ def main():
             print(f"{'FAIL' if bad else 'ok  '} {sid}{': ' + '; '.join(bad) if bad else ''}")
             failed += bool(bad)
     with tempfile.TemporaryDirectory() as t:
-        for e in scale_check(Path(t)):
+        for e in scale_check(Path(t)) + time_check(Path(t)):
             print(f"FAIL scale {e}")
             failed += 1
     print(f"{len(screens) - failed}/{len(screens)} screens pass; browser build "

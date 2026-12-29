@@ -77,8 +77,10 @@ mask_pf_state_t  scope_mask_state(void);   /* EMPTY when not allocated */
 uint32_t scope_mask_epoch(void);
 
 /* Per-column screen state for the overlay, for the frame currently in the
- * buffers. `x` is the screen column, `trig_x` where the hardware anchor
- * landed on the glass (scope_ui_trig_x_actual(), with anchor kind 2), `gen`
+ * buffers. `x` is a sample of the window on the glass and `trig_x` where the
+ * hardware anchor landed in it (scope_ui_trig_x_actual(), with anchor kind
+ * 2), both in samples: since 2026-12-29 the screen shows 25 samples a 32 px
+ * division, and scope_ui.c converts its column (scope_hview_smp()). `gen`
  * the frame generation being drawn. */
 typedef enum {
     SCOPE_MASK_COL_NONE = 0,    /* no mask here / frame not judged */
@@ -95,8 +97,8 @@ scope_mask_col_t scope_mask_column(uint8_t ch, int x, int trig_x, uint32_t gen);
  *  - extent: lowest lo / highest hi over the whole span, so the autofit can
  *    keep the bounds on screen. Independent of the frame, so the scale does
  *    not jump when a record is refused.
- *  - bound_at: the bounds at screen column x when the trigger landed at
- *    column trig_x (the hardware anchor). */
+ *  - bound_at: the bounds at window sample x when the trigger landed at
+ *    sample trig_x (the hardware anchor). */
 bool scope_mask_extent(uint8_t ch, uint8_t *lo, uint8_t *hi);
 bool scope_mask_bound_at(uint8_t ch, int x, int trig_x, uint8_t *lo, uint8_t *hi);
 

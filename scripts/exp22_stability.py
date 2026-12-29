@@ -13,7 +13,8 @@ by the renderer's own scope_ui_soft_trigger_offset -- not a host replica):
 
   1. HORIZONTAL LOCK  consecutive frames, aligned at the renderer's own
                       trigger offset, differ by <= JITTER_PASS samples p95
-                      (1 sample == 1 screen px in the 320-px draw window).
+                      (in samples: the window is 250 samples across 320 px
+                      since 2026-12-29, 251 read; one sample a column before).
   2. VERTICAL         the median stays at ~128 across every scenario (the
                       centering servo's operating point holds), and the span
                       is consistent frame to frame.
@@ -81,7 +82,7 @@ FRAME_RE = re.compile(
 
 N_FRAMES     = 8       # frames per scenario
 FRAME_GAP_S  = 0.12
-DRAW_N       = 320     # renderer window: min(LCD_WIDTH, 512)
+DRAW_N       = 251     # samples the renderer's window reads (scope_hview.h SCOPE_HVIEW_READ; 320 until 2026-12-29)
 BUF_N        = 1024
 
 JITTER_PASS  = 2.0     # samples p95 -- 2 px on screen, visually steady
@@ -415,7 +416,7 @@ def trigger_scenarios():
                 body=False, negctl=False, auto_window=0.0,
                 edge="rising", edgefilter=True, check_edge=None,
                 unrotate=True, check_order=None, check_breaks=None,
-                hpos=160, check_hpos=None, alt_f=None)
+                hpos=125, check_hpos=None, alt_f=None)
     def s(name, **kw):
         d = dict(base, name=name); d.update(kw); return d
     return [
@@ -470,10 +471,10 @@ def trigger_scenarios():
         # time-ordered record. Control: un-rotation off + level off the
         # midline -> soft (midline) anchor, so the sample at the column is NOT
         # the level and the check must fail there.
-        s("HPOS x=40",  hpos=40,  n=6, gap=0.4, check_hpos="hw"),
-        s("HPOS x=160", hpos=160, n=6, gap=0.4, check_hpos="hw"),
-        s("HPOS x=280", hpos=280, n=6, gap=0.4, check_hpos="hw"),
-        s("NEGCTL hpos soft anchor", hpos=160, level=30, unrotate=False, n=6, gap=0.4,
+        s("HPOS x=31",  hpos=31,  n=6, gap=0.4, check_hpos="hw"),
+        s("HPOS x=125", hpos=125, n=6, gap=0.4, check_hpos="hw"),
+        s("HPOS x=219", hpos=219, n=6, gap=0.4, check_hpos="hw"),
+        s("NEGCTL hpos soft anchor", hpos=125, level=30, unrotate=False, n=6, gap=0.4,
           check_hpos="soft"),
     ]
 
@@ -1071,7 +1072,7 @@ def main():
         sc.cmd("fpga unrotate on")
         sc.cmd("fpga edgefilter on")
         sc.cmd("fpga scope edge rising")
-        sc.cmd("fpga scope hpos 160")
+        sc.cmd("fpga scope hpos 125")
         sc.trigger_mode("auto")
         sc.trigger_level(0)
         sc.timebase(0x10)

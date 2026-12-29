@@ -33,7 +33,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define MASK_PF_SPAN   320u    /* samples tested = one per screen column */
+#define MASK_PF_SPAN   250u    /* samples tested = the samples on the glass (TRIG_POS_WINDOW; 320 until 2026-12-29) */
 #define MASK_PF_NCH    2u
 
 /* Largest horizontal tolerance. The envelope is taught over the span PLUS

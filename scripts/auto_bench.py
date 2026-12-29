@@ -114,7 +114,7 @@ def main():
     try:
         print(sc.cmd("version").strip())
         sc.cmd("mode scope"); sc.cmd("fpga scope acquire normal"); sc.cmd("fpga scope edge rising")
-        sc.cmd("fpga scope hpos 160"); sc.trigger_mode("auto")
+        sc.cmd("fpga scope hpos 125"); sc.trigger_mode("auto")
         for c in (1, 2):
             j.waveform("sine", c); j.offset(0, c); j.amp(1.4, c); sc.vdiv(c, 5)
         j.output(True, True)
@@ -153,7 +153,7 @@ def main():
         for tx in (-240, 400, -20000):
             rate(0x0D); sc.cmd("fpga scope hpos %d" % tx)
             x = look(0x0D, 4, post=max(0, -tx)); rec("column %d, off the level" % tx, x[0] == 0 and x[1] < MAX_RES, "breaks %d, leftovers %.2f" % x)
-        sc.cmd("fpga scope hpos 160")
+        sc.cmd("fpga scope hpos 125")
 
         # A record asked for in AUTO must not reach NORMAL or SINGLE. 0x12 is slow
         # enough (0.2 s from the request) that some are still on their way.
@@ -180,7 +180,7 @@ def main():
         sc.timebase(0x14); sc.trigger_level(OFF); t = time.time(); reply = sc.timebase(0x10)
         rec("a slow fill does not block a key", "NOT" not in reply.upper() and time.time() - t < 1.0, "%.2f s" % (time.time() - t))
     finally:
-        sc.trigger_mode("auto"); sc.cmd("fpga scope acquire normal"); sc.cmd("fpga scope hpos 160")
+        sc.trigger_mode("auto"); sc.cmd("fpga scope acquire normal"); sc.cmd("fpga scope hpos 125")
         for c in (1, 2):
             j.amp(1.0, c); j.freq(1000, c); sc.vdiv(c, 5)
         j.output(False, False); sc.trigger_level(0); sc.timebase(0x10)
