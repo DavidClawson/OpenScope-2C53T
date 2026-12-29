@@ -438,10 +438,26 @@ static void test_issue120_fs_low(void)
           (double)r.hz, r.why);
 }
 
+static void test_fractional_bins(void)
+{
+    uint8_t s[MAXN];
+    const double bins[] = {7.51, 7.808, 8, 8.192, 8.49, 10.24, 20.48, 32.8};
+    for (int n = MAXN / 2; n <= MAXN; n *= 2)
+        for (unsigned j = 0; j < sizeof bins / sizeof bins[0]; ++j)
+            for (int phase = 0; phase < 6; ++phase) {
+                for (int i = 0; i < n; ++i)
+                    s[i] = (uint8_t)lround(143 + 42 * sin(6.28318530718 * bins[j] * i / n + phase));
+                scope_freq_t r;
+                CHECK(scope_freq_estimate(s, n, 125000, &r) && fabs(r.bin - bins[j]) < 0.004,
+                      "Hann interpolation n=%d bin=%f got=%f", n, bins[j], r.bin);
+            }
+}
+
 int main(int argc, char **argv)
 {
     const char *path = (argc > 1) ? argv[1]
                                   : "tests/fixtures/scope_records.txt";
+    test_fractional_bins();
     test_synthetic();
     test_issue120_fs_low();
     test_bin1_record_does_not_hang();
