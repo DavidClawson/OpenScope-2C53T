@@ -33,6 +33,7 @@ Architecture, technical specs, and system design documents.
 - [DMM Voltage Waveform](design/dmm_voltage_waveform.md) — Multimeter voltage-mode waveform overlay using the DMM probe path
 - [FPGA Future Possibilities](design/fpga_future.md) — Gowin GW1N-UV2 resources and enhancement opportunities
 - [FPGA Gateware Plan](design/fpga_gateware_plan.md) — Custom bitstream track: trigger engine design, Tang Nano 20K testbench discipline, three-leg verification, runtime protocol
+- [Switching FPGA Designs at Runtime](design/fpga_design_library.md) — a different FPGA design per mode: when it's worth it, and how to test reloading
 - [ESP32 Coprocessor](design/esp32_coprocessor.md) — ESP32 UART bridge for WiFi/BLE connectivity (future mod)
 - [Platform Architecture](design/platform_architecture.md) — HAL layer design, SDK vision
 - [Module API](design/module_api.md) — Interface spec for self-contained modules
