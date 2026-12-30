@@ -55,6 +55,27 @@ The same 100 mV sine, about five converter steps high:
 |---|---|
 | ![A ragged staircase](screenshots/scope-average-off.png) | ![A smooth sine](screenshots/scope-average-on.png) |
 
+### Optional compressed scope build
+
+From the repository root, with Python 3, a host C compiler and the shared
+liblz4 library installed on the build machine, run
+
+```sh
+make -C firmware test-fpga-packing
+make -C firmware guest-ownfpga-lz4
+```
+
+This builds `firmware/build-ownfpga-lz4/firmware.bin` from the same
+`fpga_bitstream_own.h` as the raw guest. Regenerate that header first if
+you changed the design. Standard builds still use raw bytes and need no LZ4
+library. The packed build uses 4 KiB of extra static RAM.
+
+The loader checks the entire image and its wire CRC before starting the
+transfer. It decodes the pages again as it sends them, keeping chip select
+asserted between pages. This introduces pauses in the configuration clock.
+The host test verifies the decoded bytes and corrupt input handling. Check
+configuration timing and capture on hardware before adopting this target.
+
 ## How it fits together
 
 ```

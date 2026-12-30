@@ -1331,9 +1331,26 @@ guest-coldtrace-calerase: clean all
 # captures, so the poll starts one fill + 5 ms after a handover; peak detect is
 # the Acquire key in the CH1/CH2 menus. After a stock-bitstream boot the FPGA
 # needs a real power cycle first (docs/fpga_guide.md).
-guest-ownfpga-coldtrace: CFLAGS += -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_own.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5
+OWNFPGA_FLAGS = -DGUEST_BUILD -DFPGA_WARM_HANDOFF_TEST=1 -DFPGA_USART_SILENT_SCOPE=1 -DFPGA_CONFIG_B=1 -DFPGA_CONFIG_B_ARM=1 -DFPGA_ALT_BITSTREAM=1 -DFPGA_ALT_BITSTREAM_HEADER='"fpga_bitstream_own.h"' -DFPGA_HW_EDGE_SELECT=1 -DFPGA_ACQ_POLL_MARGIN_MS=5
+guest-ownfpga-coldtrace: CFLAGS += $(OWNFPGA_FLAGS)
 guest-ownfpga-coldtrace: LDSCRIPT = ld/at32f403a_guest.ld
 guest-ownfpga-coldtrace: clean all
+
+# Opt-in only. Keep the packed objects separate from all raw builds.
+.PHONY: guest-ownfpga-lz4 test-fpga-packing
+guest-ownfpga-lz4:
+	$(MAKE) BUILD_DIR=build-ownfpga-lz4 OWNFPGA_LZ4=1 all
+
+ifeq ($(OWNFPGA_LZ4),1)
+CFLAGS += $(OWNFPGA_FLAGS) -DFPGA_PAYLOAD_LZ4 -I$(BUILD_DIR)
+LDSCRIPT = ld/at32f403a_guest.ld
+$(BUILD_DIR)/fpga_payload.o: $(BUILD_DIR)/packed_fpga.h src/drivers/fpga_blocks.h
+$(BUILD_DIR)/packed_fpga.h: src/drivers/fpga_bitstream_own.h ../scripts/pack_fpga.py | $(BUILD_DIR)
+	python3 ../scripts/pack_fpga.py $< $@
+endif
+
+test-fpga-packing:
+	python3 ../scripts/test_pack_fpga.py
 
 # Turn a fresh ../fpga/out/scope.fs into the header the target above compiles in.
 ownfpga-header:

@@ -3967,6 +3967,10 @@ static void cmd_fpga_configbb(void)
 #if FPGA_CONFIG_B
     usb_send_str("bit-bang SSPI config (05-less V0.4 framing) — firing...\r\n");
     (void)fpga_bitbang_config_sequence();
+    if (!fpga.h2_upload_done) {
+        usb_send_str("FPGA upload incomplete\r\n");
+        return;
+    }
     uint32_t sr = ((uint32_t)fpga.cfg_status_reg[0] << 24) |
                   ((uint32_t)fpga.cfg_status_reg[1] << 16) |
                   ((uint32_t)fpga.cfg_status_reg[2] << 8) |
@@ -6685,6 +6689,11 @@ static void cmd_spi3_acqtest(void)
  * ═══════════════════════════════════════════════════════════════════ */
 static void cmd_spi3_h2txdiag(void)
 {
+    fpga_reader_t reader;
+    if (!fpga_reader_open(&reader)) {
+        usb_send_str("FPGA payload validation failed\r\n");
+        return;
+    }
     usb_send_str("=== H2 TX Replay Diagnostic ===\r\n");
     usb_send_str("Samples MISO only; no recovered ACK/apply proof.\r\n\r\n");
 
@@ -6714,8 +6723,14 @@ static void cmd_spi3_h2txdiag(void)
     resp_start[1] = spi3_raw_xfer(0x00);
 
     /* Stream entire table, sampling at key points */
+    unsigned base = 0, length = 0;
+    const uint8_t *page = NULL;
     for (uint32_t i = 0; i < fpga_payload.size; i++) {
-        uint8_t rx = spi3_raw_xfer(fpga_payload.bytes[i]);
+        if (i == base + length) {
+            base = i;
+            page = fpga_reader_next(&reader, &length);
+        }
+        uint8_t rx = spi3_raw_xfer(page[i - base]);
 
         if (rx != 0xFF && rx != 0xEE) total_nonff++;
 
@@ -7847,6 +7862,10 @@ reinit_bad_token:
         usb_send_str("reinit: SINGLE-BR — no spi3_set_br/SPE toggle through the transaction (EXP-34)\r\n");
 
     uint8_t close = fpga_spi3_config_sequence(&opt);
+    if (!fpga.h2_upload_done) {
+        usb_send_str("FPGA upload incomplete\r\n");
+        return;
+    }
 
     usb_debug_printf("0x3A close: %02X (stock F8)\r\n", close);
     usb_debug_printf("0x03 status: %02X %02X %02X %02X (stock 00 01 42 2E)\r\n",
