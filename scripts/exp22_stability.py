@@ -474,7 +474,11 @@ def trigger_scenarios():
         s("HPOS x=31",  hpos=31,  n=6, gap=0.4, check_hpos="hw"),
         s("HPOS x=125", hpos=125, n=6, gap=0.4, check_hpos="hw"),
         s("HPOS x=219", hpos=219, n=6, gap=0.4, check_hpos="hw"),
-        s("NEGCTL hpos soft anchor", hpos=125, level=30, unrotate=False, n=6, gap=0.4,
+        # Level +11 rows = code 172 = record 144, inside the 2 Vpp sine (records
+        # ~103-155) and 16 off its midline. It was +30 until 2026-12-29, when
+        # level 0 moved from code 128 to 0 V (code 156); +30 is now record
+        # 173, above the sine, and NORMAL never fired (image 16).
+        s("NEGCTL hpos soft anchor", hpos=125, level=11, unrotate=False, n=6, gap=0.4,
           check_hpos="soft"),
     ]
 
