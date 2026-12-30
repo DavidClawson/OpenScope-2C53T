@@ -30,6 +30,11 @@
 
 #define SCOPE_ZERO_RANGES      10u
 #define SCOPE_ZERO_LEVEL       28      /* record 128 = stock level +28 */
+/* The record value 0 V sits at once the references are armed: stock's
+ * level 0 is record 100 (ADC 128 less the FPGA's 28), and each level step
+ * is one count. The screen's centre line and the trigger level's 0 both
+ * come from this. */
+#define SCOPE_ZERO_RECORD      (100 + SCOPE_ZERO_LEVEL)
 #define SCOPE_ZERO_BASE_OFF    0x038u
 #define SCOPE_ZERO_UPPER_OFF   0x0B0u
 #define SCOPE_ZERO_PAGE_MIN    (SCOPE_ZERO_UPPER_OFF + 4u * SCOPE_ZERO_RANGES)  /* bytes read */

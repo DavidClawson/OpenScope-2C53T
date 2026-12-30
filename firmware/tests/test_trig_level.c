@@ -16,14 +16,20 @@ int main(void)
         CHECK(trig_level_q4(r, f) == q && r >= -100 && r <= 100 && f < 32, "q4 %d -> %d + %u -> %d", (int)q, r, f, (int)trig_level_q4(r, f));
         if (fails > 5) return 1;
     }
-    /* A level saved before `fine` existed still means the code it meant then. */
+    /* Rows count from the code that fires at 0 V, 1.5 codes each. */
     for (int r = -100; r <= 100; r++) {
-        int c = 128 + r * 256 / SCOPE_LEVEL_SPAN;
-        if (c < 1) c = 1;
+        int c = TRIG_LEVEL_ZERO_CODE + r * 256 / SCOPE_LEVEL_SPAN;
+        if (c < TRIG_LEVEL_FIRE_OFFSET) c = TRIG_LEVEL_FIRE_OFFSET;
         if (c > 254) c = 254;
         CHECK(trig_level_q4(r, 0) == c * 16 && trig_level_code(trig_level_q4(r, 0)) == c, "rows %d", r);
     }
-    CHECK(trig_level_q4(0, 0) == 2048, "0 is mid-scale");
+    /* Level 0 fires at 0 V: code 156, which the FPGA compares as record 128,
+     * where scope_zero parks 0 V and the fixed scale draws its centre line.
+     * Until 2026-12-29 it was code 128 (record 100), 1.1 div under 0 V. */
+    CHECK(TRIG_LEVEL_ZERO_CODE == 156 && SCOPE_ZERO_RECORD == 128, "zero code %d record %d",
+          TRIG_LEVEL_ZERO_CODE, SCOPE_ZERO_RECORD);
+    CHECK(trig_level_q4(0, 0) == 156 * 16, "0 is 0 V");
+    CHECK(trig_level_code(trig_level_q4(0, 0)) - TRIG_LEVEL_FIRE_OFFSET == SCOPE_ZERO_RECORD, "0 fires on the 0 V record");
     CHECK(trig_level_q4(100, 255) == TRIG_LEVEL_Q4_MAX, "a corrupt fine stays in range");
     CHECK(trig_level_code(2048) == 128 && trig_level_code(2049) == 129 && trig_level_code(2063) == 129, "whole code at or above");
     /* Separate presses: one code, or an eighth, and back. */
@@ -34,6 +40,21 @@ int main(void)
     CHECK(trig_level_step(&run, 2050, +1, true, 5400) == 2052, "slow presses stay fine");
     CHECK(trig_level_step(&run, 2052, +1, false, 9000) == 2064, "up from a fraction: the next code");
     CHECK(trig_level_step(&run, 2052, -1, false, 9900) == 2048, "down from a fraction: the code below");
+    /* Big steps land on round levels counted from 0 V, above and below it.
+     * Negative control: counted from code 0, as before 2026-12-29, the step
+     * down from z + 5x8 codes + 1 would land at 3072, not on z + 5x8 codes. */
+    {
+        const int32_t z = TRIG_LEVEL_ZERO_CODE * 16;
+        trig_level_run_t big = { 20000, -1, 12 };        /* held: 8-code steps */
+        CHECK(trig_level_step(&big, z + 5 * 128 + 16, -1, false, 20100) == z + 5 * 128, "8 codes down lands on 0 V + 40");
+        CHECK(((z + 5 * 128 + 16 - 1) / 128) * 128 != z + 5 * 128, "the negative control can fail");
+        big.n = 12; big.last_ms = 30000;
+        CHECK(trig_level_step(&big, z - 3 * 128 - 16, -1, false, 30100) == z - 4 * 128, "below 0 V too");
+        big.n = 12; big.dir = +1; big.last_ms = 40000;
+        CHECK(trig_level_step(&big, z - 3 * 128 - 16, +1, false, 40100) == z - 3 * 128, "and up");
+        big.n = 12; big.last_ms = 50000;
+        CHECK(trig_level_step(&big, z - 128, +1, false, 50100) == z, "up onto 0 V");
+    }
     /* Held: speeds up, never turns back, reaches the end, and a change of
      * direction or a pause starts small again. Also across the tick wrap. */
     for (int fine = 0; fine < 2; fine++) {

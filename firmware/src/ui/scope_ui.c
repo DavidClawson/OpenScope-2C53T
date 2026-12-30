@@ -33,6 +33,7 @@
 #include "task.h"       /* xTaskGetTickCount — the out-of-scope popup overlay */
 #include "scope_trigger.h"
 #include "trig_edge.h"
+#include "scope_zero.h"
 #include "trig_pos.h"
 #include "scope_mask.h"
 #ifdef FEATURE_FFT
@@ -776,7 +777,7 @@ static inline int16_t autofit_y(const autofit_t *a, uint8_t v)
  * autofit_y_fine() maps v to (y_bot - 2) - (v - mn) * h / span; with h = one
  * division in pixels and span = one division in 1/256 counts
  * (scope_cal_counts_per_div() x 256), the slope is the round step, and mn is
- * chosen so ADC 128 (where the offset references park a centred baseline)
+ * chosen so SCOPE_ZERO_RECORD (128, where the offset references park 0 V)
  * lands on the band's middle. Everything that goes through the transform --
  * trace, compositor, trigger marker, mask bounds, cursor readout -- follows.
  * Out-of-band samples clamp to the band edge, as autofit's do.
@@ -793,7 +794,7 @@ static void fixed_prep(autofit_t *a, const volatile uint8_t *buf,
     a->y_bot = y_bot;
     a->h     = h;
     a->span  = span;
-    a->mn    = 128 * 256 - (((int)y_bot - 2 - y_mid) * span) / h;
+    a->mn    = SCOPE_ZERO_RECORD * 256 - (((int)y_bot - 2 - y_mid) * span) / h;
     a->fr    = fpga_acq_frac(buf);
 }
 

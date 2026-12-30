@@ -14,7 +14,7 @@ int32_t trig_level_q4(int rows, uint8_t fine)
 {
     if (rows < -100) rows = -100;
     if (rows >  100) rows =  100;
-    return clamp_q4(clamp_q4((128 + (rows * 256) / SCOPE_LEVEL_SPAN) * 16) + fine);
+    return clamp_q4(clamp_q4((TRIG_LEVEL_ZERO_CODE + (rows * 256) / SCOPE_LEVEL_SPAN) * 16) + fine);
 }
 
 void trig_level_split(int32_t q4, int16_t *rows, uint8_t *fine)
@@ -41,6 +41,10 @@ int32_t trig_level_step(trig_level_run_t *run, int32_t q4, int dir, bool fine, u
     run->last_ms = now_ms;
     int32_t s = fine ? 2 : 16;
     for (int i = run->n / 4; i > 0 && s < STEP_MAX; i--) s *= 2;
-    /* To the next multiple of the step, so big steps land on round levels. */
-    return clamp_q4(dir > 0 ? (q4 / s + 1) * s : ((q4 - 1) / s) * s);
+    /* To the next multiple of the step from 0 V, so big steps land on round
+     * levels. Floor division: q4 can sit below the zero code. */
+    const int32_t z = TRIG_LEVEL_ZERO_CODE * 16;
+    const int32_t d = dir > 0 ? q4 - z : q4 - z - 1;
+    const int32_t k = (d >= 0 ? d / s : -((-d + s - 1) / s)) + (dir > 0 ? 1 : 0);
+    return clamp_q4(z + k * s);
 }

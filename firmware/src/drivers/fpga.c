@@ -3955,6 +3955,8 @@ uint8_t fpga_acq_trig_code_get(void)      { return acq_trig_code; }
  * comes from scope_geom.h, the renderer's own definition: until 2026-12-15 it
  * was a literal 206 here that had to be kept in step by hand; the softkey
  * bar changed it to 192 and the measurement strip to 168. */
+_Static_assert((int)(-FPGA_ADC_OFFSET) == TRIG_LEVEL_FIRE_OFFSET,
+               "trig_level.h's fire offset is the record's -28");
 uint8_t fpga_trigger_code_from_level(int level)
 {
     return trig_level_code(trig_level_q4(level, 0));

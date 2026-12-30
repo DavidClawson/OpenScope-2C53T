@@ -930,7 +930,7 @@ test-trig-pos: $(BUILD_DIR)/test_trig_pos
 	$<
 
 # Trigger level: sixteenths of an ADC code, saved levels, key steps.
-$(BUILD_DIR)/test_trig_level: tests/test_trig_level.c src/dsp/trig_level.c src/dsp/trig_level.h src/ui/scope_geom.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_trig_level: tests/test_trig_level.c src/dsp/trig_level.c src/dsp/trig_level.h src/dsp/scope_zero.h src/ui/scope_geom.h | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/dsp -Isrc/drivers $< src/dsp/trig_level.c -o $@
 
 .PHONY: test-trig-level
