@@ -33,9 +33,10 @@ named (F-numbers, [findings.md](../findings.md)). Your result confirms it or ret
 | ST-12 | CH1 menu → **Probe** | Popup `CH1 probe 10X`; V/div label ×10. Again: back to 1X. **< Back** returns to the main bar | | |
 | ST-13 | UP ×3, then DOWN ×3 | Popup and top bar step through V/div labels. `~` on provisional ranges, `--` on uncalibrated; never a blank or a stale label | | |
 | ST-14 | RIGHT ×3, then LEFT ×3 | `H=` steps: `500us`, `1ms`, `2ms` … (codes 14+; `641us`, `1.28ms`, `2.56ms` on images before 2026-12-29). The popup fits its box (**F20**). | | |
-| ST-15 | **Arrows** (MOVE) ×3 | Popups in order: `UP/DN: Trig level` → `LT/RT: Position` → `UP/DN: V/div  LT/RT: Time`; the key's value follows (`Trig lvl`, `Position`, `V/div`) and is lit orange while not `V/div`. Each fits its box (**F20**). | | |
+| ST-15 | **Arrows** (MOVE) ×3 | Popups in order: `UP/DN: Trig level` → `UD/LR: Position` → `UP/DN: V/div  LT/RT: Time`; the key's value follows (`Trig lvl`, `Position`, `V/div`) and is lit orange while not `V/div`. Each fits its box (**F20**). | | |
 | ST-16 | **Trigger >**, UP ×4 | Popup `Trig +20 code …`; a dotted level line moves up on CH1; **Level** shows the new code | | |
 | ST-17 | **< Back**, Arrows to `Position`, RIGHT ×3 | Popup `Trig at x=…`; the trigger position moves right | | |
+| ST-17b | Arrows on `Position`, a sine on CH1; UP ×5, then DOWN ×5 | Popups `CH1 pos +0.2 div` … `+1.0 div`: the trace, its `1` ground marker and the dotted trigger line move up one division together, and **Level** keeps its volts. DOWN ×5 brings them back to `+0.0 div`. With Autofit on: `V pos: Autofit is on` | | |
 | ST-18 | OK | `STOP` badge; the trace freezes. Press UP: it should stay frozen (**F06**). OK again: `RUN`. | | |
 | ST-19 | **Measure >**, **Cursors** ×4 | Time → Volt → Time+Volt → off. Each shows its readouts (dt, 1/dt, dV) legibly (**F16**). | | |
 | ST-20 | With cursors on: UP, LEFT; then **< Back** and **Arrows** | UP moves the active cursor; LEFT/RIGHT switch cursors; `Arrows` reads `Cursors`, and pressing it turns them off (`Cursors off: V/div`) | | |

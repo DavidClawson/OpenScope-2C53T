@@ -70,5 +70,12 @@ uint16_t scope_trigger_ch2_last(void);
 uint16_t scope_zero_arm(uint8_t ch, uint8_t range);
 /* Whether the last scope_zero_arm() on ch came from the page. */
 bool scope_zero_from_page(uint8_t ch);
+/* Vertical position (#146): where the NEXT scope_zero_arm() puts 0 V,
+ * SCOPE_ZERO_RECORD + p (scope_zero.h; clamped to its limits). Only the page
+ * can move the zero, so without one the arm ignores it and uses the fixed
+ * values. fpga_apply_vpos() is the one caller that sets it; this module only
+ * keeps it, so a range change re-arms at the same position. */
+void scope_zero_set_pos(uint8_t ch, int p);
+int  scope_zero_pos(uint8_t ch);
 
 #endif /* SCOPE_TRIGGER_H */

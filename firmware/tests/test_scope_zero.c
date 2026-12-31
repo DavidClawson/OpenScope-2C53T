@@ -63,6 +63,30 @@ int main(void)
     /* Negative control: the old byte-0x025 parse (withdrawn 2026-08-17) of
      * the same page must not pass for calibration. */
     CHECK(!scope_zero_code(page + 1, 0, 6, &c) || c != 2635, "a one-byte shift still read 2635");
+    /* Vertical position (#146): the code for position p is stock level 28 + p. */
+    CHECK(SCOPE_VPOS_MIN == -128 && SCOPE_VPOS_MAX == 72, "vpos limits %d..%d", SCOPE_VPOS_MIN, SCOPE_VPOS_MAX);
+    {   uint16_t a, b2;
+        CHECK(scope_zero_level_code(page, 0, 6, SCOPE_ZERO_LEVEL + 25, &a) &&
+              scope_zero_level_code(page, 0, 6, SCOPE_ZERO_LEVEL, &b2) && a > b2 && a - b2 >= 195 && a - b2 <= 200,
+              "25 counts up is ~198 codes on unit #1 r6: %u - %u", a, b2);
+        CHECK(scope_zero_level_code(page, 0, 6, SCOPE_ZERO_LEVEL + SCOPE_VPOS_MAX, &a) && a == 3206, "top position is the upper value: %u", a);
+        CHECK(scope_zero_level_code(page, 0, 6, SCOPE_ZERO_LEVEL + SCOPE_VPOS_MIN, &a) && a == 1619, "bottom position is the baseline: %u", a);
+    }
+    CHECK(scope_vpos_clamp(500) == 72 && scope_vpos_clamp(-500) == -128 && scope_vpos_clamp(-3) == -3, "vpos clamp");
+    /* 24.6 counts a division: a step of 5 counts, on multiples of 5. */
+    CHECK(scope_vpos_step(0, +1, 24.6f) == 5 && scope_vpos_step(0, -1, 24.6f) == -5, "step from 0");
+    CHECK(scope_vpos_step(7, +1, 24.6f) == 10 && scope_vpos_step(7, -1, 24.6f) == 5, "step lands on multiples (+)");
+    CHECK(scope_vpos_step(-7, +1, 24.6f) == -5 && scope_vpos_step(-7, -1, 24.6f) == -10, "step lands on multiples (-)");
+    CHECK(scope_vpos_step(70, +1, 24.6f) == 72 && scope_vpos_step(72, +1, 24.6f) == 72, "step stops at the top");
+    CHECK(scope_vpos_step(-125, -1, 24.6f) == -128 && scope_vpos_step(-128, -1, 24.6f) == -128, "step stops at the bottom");
+    CHECK(scope_vpos_step(3, +1, 0.0f) == 4 && scope_vpos_step(3, -1, 0.0f) == 2, "no gain: one count");
+    {   int p = 0;     /* up and back down returns to 0 exactly */
+        for (int i = 0; i < 9; i++) p = scope_vpos_step(p, +1, 24.6f);
+        for (int i = 0; i < 9; i++) p = scope_vpos_step(p, -1, 24.6f);
+        CHECK(p == 0, "nine up, nine down: %d", p);
+    }
+    CHECK(scope_vpos_tenths(25, 24.6f) == 10 && scope_vpos_tenths(-5, 24.6f) == -2 && scope_vpos_tenths(5, 0.0f) == 0,
+          "tenths %d %d", scope_vpos_tenths(25, 24.6f), scope_vpos_tenths(-5, 24.6f));
     printf("scope_zero: %s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

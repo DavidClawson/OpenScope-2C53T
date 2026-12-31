@@ -237,7 +237,7 @@ class TestRefusalsReachTheModel(unittest.TestCase):
 BENCH_LINES = (
     "fpga scope timebase 1A", "fpga scope range 3 1", "fpga scope center ch2 4",
     "fpga scope vdiv 1 5", "fpga scope trigmode normal", "fpga scope level -20",
-    "fpga scope edge falling", "fpga scope hpos 125", "fpga scope softtrig on",
+    "fpga scope edge falling", "fpga scope hpos 125", "fpga scope softtrig on", "fpga scope vpos 1 25",
     "trig 3 40", "trig raw 2048", "trig2 raw 100", "mode meter 1", "mode 0", "mode",
     "fpga postedge 0", "fpga acqbr off", "fpga pairgap 0", "fpga rearm off",
     "fpga scope measure 3", "fpga scope freq", "spi3 read 1024", "spi3 opread 04 1026 dump",

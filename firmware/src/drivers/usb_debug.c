@@ -2973,13 +2973,42 @@ static void cmd_fpga_scope_zero(const char *args)
         const uint8_t r = ch ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx;
         if (arm) scope_zero_arm(ch, r);
         uint16_t want = 0;
-        const bool page = scope_zero_code((const uint8_t *)0x08006000u, ch, r, &want);
-        usb_debug_printf("CH%u range %u: %s %u in force; factory page: %s%u\r\n",
-                         (unsigned)(ch + 1), (unsigned)r, ch ? "TMR13" : "DAC1",
+        /* At the channel's vertical position (`fpga scope vpos`), 0 = centre. */
+        const bool page = scope_zero_level_code((const uint8_t *)0x08006000u, ch, r,
+                                                SCOPE_ZERO_LEVEL + scope_zero_pos(ch), &want);
+        usb_debug_printf("CH%u range %u pos %d: %s %u in force; factory page: %s%u\r\n",
+                         (unsigned)(ch + 1), (unsigned)r, scope_zero_pos(ch), ch ? "TMR13" : "DAC1",
                          (unsigned)(ch ? scope_trigger_ch2_last() : scope_trigger_dac_last()),
                          page ? "" : "no plausible pair, fallback ",
                          (unsigned)(page ? want : (ch ? SCOPE_ZERO_FALLBACK_CH2 : SCOPE_ZERO_FALLBACK_CH1)));
     }
+}
+
+/* `fpga scope vpos [1|2 <counts>]` -- the vertical position (#146): 0 V at
+ * record 128 + counts. Sets it through fpga_apply_vpos(), the button's path,
+ * then prints both channels and the trigger code, which moves with its
+ * source's 0 V. */
+static void cmd_fpga_scope_vpos(const char *args)
+{
+    while (*args == ' ') args++;
+    if (*args) {
+        char *e;
+        const long ch = strtol(args, &e, 10);
+        const long p  = strtol(e, NULL, 10);
+        if ((ch != 1 && ch != 2) || e == args) {
+            usb_debug_printf("usage: fpga scope vpos [1|2 <counts %d..%d>]\r\n", SCOPE_VPOS_MIN, SCOPE_VPOS_MAX);
+            return;
+        }
+        if (!fpga_apply_vpos((uint8_t)(ch - 1), (int)p))
+            usb_debug_printf("CH%ld vpos REFUSED (no page pair, CH2 reference off, or acq would not park)\r\n", ch);
+    }
+    for (uint8_t c = 0; c < 2; c++)
+        usb_debug_printf("CH%u vpos %d (0 V at record %d)%s\r\n", (unsigned)(c + 1), fpga_vpos_get(c),
+                         SCOPE_ZERO_RECORD + fpga_vpos_get(c), scope_zero_from_page(c) ? "" : ", no page: fixed");
+    const unsigned q = (unsigned)fpga_acq_trig_q4_get();
+    usb_debug_printf("trigger CH%u code %u.%02u, 0 V at code %d\r\n", (unsigned)(fpga_acq_trig_source_get() + 1u),
+                     q >> 4, (q & 15u) * 100u / 16u,
+                     TRIG_LEVEL_ZERO_CODE + fpga_vpos_get(fpga_acq_trig_source_get()));
 }
 
 static void cmd_fpga_scope_coupling(const char *args)
@@ -8672,6 +8701,8 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga scope hpos [column]        Screen column of the trigger point (default 160)\r\n"),
     CMD_A("fpga scope zero", cmd_fpga_scope_zero, 0,
           "fpga scope zero [arm]           0 V offset code per channel vs the factory page\r\n"),
+    CMD_A("fpga scope vpos", cmd_fpga_scope_vpos, 0,
+          "fpga scope vpos [1|2 <counts>]  Vertical position: 0 V at record 128 + counts\r\n"),
     CMD_A("fpga scope coupling", cmd_fpga_scope_coupling, 0,
           "fpga scope coupling             Coupling label vs PD12/PD13 relay pins (read-only)\r\n"),
     CMD_A("fpga scope source", cmd_fpga_scope_source, 0,

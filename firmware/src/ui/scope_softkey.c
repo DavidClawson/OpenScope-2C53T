@@ -123,7 +123,8 @@ static void skv_trig_slope(char *b, uint8_t n)
  * level: the inert-controls lesson. */
 static void skv_trig_level(char *b, uint8_t n)
 {
-    scope_fmt_trig_level(b, n, NULL, scope_key_trig_q4(), scope_key_trig_v_per_count());
+    scope_fmt_trig_level(b, n, NULL, scope_key_trig_q4(), scope_key_trig_zero_q4(),
+                         scope_key_trig_v_per_count());
 }
 /* Lit only while the arrows really set the level: the time view, no cursors
  * (cursors take the arrows first). */

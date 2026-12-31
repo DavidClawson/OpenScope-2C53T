@@ -41,4 +41,13 @@ uint8_t trig_level_code(int32_t q4);
 typedef struct { uint32_t last_ms; int8_t dir; uint8_t n; } trig_level_run_t;
 int32_t trig_level_step(trig_level_run_t *run, int32_t q4, int dir, bool fine, uint32_t now_ms);
 
+/* The same about a 0 V at zero_q4 (sixteenths) instead of code 156: the
+ * vertical position (#146) moves a channel's 0 V. Only the wire's code is
+ * clamped (TRIG_LEVEL_Q4_MIN..MAX); rows still span +-100 about the zero, so
+ * the split clamps a level they cannot say to their end. */
+int32_t trig_level_q4_at(int rows, uint8_t fine, int32_t zero_q4);
+void    trig_level_split_at(int32_t q4, int32_t zero_q4, int16_t *rows, uint8_t *fine);
+int32_t trig_level_step_at(trig_level_run_t *run, int32_t q4, int dir, bool fine, uint32_t now_ms,
+                           int32_t zero_q4);
+
 #endif

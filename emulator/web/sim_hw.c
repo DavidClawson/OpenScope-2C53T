@@ -64,6 +64,8 @@ static const channel_state_t *chan(int ch)
  * arms (DAC1 2048, TMR13 2544) and `fpga scope center` put a centred baseline
  * on the instrument, and where the fixed-scale view draws 0 V. Until
  * 2026-12-29 0 V was raw 128 (record 100), which only autofit could hide. */
+static int vpos[2];                     /* vertical position (#146): 0 V at record 128 + vpos */
+
 static double adc(int ch, double t)
 {
     const src_t *s = &presets[preset][ch];
@@ -72,7 +74,7 @@ static double adc(int ch, double t)
     if (c->coupling != COUPLING_GND)
         v = volts(s, t) + (c->coupling == COUPLING_DC ? s->dc : 0);
     const float k = scope_cal_volts_per_count((uint8_t)(ch + 1), c->vdiv_idx);
-    return 128.0 - (double)FPGA_ADC_OFFSET + (k > 0 ? v / k : 0);
+    return 128.0 + vpos[ch] - (double)FPGA_ADC_OFFSET + (k > 0 ? v / k : 0);
 }
 
 /* ── scope capture ──────────────────────────────────────────────────── */
@@ -176,7 +178,37 @@ int32_t  fpga_acq_trig_q4_get(void)        { return trig_q4; }
 
 static bool reprime(void) { next_capture = xTaskGetTickCount() + 30; return true; }
 bool fpga_apply_timebase(uint8_t code)     { rate_idx = code; return reprime(); }
-bool fpga_apply_trigger_source(uint8_t s)  { trig_src = s; return reprime(); }
+static int32_t q4_clamp(int32_t q4)
+{
+    return q4 < TRIG_LEVEL_Q4_MIN ? TRIG_LEVEL_Q4_MIN : q4 > TRIG_LEVEL_Q4_MAX ? TRIG_LEVEL_Q4_MAX : q4;
+}
+/* As fpga.c: the level keeps its volts when its source's 0 V moves. */
+bool fpga_apply_trigger_source(uint8_t s)
+{
+    if (s > 1u) return false;
+    const int32_t d = (int32_t)(vpos[s] - vpos[trig_src]) * 16;
+    trig_src = s;
+    if (d) {
+        scope_state_t *ss = scope_state_get();
+        trig_q4 = q4_clamp(trig_q4 + d);
+        trig_level_split_at(trig_q4, (TRIG_LEVEL_ZERO_CODE + vpos[trig_src]) * 16, &ss->trigger.level, &ss->trigger.fine);
+    }
+    return reprime();
+}
+int  fpga_vpos_get(uint8_t ch) { return vpos[ch ? 1 : 0]; }
+bool fpga_apply_vpos(uint8_t ch, int p)
+{
+    if (ch > 1u) return false;
+    p = scope_vpos_clamp(p);
+    const int old = vpos[ch];
+    vpos[ch] = p;
+    if (ch == trig_src && p != old) {
+        scope_state_t *ss = scope_state_get();
+        trig_q4 = q4_clamp(trig_q4 + (int32_t)(p - old) * 16);
+        trig_level_split_at(trig_q4, (TRIG_LEVEL_ZERO_CODE + p) * 16, &ss->trigger.level, &ss->trigger.fine);
+    }
+    return reprime();
+}
 bool fpga_apply_vdiv(uint8_t ch, uint8_t i){ (void)ch; (void)i; return reprime(); }
 bool fpga_apply_coupling(uint8_t ch, uint8_t c) { (void)ch; (void)c; return reprime(); }
 void fpga_apply_channel_routing(void)      { }
@@ -187,7 +219,7 @@ bool fpga_apply_trigger_q4(int32_t q4)
     if (q4 < TRIG_LEVEL_Q4_MIN) q4 = TRIG_LEVEL_Q4_MIN;
     if (q4 > TRIG_LEVEL_Q4_MAX) q4 = TRIG_LEVEL_Q4_MAX;
     trig_q4 = (q4 + 8) & ~15;           /* stock's design takes whole codes */
-    trig_level_split(trig_q4, &ss->trigger.level, &ss->trigger.fine);
+    trig_level_split_at(trig_q4, (TRIG_LEVEL_ZERO_CODE + vpos[trig_src]) * 16, &ss->trigger.level, &ss->trigger.fine);
     return reprime();
 }
 void fpga_acq_single_rearm(void) { single_done = false; reprime(); }
@@ -333,7 +365,7 @@ void sim_hw_init(void)
     GPIOC->idt |= 1u << 8;              /* POWER (PC8) is active low */
     fpga.initialized = true;
     rate_idx = scope_state_get()->timebase_idx;
-    fpga_apply_trigger_q4(trig_level_q4(scope_state_get()->trigger.level, 0));
+    fpga_apply_trigger_q4(trig_level_q4_at(scope_state_get()->trigger.level, 0, (TRIG_LEVEL_ZERO_CODE + vpos[trig_src]) * 16));
 }
 
 void sim_hw_tick(void)

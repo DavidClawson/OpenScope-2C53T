@@ -3957,9 +3957,17 @@ uint8_t fpga_acq_trig_code_get(void)      { return acq_trig_code; }
  * bar changed it to 192 and the measurement strip to 168. */
 _Static_assert((int)(-FPGA_ADC_OFFSET) == TRIG_LEVEL_FIRE_OFFSET,
                "trig_level.h's fire offset is the record's -28");
+/* The saved/remote level counts from the trigger source's 0 V, which the
+ * vertical position (#146) moves off code 156: this is where it is on the
+ * wire, in sixteenths of a code. */
+static int32_t trig_zero_q4(void);
+static int32_t trig_q4_clamp(int32_t q4)
+{
+    return q4 < TRIG_LEVEL_Q4_MIN ? TRIG_LEVEL_Q4_MIN : q4 > TRIG_LEVEL_Q4_MAX ? TRIG_LEVEL_Q4_MAX : q4;
+}
 uint8_t fpga_trigger_code_from_level(int level)
 {
-    return trig_level_code(trig_level_q4(level, 0));
+    return trig_level_code(trig_level_q4_at(level, 0, trig_zero_q4()));
 }
 uint16_t fpga_acq_rearm_wait_get(void)  { return acq_rearm_wait_ms; }
 bool fpga_acq_gate_get(void)          { return acq_gate_enable; }
@@ -4015,7 +4023,7 @@ bool fpga_apply_timebase(uint8_t code)
  * acquisition task would not park, in which case nothing was written. */
 bool fpga_apply_trigger_level(int level)
 {
-    return fpga_apply_trigger_q4(trig_level_q4(level, 0));
+    return fpga_apply_trigger_q4(trig_level_q4_at(level, 0, trig_zero_q4()));
 }
 
 /* Reg 0x08 and the record of it; the caller owns SPI3. Our design takes the
@@ -4047,7 +4055,7 @@ bool fpga_apply_trigger_q4(int32_t q4)
     if (!fpga_acq_pause())
         return false;
     trig_level_write(q4);
-    trig_level_split(acq_trig_q4, &ss->trigger.level, &ss->trigger.fine);
+    trig_level_split_at(acq_trig_q4, trig_zero_q4(), &ss->trigger.level, &ss->trigger.fine);
     acq_reprime_req = true;
     fpga_acq_resume();
     return true;
@@ -4060,17 +4068,69 @@ bool fpga_apply_trigger_q4(int32_t q4)
  * refusal while the hardware kept triggering on CH1. */
 static volatile uint8_t acq_trig_src;          /* 0 CH1, 1 CH2: what is in force */
 uint8_t fpga_acq_trig_source_get(void) { return acq_trig_src; }
+static int32_t trig_zero_q4(void)
+{
+    return ((int32_t)TRIG_LEVEL_ZERO_CODE + scope_zero_pos(acq_trig_src)) * 16;
+}
 
+/* A source with its 0 V somewhere else (vertical position) takes the level
+ * with it: the code moves by the difference, so the level keeps its volts. */
 bool fpga_apply_trigger_source(uint8_t src)
 {
     if (src > 1u)
         return false;
     if (!fpga_acq_pause())
         return false;
+    const int32_t d = ((int32_t)scope_zero_pos(src) - (int32_t)scope_zero_pos(acq_trig_src)) * 16;
     fpga_scope_write_reg(0x06, src);
     acq_trig_src = src;
+    if (d != 0) {
+        scope_state_t *ss = scope_state_get();
+        trig_level_write(trig_q4_clamp(acq_trig_q4 + d));
+        trig_level_split_at(acq_trig_q4, trig_zero_q4(), &ss->trigger.level, &ss->trigger.fine);
+    }
     acq_reprime_req = true;
     fpga_acq_resume();
+    return true;
+}
+
+int fpga_vpos_get(uint8_t ch) { return scope_zero_pos(ch ? 1u : 0u); }
+
+/* Vertical position (#146): 0 V at record 128 + p on channel ch (0/1), by
+ * re-arming its offset reference from the factory page at stock level
+ * 28 + p (scope_zero.h). The plot keeps record 128 on the band's middle, so
+ * the trace moves; when ch is the trigger source the level's code moves
+ * with it and keeps its volts. Refused (false, nothing changed) without a
+ * page pair for the channel, for CH2 in a build whose CH2 reference is not
+ * driven, or when the acquisition task will not park. */
+bool fpga_apply_vpos(uint8_t ch, int p)
+{
+    if (ch > 1u)
+        return false;
+#if !FPGA_CH2_TRIGGER
+    if (ch == 1u)
+        return false;
+#endif
+    if (!scope_zero_from_page(ch))
+        return false;
+    p = scope_vpos_clamp(p);
+    const int old = scope_zero_pos(ch);
+    if (p == old)
+        return true;
+    scope_state_t *ss = scope_state_get();
+    uint8_t r = ch ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx;
+    if (r >= VDIV_COUNT) r = (uint8_t)(VDIV_COUNT - 1);
+    const bool src = (ch == acq_trig_src);
+    if (src && !fpga_acq_pause())
+        return false;
+    scope_zero_set_pos(ch, p);
+    scope_zero_arm(ch, r);
+    if (src) {
+        trig_level_write(trig_q4_clamp(acq_trig_q4 + (int32_t)(p - old) * 16));
+        trig_level_split_at(acq_trig_q4, trig_zero_q4(), &ss->trigger.level, &ss->trigger.fine);
+        acq_reprime_req = true;
+        fpga_acq_resume();
+    }
     return true;
 }
 
@@ -5432,10 +5492,11 @@ uint8_t fpga_trigger_reconcile_code(void) { return fpga_trig_reconcile_code; }
 void fpga_reconcile_trigger_after_arm(void)
 {
     scope_state_t *ss = scope_state_get();
-    trig_level_write(trig_level_q4(ss->trigger.level, ss->trigger.fine));
-    fpga_trig_reconcile_code = acq_trig_code;
     /* And the source, which the arm burst leaves at 0x00 (CH1). */
     const uint8_t src = (ss->trigger.source == TRIG_SRC_CH2) ? 1u : 0u;
+    trig_level_write(trig_level_q4_at(ss->trigger.level, ss->trigger.fine,
+                                      ((int32_t)TRIG_LEVEL_ZERO_CODE + scope_zero_pos(src)) * 16));
+    fpga_trig_reconcile_code = acq_trig_code;
     SPI3_CS_ASSERT();
     spi3_xfer(0x06);
     spi3_xfer(src);

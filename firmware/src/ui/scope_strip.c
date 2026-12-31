@@ -4,7 +4,6 @@
 #include "scope_strip.h"
 #include "lcd.h"
 #include "font.h"
-#include "../dsp/trig_level.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -54,12 +53,12 @@ void scope_fmt_volts_signed(char *b, unsigned n, float v)
 }
 
 void scope_fmt_trig_level(char *b, unsigned n, const char *prefix,
-                          int32_t q4, float v_per_count)
+                          int32_t q4, int32_t zero_q4, float v_per_count)
 {
     if (prefix == NULL) prefix = "";
     if (v_per_count > 0.0f) {
         char v[14];
-        const int32_t d = q4 - (int32_t)TRIG_LEVEL_ZERO_CODE * 16;
+        const int32_t d = q4 - zero_q4;
         scope_fmt_volts_signed(v, sizeof v, (float)d / 16.0f * v_per_count);
         snprintf(b, n, "%s%s", prefix, v);
         return;

@@ -27,3 +27,28 @@ bool scope_zero_level_code(const uint8_t *page, uint8_t ch, uint8_t range,
     *code = (uint16_t)(c > 4095 ? 4095 : c);
     return true;
 }
+
+static int vpos_unit(float counts_per_div)
+{
+    const int u = (int)(counts_per_div / 5.0f + 0.5f);
+    return u < 1 ? 1 : u;
+}
+
+int scope_vpos_step(int p, int dir, float counts_per_div)
+{
+    const int u = vpos_unit(counts_per_div);
+    /* floor(p / u) for either sign */
+    const int k = p >= 0 ? p / u : -((-p + u - 1) / u);
+    int n;
+    if (dir > 0)      n = (k + 1) * u;
+    else if (dir < 0) n = (p == k * u ? k - 1 : k) * u;
+    else              n = p;
+    return scope_vpos_clamp(n);
+}
+
+int scope_vpos_tenths(int p, float counts_per_div)
+{
+    if (counts_per_div <= 0.0f) return 0;
+    const float t = (float)p * 10.0f / counts_per_div;
+    return (int)(t >= 0.0f ? t + 0.5f : t - 0.5f);
+}

@@ -126,6 +126,28 @@ def time_check(tmp):
     return []
 
 
+def vpos_check(tmp):
+    """Vertical position (#146): Arrows on Position, UP x5 moves CH1 up one
+    division (21 px), DOWN x5 brings it back to the middle row (102). The
+    trace's centre is the measure, as in scale_check; the unmoved case is the
+    control there."""
+    out = []
+    for name, extra, want in (("up", ["up"] * 5, 102 - 21),
+                              ("up-down", ["up"] * 5 + ["down"] * 5, 102)):
+        f = tmp / f"vpos-{name}.ppm"
+        run([SHOTS, f, "ch2", "ch2", "move", "move", *extra, "2000"])
+        rows = ch1_trace_rows(pixels(f))
+        if not rows:
+            out.append(f"vpos {name}: no CH1 trace found")
+            continue
+        mid = (max(rows) + min(rows)) / 2
+        if abs(mid - want) > 2:
+            out.append(f"vpos {name}: centre row {mid:.0f}, should be {want}")
+        else:
+            print(f"ok   vpos {name}: centre row {mid:.0f}")
+    return out
+
+
 def main():
     screens = json.loads((HERE / "screens.json").read_text())
     failed, seen = 0, {}
@@ -137,7 +159,7 @@ def main():
             print(f"{'FAIL' if bad else 'ok  '} {sid}{': ' + '; '.join(bad) if bad else ''}")
             failed += bool(bad)
     with tempfile.TemporaryDirectory() as t:
-        for e in scale_check(Path(t)) + time_check(Path(t)):
+        for e in scale_check(Path(t)) + time_check(Path(t)) + vpos_check(Path(t)):
             print(f"FAIL scale {e}")
             failed += 1
     print(f"{len(screens) - failed}/{len(screens)} screens pass; browser build "

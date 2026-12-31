@@ -197,14 +197,19 @@ void scope_trigger_ch2_set(int range, int level)
 }
 
 /* 0 V on the centre line for this channel and range (scope_zero.h): the
- * unit's factory page at level +28, or the fixed boot arm (DAC1 2048, TMR13
+ * unit's factory page at level +28 (+ the vertical position), or the fixed boot arm (DAC1 2048, TMR13
  * 2544) when the page holds no plausible pair. */
 static uint8_t zero_from_page[2];
+static int16_t zero_pos[2];
+
+void scope_zero_set_pos(uint8_t ch, int p) { zero_pos[ch ? 1 : 0] = (int16_t)scope_vpos_clamp(p); }
+int  scope_zero_pos(uint8_t ch)            { return zero_pos[ch ? 1 : 0]; }
 
 uint16_t scope_zero_arm(uint8_t ch, uint8_t range)
 {
     uint16_t code;
-    const bool ok = scope_zero_code(FACTORY_CAL_PAGE, ch ? 1u : 0u, range, &code);
+    const bool ok = scope_zero_level_code(FACTORY_CAL_PAGE, ch ? 1u : 0u, range,
+                                          SCOPE_ZERO_LEVEL + zero_pos[ch ? 1 : 0], &code);
     if (!ok)
         code = ch ? SCOPE_ZERO_FALLBACK_CH2 : SCOPE_ZERO_FALLBACK_CH1;
     zero_from_page[ch ? 1 : 0] = ok ? 1u : 0u;

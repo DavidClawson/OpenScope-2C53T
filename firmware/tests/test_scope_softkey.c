@@ -85,7 +85,9 @@ void scope_key_view(void)      { actions++; scope_view = (scope_view_t)((scope_v
 void scope_key_fft_window(void){ actions++; g_fft.window = (fft_window_t)((g_fft.window + 1) % FFT_WINDOW_COUNT); }
 static int32_t g_trig_q4 = 254 * 16;   /* the widest code text */
 static float   g_trig_vpc = 0.0f;       /* 0 = no gain: the code */
+static int32_t g_trig_zero = 156 * 16;  /* 0 V; vertical position moves it */
 int32_t scope_key_trig_q4(void) { return g_trig_q4; }
+int32_t scope_key_trig_zero_q4(void) { return g_trig_zero; }
 float   scope_key_trig_v_per_count(void) { return g_trig_vpc; }
 
 /* ── helpers ──────────────────────────────────────────────────────── */
@@ -278,15 +280,19 @@ int main(void)
     }
 
     /* 6b: the Level value in volts (#146) fits its cell at every level from
-     * code 28 to 254, half codes too, and at every gain from 0.1 mV to 3 V a
-     * count (the table spans about 0.4 mV x1 to 0.2 V x10). */
+     * code 28 to 254, half codes too, at every gain from 0.1 mV to 3 V a
+     * count (the table spans about 0.4 mV x1 to 0.2 V x10), with 0 V at the
+     * centre and at both ends of the vertical position's travel. */
     {
         reset_world();
         softkey_bar_press(scope_softkey_bar(), 2);           /* Trigger > */
         const softkey_t *k = &scope_softkey_bar()->key[2];
         CHECK(k->value != NULL && strcmp(k->label, "Level") == 0, "trigger menu key 2 is not Level");
         int worst = 0; char wv[SOFTKEY_VALUE_MAX] = "";
+        static const int32_t zeros[] = { 156 * 16, 28 * 16, 228 * 16 };
+        for (unsigned zi = 0; zi < 3; zi++)
         for (float vpc = 0.0001f; vpc < 3.0f; vpc *= 1.07f) {
+                g_trig_zero = zeros[zi];
             for (int32_t q4 = 28 * 16; q4 <= 254 * 16; q4 += 8) {
                 char v[SOFTKEY_VALUE_MAX];
                 g_trig_q4 = q4; g_trig_vpc = vpc;
@@ -297,7 +303,7 @@ int main(void)
             }
         }
         CHECK(worst <= CELL_TEXT_W, "widest Level value '%s' is %d px, cell holds %d", wv, worst, CELL_TEXT_W);
-        g_trig_q4 = 156 * 16; g_trig_vpc = 0.0f;
+        g_trig_q4 = 156 * 16; g_trig_vpc = 0.0f; g_trig_zero = 156 * 16;
         char v[SOFTKEY_VALUE_MAX];
         k->value(v, sizeof v);
         CHECK(strcmp(v, "code 156") == 0, "Level without a gain shows '%s', want the code", v);

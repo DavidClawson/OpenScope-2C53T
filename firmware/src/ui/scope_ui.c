@@ -295,12 +295,31 @@ static int16_t band_mid(const scope_state_t *ss, int ch)
     return (int16_t)((top + bot) / 2);
 }
 
+static float band_counts_per_div(int8_t ch);     /* below */
+
+/* Where a channel's 0 V is drawn: the band's middle (record 128), moved by
+ * its vertical position (#146) on the fixed scale. On autofit the position
+ * is refused and stays 0. Held inside the plot, so a 0 V off the top or
+ * bottom shows as a marker at the edge rather than vanishing. */
+static int16_t ground_y(const scope_state_t *ss, int ch)
+{
+    int y = band_mid(ss, ch) - (ch ? ss->ch2.position : ss->ch1.position);
+    const float cpd = band_counts_per_div((int8_t)ch);
+    if (cpd > 0.0f) {
+        const float d = (float)fpga_vpos_get((uint8_t)ch) * (float)SCOPE_GRID_PX / cpd;
+        y -= (int)(d >= 0.0f ? d + 0.5f : d - 0.5f);
+    }
+    if (y < SCOPE_TOP + 2) y = SCOPE_TOP + 2;
+    if (y > SCOPE_BOT - 3) y = SCOPE_BOT - 3;
+    return (int16_t)y;
+}
+
 static void draw_ground_markers(const scope_state_t *ss, const theme_t *th)
 {
     /* CH1 ground marker — small right-pointing arrow with "1" */
     if (ss->ch1.enabled) {
-        int16_t ch1_y = band_mid(ss, 0) - ss->ch1.position;
-        if (ch1_y >= SCOPE_TOP + 2 && ch1_y <= SCOPE_BOT - 3) {
+        int16_t ch1_y = ground_y(ss, 0);
+        {
             lcd_set_pixel(0, (uint16_t)ch1_y, th->ch1);
             lcd_set_pixel(1, (uint16_t)ch1_y, th->ch1);
             lcd_set_pixel(2, (uint16_t)ch1_y, th->ch1);
@@ -316,8 +335,8 @@ static void draw_ground_markers(const scope_state_t *ss, const theme_t *th)
 
     /* CH2 ground marker */
     if (ss->ch2.enabled) {
-        int16_t ch2_y = band_mid(ss, 1) - ss->ch2.position;
-        if (ch2_y >= SCOPE_TOP + 2 && ch2_y <= SCOPE_BOT - 3) {
+        int16_t ch2_y = ground_y(ss, 1);
+        {
             lcd_set_pixel(0, (uint16_t)ch2_y, th->ch2);
             lcd_set_pixel(1, (uint16_t)ch2_y, th->ch2);
             lcd_set_pixel(2, (uint16_t)ch2_y, th->ch2);

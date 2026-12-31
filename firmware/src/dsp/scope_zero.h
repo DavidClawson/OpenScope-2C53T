@@ -52,4 +52,26 @@ static inline bool scope_zero_code(const uint8_t *page, uint8_t ch, uint8_t rang
     return scope_zero_level_code(page, ch, range, SCOPE_ZERO_LEVEL, code);
 }
 
+/* Vertical position (#146): 0 V at record SCOPE_ZERO_RECORD + p, i.e. stock
+ * level SCOPE_ZERO_LEVEL + p, one record count a level step (the +28 that
+ * centres 0 V is the same assumption, bench-checked on ranges 3-9). The
+ * fixed-scale plot keeps record 128 on the band's middle, so the trace and
+ * its ground marker move up by p counts. The formula's level range sets the
+ * limits: 0 V from record 0 up to record 200. */
+#define SCOPE_VPOS_MIN  (-100 - SCOPE_ZERO_LEVEL)
+#define SCOPE_VPOS_MAX  (100 - SCOPE_ZERO_LEVEL)
+
+static inline int scope_vpos_clamp(int p)
+{
+    return p < SCOPE_VPOS_MIN ? SCOPE_VPOS_MIN : p > SCOPE_VPOS_MAX ? SCOPE_VPOS_MAX : p;
+}
+
+/* One UP/DOWN press: a fifth of a division (counts_per_div / 5, at least one
+ * count), landing on multiples of that step counted from 0 so the centre is
+ * always reachable. counts_per_div <= 0 (no gain) steps one count. */
+int scope_vpos_step(int p, int dir, float counts_per_div);
+
+/* p in tenths of a division, rounded to nearest (0 without a gain). */
+int scope_vpos_tenths(int p, float counts_per_div);
+
 #endif

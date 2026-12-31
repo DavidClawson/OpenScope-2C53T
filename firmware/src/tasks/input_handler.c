@@ -420,7 +420,8 @@ void scope_key_arrows(void)
         scope_show_popup("Cursors off: V/div");
         return;
     }
-    /* V/div -> Trig level (UP/DN) -> Position (LT/RT) -> Mask tolerance
+    /* V/div -> Trig level (UP/DN) -> Position (UP/DN vertical, LT/RT
+     * horizontal) -> Mask tolerance
      * (only while a mask exists). The level has had a control since
      * 2026-09-22; before that reg 0x08 had none. */
     if (mask_focus_active()) {
@@ -432,7 +433,7 @@ void scope_key_arrows(void)
     } else if (scope_trig_level_focus) {
         scope_trig_level_focus = false;
         scope_hpos_focus = true;
-        scope_show_popup("LT/RT: Position");
+        scope_show_popup("UD/LR: Position");
     } else if (scope_mask_state() != MASK_PF_EMPTY) {
         scope_hpos_focus = false;
         scope_mask_focus = true;
@@ -551,7 +552,34 @@ static void trig_source_follow_channels(void)
 static void trig_level_text(const char *what, char *pb, size_t n)
 {
     if (what == NULL) snprintf(pb, n, "Trig level NOT SET");
-    else scope_fmt_trig_level(pb, (unsigned)n, what, fpga_acq_trig_q4_get(), scope_key_trig_v_per_count());
+    else scope_fmt_trig_level(pb, (unsigned)n, what, fpga_acq_trig_q4_get(), scope_key_trig_zero_q4(),
+                              scope_key_trig_v_per_count());
+}
+
+/* UP/DOWN with the arrows on Position: the active channel's vertical
+ * position, a fifth of a division a press (#146). It moves the offset
+ * reference, so it only shows on the fixed scale: autofit would re-centre
+ * the trace and hide it, so it is refused there rather than appear to do
+ * nothing. The popup reads back what fpga.c holds, not the request. */
+static void vpos_key(int dir, char *pb, size_t n)
+{
+    const scope_state_t *ss = scope_state_get();
+    const uint8_t ch = active_channel ? 1u : 0u;
+    const uint8_t r  = ch ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx;
+    if (!ss->true_scale) {
+        snprintf(pb, n, "V pos: Autofit is on");
+        return;
+    }
+    const float cpd = scope_cal_counts_per_div((uint8_t)(ch + 1u), r);
+    const bool ok = fpga_apply_vpos(ch, scope_vpos_step(fpga_vpos_get(ch), dir, cpd));
+    if (!ok) {
+        snprintf(pb, n, "CH%c pos NOT SET", ch ? '2' : '1');
+        return;
+    }
+    const int t = scope_vpos_tenths(fpga_vpos_get(ch), cpd);
+    int a = t < 0 ? -t : t;
+    if (a > 999) a = 999;               /* the travel is about +-5 div; bounds the text */
+    snprintf(pb, n, "CH%c pos %c%d.%d div", ch ? '2' : '1', t < 0 ? '-' : '+', a / 10, a % 10);
 }
 
 /* UP/DOWN on the level: one ADC code a press (an eighth while averaging),
@@ -560,7 +588,10 @@ static void trig_level_key(int dir, char *pb, size_t n)
 {
     static trig_level_run_t run;
     const uint32_t now = (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
-    const int32_t q4 = trig_level_step(&run, fpga_acq_trig_q4_get(), dir, fpga_acq_fine_level(), now);
+    /* Stepped about the source's 0 V, so the round levels stay round when
+     * the vertical position has moved it off code 156. */
+    const int32_t q4 = trig_level_step_at(&run, fpga_acq_trig_q4_get(), dir, fpga_acq_fine_level(), now,
+                                          scope_key_trig_zero_q4());
     trig_level_text(fpga_apply_trigger_q4(q4) ? "Trig level " : NULL, pb, n);
 }
 
@@ -596,6 +627,10 @@ void scope_key_trig_50(void)
 }
 
 int32_t scope_key_trig_q4(void) { return fpga_acq_trig_q4_get(); }
+int32_t scope_key_trig_zero_q4(void)
+{
+    return ((int32_t)TRIG_LEVEL_ZERO_CODE + fpga_vpos_get(fpga_acq_trig_source_get())) * 16;
+}
 
 /* The source the comparator watches (reg 0x06 as written), at the range its
  * channel is drawn at, so the volts match the trace the level is drawn on. */
@@ -1105,6 +1140,10 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
             trig_level_key(+1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
+        else if (current_mode == MODE_OSCILLOSCOPE && scope_hpos_focus) {
+            vpos_key(+1, pb, sizeof(pb));
+            popup_and_redraw(dq, pb);
+        }
         else if (current_mode == MODE_OSCILLOSCOPE) {
             channel_state_t *ch = (active_channel == 0) ? &ss->ch1 : &ss->ch2;
             scope_adjust_vdiv(ch, 1);
@@ -1180,6 +1219,10 @@ uint8_t input_handle_button(button_id_t button, QueueHandle_t dq)
         }
         else if (current_mode == MODE_OSCILLOSCOPE && scope_trig_level_focus) {
             trig_level_key(-1, pb, sizeof(pb));
+            popup_and_redraw(dq, pb);
+        }
+        else if (current_mode == MODE_OSCILLOSCOPE && scope_hpos_focus) {
+            vpos_key(-1, pb, sizeof(pb));
             popup_and_redraw(dq, pb);
         }
         else if (current_mode == MODE_OSCILLOSCOPE) {

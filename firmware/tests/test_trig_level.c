@@ -72,6 +72,41 @@ int main(void)
         CHECK(trig_level_step(&run, TRIG_LEVEL_Q4_MAX, +1, fine, t + 9000) == TRIG_LEVEL_Q4_MAX, "stops at the top");
         CHECK(trig_level_step(&run, TRIG_LEVEL_Q4_MIN, -1, fine, t + 18000) == TRIG_LEVEL_Q4_MIN, "stops at the bottom");
     }
+    /* A moved 0 V (vertical position, #146): 0 V anywhere from code 28 to
+     * 228. The wire's whole range stays reachable by stepping, every split
+     * fits `fine`, and what the rows can say round-trips. */
+    for (int32_t zc = 28; zc <= 228; zc += 25) {
+        const int32_t z = zc * 16;
+        CHECK(trig_level_q4_at(0, 0, z) == z, "zero %d: rows 0 is 0 V", (int)zc);
+        trig_level_run_t run = {0};
+        int32_t q = z;
+        uint32_t t = 100000;
+        for (int i = 0; i < 400; i++, t += 150) q = trig_level_step_at(&run, q, +1, false, t, z);
+        CHECK(q == TRIG_LEVEL_Q4_MAX, "zero %d: held UP stops at %d, not the top", (int)zc, (int)q);
+        t += 10000;
+        for (int i = 0; i < 400; i++, t += 150) q = trig_level_step_at(&run, q, -1, false, t, z);
+        CHECK(q == TRIG_LEVEL_Q4_MIN, "zero %d: held DOWN stops at %d, not the bottom", (int)zc, (int)q);
+        for (int32_t w = TRIG_LEVEL_Q4_MIN; w <= TRIG_LEVEL_Q4_MAX; w += 8) {
+            int16_t r; uint8_t f;
+            trig_level_split_at(w, z, &r, &f);
+            const int32_t back = trig_level_q4_at(r, f, z);
+            const bool sayable = w >= trig_level_q4_at(-100, 0, z) && w <= trig_level_q4_at(100, 0, z);
+            CHECK(f < 32 && r >= -100 && r <= 100, "zero %d q4 %d: rows %d fine %u", (int)zc, (int)w, r, f);
+            CHECK(!sayable || back == w, "zero %d q4 %d -> %d + %u -> %d", (int)zc, (int)w, r, f, (int)back);
+        }
+        /* Big steps land on round levels from THIS zero. */
+        trig_level_run_t big = {0};
+        for (int i = 0; i < 12; i++) (void)trig_level_step_at(&big, z, +1, false, 200000 + 150u * i, z);
+        const int32_t u = trig_level_step_at(&big, z + 5 * 128 + 16, -1, false, 200000 + 150u * 12, z);
+        CHECK(u == (z + 5 * 128 > TRIG_LEVEL_Q4_MAX ? TRIG_LEVEL_Q4_MAX : z + 5 * 128) ||
+              z + 5 * 128 + 16 > TRIG_LEVEL_Q4_MAX, "zero %d: 8 codes down lands on 0 V + 40 (%d)", (int)zc, (int)u);
+    }
+    /* The plain helpers are the same at code 156. */
+    {   int16_t r1, r2; uint8_t f1, f2;
+        trig_level_split(170 * 16 + 3, &r1, &f1);
+        trig_level_split_at(170 * 16 + 3, TRIG_LEVEL_ZERO_CODE * 16, &r2, &f2);
+        CHECK(r1 == r2 && f1 == f2 && trig_level_q4(r1, f1) == trig_level_q4_at(r2, f2, 156 * 16), "plain == at 156");
+    }
     printf("test_trig_level: %s\n", fails ? "FAILED" : "PASS");
     return fails != 0;
 }
