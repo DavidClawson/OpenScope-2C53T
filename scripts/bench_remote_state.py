@@ -128,9 +128,9 @@ def settings(b):
 def position(b):
     """On the screen a timebase change keeps the column; off it, the time (trig_pos.h)."""
     b.mode(0); b.set("timebase", 0x10)
-    col = lambda: int(re.search(r"asked column (-?\d+)", b.sh("fpga scope hpos")).group(1))
+    col = lambda: int(re.search(r"asked (?:sample|column) (-?\d+)", b.sh("fpga scope hpos")).group(1))
     far = "C3 0E" in b.sh("spi3 opread 0E 8")
-    for tx in (200, 8, 312) + ((-1120, -57000) if far else ()):
+    for tx in (200, 6, 244) + ((-1120, -57000) if far else ()):   # 6..244 on screen since #200
         r = b.set("trig.x", tx); c = col()
         b.rec("trig.x %d" % tx, isinstance(r, dict) and r["trig.x"] == tx and c == tx, "%s, scope has %d" % (r if isinstance(r, str) else r["trig.x"], c))
     hi = int(re.search(r"\.\.(-?\d+)\]", b.sh("fpga scope hpos 99999")).group(1)) + 1        # one past the scope's own limit
@@ -138,9 +138,9 @@ def position(b):
     b.set("timebase", 0x0F); b.set("trig.x", 240); r = b.set("timebase", 0x10)
     b.rec("on screen: the column stays", isinstance(r, dict) and r["trig.x"] == 240 == col(), str(r)[:40] if isinstance(r, str) else r["trig.x"])
     if far:
-        b.set("timebase", 0x0F); b.set("trig.x", 160 - 1600); r = b.set("timebase", 0x10); c = col()
-        b.rec("off screen: the time stays", isinstance(r, dict) and r["trig.x"] == c == 160 - 800, "STATE %s, scope has %d" % (r["trig.x"] if isinstance(r, dict) else r, c))
-    b.set("trig.x", 160)
+        b.set("timebase", 0x0F); b.set("trig.x", 125 - 1600); r = b.set("timebase", 0x10); c = col()
+        b.rec("off screen: the time stays", isinstance(r, dict) and r["trig.x"] == c == 125 - 800, "STATE %s, scope has %d" % (r["trig.x"] if isinstance(r, dict) else r, c))
+    b.set("trig.x", 125)
 
 
 def modes(b):

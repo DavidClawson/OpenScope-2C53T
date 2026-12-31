@@ -128,7 +128,7 @@ def main():
     frame = lambda code, n=3: np.array(fresh_frame(sc, commits=n, timeout=8.0 + 4096 / fs_of[code])["ch1"])
     try:
         print(sc.cmd("version").strip())
-        sc.cmd("mode scope"); sc.cmd("fpga scope edge rising"); sc.cmd("fpga scope hpos 160"); sc.cmd("fpga scope acquire normal")
+        sc.cmd("mode scope"); sc.cmd("fpga scope edge rising"); sc.cmd("fpga scope hpos 125"); sc.cmd("fpga scope acquire normal")
         sc.trigger_mode("auto"); sc.trigger_level(0); sc.vdiv(1, 7)
         j.waveform("sine", 1); j.offset(0, 1); j.amp(7.0, 1); j.output(True, False)   # 10 V clips CH1
 
@@ -176,11 +176,11 @@ def main():
         # fast, so nearly every trigger comes the moment the recorder allows it.
         sc.trigger_mode("normal")
         for code in FAST[1:] + (0x07,):
-            for tx in ((160, 280, 400) if code == 0x04 else (160,)):
+            for tx in ((125, 225, 365) if code == 0x04 else (125,)):   # centre, on screen, off it (#200)
                 sc.cmd("fpga scope hpos %d" % tx); f = tone(code, 23.37)
                 n = [leftovers(frame(code, 3 if k == 0 else 1), fs_of[code] / f) for k in range(40 if code == 0x04 else 12)]
                 rec("0x%02X starts with its own samples, column %d" % (code, tx), not any(n), "%d of %d records, up to %d" % (sum(x > 0 for x in n), len(n), max(n)))
-        sc.cmd("fpga scope hpos 160")
+        sc.cmd("fpga scope hpos 125")
 
         # 3. The trigger, at mid-record with the chosen edge
         sc.trigger_mode("normal")
@@ -202,7 +202,7 @@ def main():
             rec("%s only where it works" % m, got == [True] * len(yes) + [False] * len(no), str(got))
     finally:
         sc.seq(0x0F, 0x03); sc.cmd("fpga scope acquire normal"); sc.cmd("fpga scope edge rising"); sc.trigger_mode("auto")
-        sc.cmd("fpga scope hpos 160"); sc.trigger_level(0); sc.vdiv(1, 5); sc.vdiv(2, 5); sc.timebase(0x10); j.amp(1.0, 1); j.freq(1000, 1); j.output(False, False)
+        sc.cmd("fpga scope hpos 125"); sc.trigger_level(0); sc.vdiv(1, 5); sc.vdiv(2, 5); sc.timebase(0x10); j.amp(1.0, 1); j.freq(1000, 1); j.output(False, False)
     print("%d/%d" % (sum(res), len(res)))
     return 0 if all(res) else 1
 

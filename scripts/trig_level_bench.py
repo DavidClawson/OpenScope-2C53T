@@ -50,7 +50,7 @@ def main():
     between = lambda p, q4, up: p[0] < q4 * 16 <= p[1] if up else p[1] < q4 * 16 <= p[0]
     softkeys = re.search(r"softkeys: (\w+)", sc.cmd("ui softkeys")).group(1).lower()
     try:
-        sc.cmd("mode scope"); sc.cmd("ui softkeys always"); sc.cmd("fpga scope hpos 160"); sc.cmd("fpga scope edge rising")
+        sc.cmd("mode scope"); sc.cmd("ui softkeys always"); sc.cmd("fpga scope hpos 125"); sc.cmd("fpga scope edge rising")
         sc.trigger_mode("auto"); sc.trigger_level(0); sc.vdiv(1, 5); sc.timebase(0x10)
 
         # 1. What one press does

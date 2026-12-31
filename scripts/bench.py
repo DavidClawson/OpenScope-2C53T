@@ -583,10 +583,11 @@ class Scope:
 
         `fpga scope level <n>` is the one writer of SPI3 reg 0x08 (EXP-43,
         `3ec8fd9`); it records what is in force for the UI and re-primes the
-        capture. `n` is the UI unit: code = 128 + n*256/168 (1.52 n) since the
-        measurement strip shrank the plot to 168 px on 2026-12-16; 1.33 n
-        (192 px) from 2026-12-15; 1.2 n before (EXP-56).
-        The reply carries `code 0x..`, which is the number to trust.
+        capture. `n` is the UI unit: rows of 1.5 codes about 0 V, which is code
+        156 (record 128) since #199 (2026-12-29); before that code = 128 +
+        n*256/168 (1.52 n) from 2026-12-16, 1.33 n from 2026-12-15, 1.2 n before
+        (EXP-56). The reply carries `code 0x..` and `exactly N/16`, which are the
+        numbers to trust: the comparator fires at N/16 - 28 in record units.
         """
         return self.cmd(f"fpga scope level {int(level)}")
 

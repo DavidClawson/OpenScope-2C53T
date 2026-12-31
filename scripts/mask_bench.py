@@ -89,7 +89,7 @@ def status(sc):
 
 
 def hpos(sc):
-    m = re.search(r"asked column (\d+)", sc.cmd("fpga scope hpos"))
+    m = re.search(r"asked (?:sample|column) (-?\d+)", sc.cmd("fpga scope hpos"))
     return int(m.group(1)) if m else None
 
 
@@ -137,7 +137,7 @@ def main():
     sc.trigger_level(0)
     sc.timebase(0x10)
     sc.vdiv(1, 5)
-    sc.cmd("fpga scope hpos 160")
+    sc.cmd("fpga scope hpos 125")                # the centre: 250 samples on screen since #200
     sg.waveform("sine", 1); sg.freq(FREQ, 1); sg.amp(AMP, 1); sg.offset(0.0, 1)
     sg.output(True, False)
     # Centre CH1 on range 5 first (2026-12-16). CH1's zero is wherever DAC1
