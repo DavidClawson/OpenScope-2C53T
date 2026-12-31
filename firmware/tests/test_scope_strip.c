@@ -47,6 +47,22 @@ int main(void)
     scope_fmt_volts(b, sizeof b, 9.996f);   expect(b, "10.0V", "volts 9.996");
     scope_fmt_volts(b, sizeof b, 99.96f);   expect(b, "100V",  "volts 99.96");
     scope_fmt_volts(b, sizeof b, -1.0f);    expect(b, "0mV",   "volts negative");
+    /* Signed volts and the trigger level (#146): code 156 is 0 V. */
+    scope_fmt_volts_signed(b, sizeof b, -0.25f);   expect(b, "-250mV", "signed -0.25");
+    scope_fmt_volts_signed(b, sizeof b, 1.2f);     expect(b, "1.20V",  "signed 1.2");
+    scope_fmt_volts_signed(b, sizeof b, -0.0004f); expect(b, "0mV",    "signed rounds to zero");
+    scope_fmt_trig_level(b, sizeof b, NULL, 156 * 16, 0.04f);       expect(b, "0mV",   "level 0 is 0 V");
+    scope_fmt_trig_level(b, sizeof b, NULL, 181 * 16, 0.04f);       expect(b, "1.00V", "level +25 codes");
+    scope_fmt_trig_level(b, sizeof b, NULL, 131 * 16, 0.04f);       expect(b, "-1.00V", "level -25 codes");
+    scope_fmt_trig_level(b, sizeof b, NULL, 156 * 16 + 8, 0.04f);   expect(b, "20mV",  "level half a code");
+    {   char pb[24];    /* input_handler.c's popup buffer; the widest one fits */
+        scope_fmt_trig_level(pb, sizeof pb, "Trig level ", 166 * 16, 0.4f);   expect(pb, "Trig level 4.00V", "popup volts");
+        scope_fmt_trig_level(pb, sizeof pb, "Level 50%: ", 28 * 16, 2.0f);    expect(pb, "Level 50%: -256V", "widest popup");
+        scope_fmt_trig_level(pb, sizeof pb, "Trig level ", 200 * 16, 0.0f);   expect(pb, "Trig level 200", "no gain popup");
+    }
+    /* No gain: the code, as before, never a made-up voltage. */
+    scope_fmt_trig_level(b, sizeof b, NULL, 156 * 16, 0.0f);        expect(b, "code 156", "no gain softkey");
+    scope_fmt_trig_level(b, sizeof b, NULL, 156 * 16 + 8, 0.0f);    expect(b, "156.50",   "no gain fraction");
     scope_fmt_hz(b, sizeof b, 999.96f);     expect(b, "1.00kHz", "hz 999.96");
     /* Seconds: the bench showed "Per 1000us" for a 1 kHz sine (2026-12-16). */
     scope_fmt_seconds(b, sizeof b, 999.9e-6f); expect(b, "1.00ms", "s 999.9us");

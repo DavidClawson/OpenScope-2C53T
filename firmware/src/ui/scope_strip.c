@@ -4,6 +4,7 @@
 #include "scope_strip.h"
 #include "lcd.h"
 #include "font.h"
+#include "../dsp/trig_level.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -43,6 +44,29 @@ void scope_fmt_volts(char *b, unsigned n, float v)
     } else {
         snprintf(b, n, "%uV", (unsigned)(v + 0.5f));
     }
+}
+
+void scope_fmt_volts_signed(char *b, unsigned n, float v)
+{
+    char m[12];
+    scope_fmt_volts(m, sizeof m, v < 0.0f ? -v : v);
+    snprintf(b, n, "%s%s", (v < 0.0f && strcmp(m, "0mV") != 0) ? "-" : "", m);
+}
+
+void scope_fmt_trig_level(char *b, unsigned n, const char *prefix,
+                          int32_t q4, float v_per_count)
+{
+    if (prefix == NULL) prefix = "";
+    if (v_per_count > 0.0f) {
+        char v[14];
+        const int32_t d = q4 - (int32_t)TRIG_LEVEL_ZERO_CODE * 16;
+        scope_fmt_volts_signed(v, sizeof v, (float)d / 16.0f * v_per_count);
+        snprintf(b, n, "%s%s", prefix, v);
+        return;
+    }
+    const unsigned q = (unsigned)(q4 < 0 ? 0 : q4);
+    if (q & 15u) snprintf(b, n, "%s%u.%02u", prefix, q >> 4, (q & 15u) * 100u / 16u);
+    else         snprintf(b, n, "%s%s%u", prefix, *prefix ? "" : "code ", q >> 4);
 }
 
 void scope_fmt_hz(char *b, unsigned n, float hz)

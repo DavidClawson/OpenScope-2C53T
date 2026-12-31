@@ -83,7 +83,10 @@ void scope_key_mask(void)
 void scope_key_readout(void)   { actions++; scope_strip_preset_cycle(); }
 void scope_key_view(void)      { actions++; scope_view = (scope_view_t)((scope_view + 1) % SCOPE_VIEW_COUNT); }
 void scope_key_fft_window(void){ actions++; g_fft.window = (fft_window_t)((g_fft.window + 1) % FFT_WINDOW_COUNT); }
-int32_t scope_key_trig_q4(void) { return 254 * 16; }   /* the widest code text */
+static int32_t g_trig_q4 = 254 * 16;   /* the widest code text */
+static float   g_trig_vpc = 0.0f;       /* 0 = no gain: the code */
+int32_t scope_key_trig_q4(void) { return g_trig_q4; }
+float   scope_key_trig_v_per_count(void) { return g_trig_vpc; }
 
 /* ── helpers ──────────────────────────────────────────────────────── */
 #define CELL_TEXT_W  (SOFTKEY_CELL_W - 1 - 4)       /* cell, minus divider and left padding */
@@ -272,6 +275,33 @@ int main(void)
         CHECK(scope_softkey_bar()->key[2].active(), "Level not lit with the arrows on it");
         scope_state_get()->cursor.mode = CURSOR_VERTICAL;
         CHECK(!scope_softkey_bar()->key[2].active(), "Level lit while the cursors own the arrows");
+    }
+
+    /* 6b: the Level value in volts (#146) fits its cell at every level from
+     * code 28 to 254, half codes too, and at every gain from 0.1 mV to 3 V a
+     * count (the table spans about 0.4 mV x1 to 0.2 V x10). */
+    {
+        reset_world();
+        softkey_bar_press(scope_softkey_bar(), 2);           /* Trigger > */
+        const softkey_t *k = &scope_softkey_bar()->key[2];
+        CHECK(k->value != NULL && strcmp(k->label, "Level") == 0, "trigger menu key 2 is not Level");
+        int worst = 0; char wv[SOFTKEY_VALUE_MAX] = "";
+        for (float vpc = 0.0001f; vpc < 3.0f; vpc *= 1.07f) {
+            for (int32_t q4 = 28 * 16; q4 <= 254 * 16; q4 += 8) {
+                char v[SOFTKEY_VALUE_MAX];
+                g_trig_q4 = q4; g_trig_vpc = vpc;
+                k->value(v, sizeof v);
+                const int w = font_string_width(v, &font_medium);
+                if (w > worst) { worst = w; snprintf(wv, sizeof wv, "%s", v); }
+                CHECK(strchr(v, 'V') != NULL, "Level with a gain shows '%s', not volts", v);
+            }
+        }
+        CHECK(worst <= CELL_TEXT_W, "widest Level value '%s' is %d px, cell holds %d", wv, worst, CELL_TEXT_W);
+        g_trig_q4 = 156 * 16; g_trig_vpc = 0.0f;
+        char v[SOFTKEY_VALUE_MAX];
+        k->value(v, sizeof v);
+        CHECK(strcmp(v, "code 156") == 0, "Level without a gain shows '%s', want the code", v);
+        g_trig_q4 = 254 * 16;
     }
 
     /* 7: bars follow the view. */

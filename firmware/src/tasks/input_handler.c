@@ -550,10 +550,8 @@ static void trig_source_follow_channels(void)
  * wire, not the setter's intent. NULL = the write failed. */
 static void trig_level_text(const char *what, char *pb, size_t n)
 {
-    const unsigned q = (unsigned)fpga_acq_trig_q4_get();
-    if (what == NULL)  snprintf(pb, n, "Trig level NOT SET");
-    else if (q & 15u)  snprintf(pb, n, "%s%u.%02u", what, q >> 4, (q & 15u) * 100u / 16u);
-    else               snprintf(pb, n, "%s%u", what, q >> 4);
+    if (what == NULL) snprintf(pb, n, "Trig level NOT SET");
+    else scope_fmt_trig_level(pb, (unsigned)n, what, fpga_acq_trig_q4_get(), scope_key_trig_v_per_count());
 }
 
 /* UP/DOWN on the level: one ADC code a press (an eighth while averaging),
@@ -598,6 +596,15 @@ void scope_key_trig_50(void)
 }
 
 int32_t scope_key_trig_q4(void) { return fpga_acq_trig_q4_get(); }
+
+/* The source the comparator watches (reg 0x06 as written), at the range its
+ * channel is drawn at, so the volts match the trace the level is drawn on. */
+float scope_key_trig_v_per_count(void)
+{
+    const scope_state_t *ss = scope_state_get();
+    const uint8_t src = fpga_acq_trig_source_get();
+    return scope_cal_volts_per_count((uint8_t)(src + 1u), src ? ss->ch2.vdiv_idx : ss->ch1.vdiv_idx);
+}
 
 void scope_key_cursors(void)
 {

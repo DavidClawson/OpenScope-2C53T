@@ -895,6 +895,7 @@ $(BUILD_DIR)/test_shmem_layout_cmsis: tests/test_shmem_layout.c src/dsp/shared_m
 # something, every label/value fits its cell, CH-key and arrow-ownership rules.
 # Real tables, bar component, scope state and fonts; hardware actions stubbed.
 $(BUILD_DIR)/test_scope_softkey: tests/test_scope_softkey.c src/ui/scope_softkey.c src/ui/scope_softkey.h \
+                                 src/dsp/trig_level.h src/dsp/scope_zero.h \
                                  src/ui/scope_strip.c src/ui/scope_strip.h src/ui/softkey.c src/ui/softkey.h src/ui/scope_state.c src/ui/theme.c \
                                  src/fonts/font.c src/fonts/font_small.c src/fonts/font_medium.c | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -DFEATURE_FFT -Isrc/ui -Isrc/fonts -Isrc/drivers -Isrc/dsp \
@@ -950,6 +951,7 @@ test-scope-layout: $(BUILD_DIR)/test_scope_layout
 # Measurement strip (softkey UI P2, slice 2): every preset over extreme
 # inputs must fit its 77 px cell; +Pk + -Pk == Vpp; formatter rounding edges.
 $(BUILD_DIR)/test_scope_strip: tests/test_scope_strip.c src/ui/scope_strip.c src/ui/scope_strip.h \
+                               src/dsp/trig_level.h src/dsp/scope_zero.h \
                                src/fonts/font.c src/fonts/font_small.c | $(BUILD_DIR)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -Isrc/ui -Isrc/fonts -Isrc/drivers \
 	    $< src/ui/scope_strip.c src/fonts/font.c src/fonts/font_small.c -lm -o $@

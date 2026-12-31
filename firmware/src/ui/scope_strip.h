@@ -98,5 +98,15 @@ void scope_strip_draw_row(uint8_t ch, const scope_strip_input_t *in,
 void scope_fmt_volts(char *b, unsigned n, float v);
 void scope_fmt_hz(char *b, unsigned n, float hz);
 void scope_fmt_seconds(char *b, unsigned n, float s);
+/* scope_fmt_volts() with a sign: "-250mV", "1.20V". A value that rounds to
+ * zero reads "0mV", never "-0mV". */
+void scope_fmt_volts_signed(char *b, unsigned n, float v);
+/* The trigger level (q4: sixteenths of an ADC code, trig_level.h) in volts
+ * about 0 V, at `v_per_count` volts per count (scope_cal_volts_per_count() of
+ * the trigger source: probe included). With no gain (v_per_count <= 0) it
+ * falls back to the code, "code 156" or "156.50", because scope_cal.h forbids
+ * inventing a number. `prefix` goes in front of either form. (#146) */
+void scope_fmt_trig_level(char *b, unsigned n, const char *prefix,
+                          int32_t q4, float v_per_count);
 
 #endif /* SCOPE_STRIP_MODULE_H */

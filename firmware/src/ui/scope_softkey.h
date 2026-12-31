@@ -68,5 +68,7 @@ bool    scope_key_acq_supported(void);   /* this build's FPGA has the modes belo
 uint8_t scope_key_acq_mode(void);        /* the setting: 0 normal, 1 peak detect, 2 average */
 uint8_t scope_key_acq_active(void);      /* what the FPGA was told (the wire) */
 int32_t scope_key_trig_q4(void);     /* level in force, 1/16 ADC codes (the wire, not the setter) */
+float   scope_key_trig_v_per_count(void); /* volts per count of the trigger source in force (reg 0x06), probe
+                                          * included; 0 = no gain for its range, show the code */
 
 #endif /* SCOPE_SOFTKEY_H */
