@@ -39,9 +39,19 @@ scope_menu_t         scope_menu_get(void);
 void                 scope_menu_reset(void);       /* back to the main bar, arrows to V/div */
 const softkey_bar_t *scope_softkey_bar(void);      /* the bar for the current view and menu */
 bool                 scope_softkey_press(int8_t slot);
-/* The bar's hold time ran out (scope_layout.h): close the menu and give the
- * arrows back to volts/div. Cursors keep them; they are on screen. */
+/* The bar's hold time ran out (scope_layout.h): close the menu. The arrows
+ * keep what they adjust (since 2026-12-30); scope_arrows_tag shows it. */
 void                 scope_softkeys_timeout(void);
+/* What the arrows adjust when it is not V/div, as a short tag for the top
+ * bar ("Cur", "Tol", "Lvl", "Pos"), in the same order the Arrows key's value
+ * reads it; NULL on V/div. *ch (if given) is the channel box it goes in, 0 =
+ * CH1: always the selected channel's, the box the underline marks. The
+ * level's tag went in the trigger source's box at first, and on unit #1
+ * (2026-12-30) cycling Arrows with CH2 selected made it jump from CH1's box
+ * to CH2's, which read as a channel switch. The source is on the right of
+ * the top bar ("1^"), and the dotted line is denser while the arrows are on
+ * the level. */
+const char          *scope_arrows_tag(uint8_t *ch);
 void                 scope_softkeys_draw(void);
 uint32_t             scope_softkeys_epoch(void);
 

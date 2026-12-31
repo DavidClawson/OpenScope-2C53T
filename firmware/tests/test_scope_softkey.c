@@ -279,6 +279,71 @@ int main(void)
         CHECK(!scope_softkey_bar()->key[2].active(), "Level lit while the cursors own the arrows");
     }
 
+    /* 6b: the bar hiding does not take the arrows (#202 bench, 2026-12-30:
+     * with Arrows on Position, a 5 s pause turned UP/DOWN into V/div with
+     * nothing on screen to say so), and the top bar's tag says who has them. */
+    {
+        scope_state_t *ss = scope_state_get();
+        uint8_t ch = 9;
+        reset_world();
+        CHECK(scope_arrows_tag(&ch) == NULL, "V/div must have no tag");
+        scope_hpos_focus = true;
+        scope_softkeys_timeout();
+        CHECK(scope_hpos_focus && !scope_trig_level_focus, "the bar hiding took Position from the arrows");
+        CHECK(scope_arrows_tag(&ch) && strcmp(scope_arrows_tag(&ch), "Pos") == 0 && ch == 0,
+              "Position on CH1: want tag Pos in box 0");
+        active_channel = 1;
+        CHECK(scope_arrows_tag(&ch) && ch == 1, "Position on CH2: want box 1");
+
+        reset_world();
+        softkey_bar_press(scope_softkey_bar(), 2);           /* Trigger > lends the level */
+        scope_softkeys_timeout();
+        CHECK(scope_menu_get() == SCOPE_MENU_MAIN, "the timeout must still close the menu");
+        CHECK(scope_trig_level_focus, "the bar hiding took the level from the arrows");
+        ss->trigger.source = TRIG_SRC_CH2;
+        active_channel = 0;
+        CHECK(scope_arrows_tag(&ch) && strcmp(scope_arrows_tag(&ch), "Lvl") == 0 && ch == 0,
+              "level, CH1 selected, CH2 the source: want tag Lvl in the selected box (0); "
+              "in the source's box it jumped between boxes as Arrows cycled (unit #1)");
+        ss->trigger.source = TRIG_SRC_CH1;
+        /* One box through the whole Arrows cycle, whatever the source. */
+        for (int src = 0; src < 2; src++)
+            for (uint8_t sel = 0; sel < 2; sel++) {
+                ss->trigger.source = src ? TRIG_SRC_CH2 : TRIG_SRC_CH1;
+                active_channel = sel;
+                for (int k = 0; k < 2; k++) {
+                    scope_trig_level_focus = (k == 0);
+                    scope_hpos_focus = (k == 1);
+                    ch = 9;
+                    (void)scope_arrows_tag(&ch);
+                    CHECK(ch == sel, "source CH%d, CH%u selected, %s: tag in box %u", src + 1,
+                          (unsigned)sel + 1u, k ? "Position" : "level", (unsigned)ch);
+                }
+            }
+        scope_trig_level_focus = scope_hpos_focus = false;
+        ss->trigger.source = TRIG_SRC_CH1;
+        active_channel = 0;
+
+        /* The tag and the Arrows key's value agree in every state. */
+        for (int st = 0; st < 6; st++) {
+            reset_world();
+            switch (st) {
+            case 1: scope_hpos_focus = true; break;
+            case 2: scope_trig_level_focus = true; break;
+            case 3: scope_mask_focus = true; break;                       /* no mask: V/div */
+            case 4: scope_mask_focus = true; g_mask = MASK_PF_READY; break;
+            case 5: ss->cursor.mode = CURSOR_VERTICAL; scope_hpos_focus = true; break;
+            default: break;
+            }
+            const bool tagged = scope_arrows_tag(NULL) != NULL;
+            CHECK(tagged == scope_softkey_bar()->key[0].active(),
+                  "state %d: tag %s but the Arrows key %s", st, tagged ? "shown" : "absent",
+                  scope_softkey_bar()->key[0].active() ? "is lit" : "is not");
+        }
+        g_mask = MASK_PF_EMPTY;
+        reset_world();
+    }
+
     /* 6b: the Level value in volts (#146) fits its cell at every level from
      * code 28 to 254, half codes too, at every gain from 0.1 mV to 3 V a
      * count (the table spans about 0.4 mV x1 to 0.2 V x10), with 0 V at the

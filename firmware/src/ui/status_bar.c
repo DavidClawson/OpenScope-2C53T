@@ -69,6 +69,11 @@ static void scope_status_draw(void)
     } else
 #endif
     {
+        /* What the arrows adjust when it is not V/div ("Pos", "Lvl", ...),
+         * as a badge at the right of the selected channel's box: the bar
+         * that says so on the Arrows key can be hidden (scope_layout.h). */
+        uint8_t tag_ch = 0;
+        const char *tag = scope_arrows_tag(&tag_ch);
         for (uint8_t ch = 0; ch < 2; ch++) {
             const channel_state_t *c = ch ? &ss->ch2 : &ss->ch1;
             const uint16_t x = ch ? SB_CH2_X : SB_CH1_X;
@@ -77,15 +82,26 @@ static void scope_status_draw(void)
             font_draw_string_box(x, SB_Y, SB_BADGE_W, num, th->background, col,
                                  &font_small, FONT_ALIGN_CENTER);
             lcd_fill_rect(x + SB_BADGE_W, SB_Y, 2, font_small.height, bg);
+            const char *t = (tag != NULL && tag_ch == ch) ? tag : NULL;
+            const uint16_t tag_w = t ? (uint16_t)(font_string_width(t, &font_small) + 4u) : 0u;
+            const uint16_t text_w = (uint16_t)(SB_BOX_W - SB_BADGE_W - 2u - (t ? tag_w + 2u : 0u));
+            char vd[12] = "";
             if (c->enabled) {
-                char vd[12];
                 scope_cal_range_label((uint8_t)(ch + 1u), c->vdiv_idx, vd, sizeof(vd));
                 snprintf(buf, sizeof(buf), "%s %s", vd, coupling_labels[c->coupling]);
+                if (font_string_width(buf, &font_small) > text_w)
+                    snprintf(buf, sizeof(buf), "%s", vd);   /* the tag before the coupling */
             } else {
                 snprintf(buf, sizeof(buf), "off");
             }
-            font_draw_string_box(x + SB_BADGE_W + 2, SB_Y, SB_BOX_W - SB_BADGE_W - 2, buf,
+            font_draw_string_box(x + SB_BADGE_W + 2, SB_Y, text_w, buf,
                                  col, bg, &font_small, FONT_ALIGN_LEFT);
+            if (t) {
+                const uint16_t tx = (uint16_t)(x + SB_BOX_W - tag_w);
+                lcd_fill_rect((uint16_t)(tx - 2u), SB_Y, 2, font_small.height, bg);
+                font_draw_string_box(tx, SB_Y, tag_w, t, th->background, th->highlight,
+                                     &font_small, FONT_ALIGN_CENTER);
+            }
             /* Selection: 2 px under the tag (rows 14-15 of the 16 px bar). */
             lcd_fill_rect(x, SB_Y + font_small.height, SB_BOX_W, 2,
                           (active_channel == ch) ? col : bg);

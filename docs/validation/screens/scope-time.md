@@ -37,6 +37,7 @@ named (F-numbers, [findings.md](../findings.md)). Your result confirms it or ret
 | ST-16 | **Trigger >**, UP ×4 | Popup `Trig +20 code …`; a dotted level line moves up on CH1; **Level** shows the new code | | |
 | ST-17 | **< Back**, Arrows to `Position`, RIGHT ×3 | Popup `Trig at x=…`; the trigger position moves right | | |
 | ST-17b | Arrows on `Position`, a sine on CH1; UP ×5, then DOWN ×5 | Popups `CH1 pos +0.2 div` … `+1.0 div`: the trace, its `1` ground marker and the dotted trigger line move up one division together, and **Level** keeps its volts. DOWN ×5 brings them back to `+0.0 div`. With Autofit on: `V pos: Autofit is on` | | |
+| ST-17c | Settings › Oscilloscope Settings › Softkeys: Auto-hide. Arrows to `Position`, wait for the bar to hide, then UP | The arrows still move the position (popup `CH1 pos +0.2 div`), not V/div. While Arrows is not on `V/div`, the selected channel's box in the top bar ends in a `Pos` tag (`Lvl` on the level, in the same box whatever the trigger source); back on `V/div` the tag goes. | | |
 | ST-18 | OK | `STOP` badge; the trace freezes. Press UP: it should stay frozen (**F06**). OK again: `RUN`. | | |
 | ST-19 | **Measure >**, **Cursors** ×4 | Time → Volt → Time+Volt → off. Each shows its readouts (dt, 1/dt, dV) legibly (**F16**). | | |
 | ST-20 | With cursors on: UP, LEFT; then **< Back** and **Arrows** | UP moves the active cursor; LEFT/RIGHT switch cursors; `Arrows` reads `Cursors`, and pressing it turns them off (`Cursors off: V/div`) | | |

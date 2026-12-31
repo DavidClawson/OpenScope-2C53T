@@ -29,8 +29,26 @@ void scope_menu_reset(void)
 
 void scope_softkeys_timeout(void)
 {
-    scope_menu_reset();
-    arrows_to_vdiv();
+    /* The bar hides and its menu closes, but the arrows keep what they
+     * adjust; the top bar's tag (scope_arrows_tag) says what that is. Until
+     * 2026-12-30 they went back to V/div here, with nothing on screen to say
+     * so: with Arrows on Position, a 5 s pause turned UP/DOWN into V/div
+     * (#202 bench, unit #1). A trigger menu that lent the arrows to the
+     * level keeps lending them; Back, a channel key or Arrows takes them. */
+    g_menu = SCOPE_MENU_MAIN;
+}
+
+const char *scope_arrows_tag(uint8_t *ch)
+{
+    const scope_state_t *ss = scope_state_get();
+    uint8_t c = active_channel ? 1u : 0u;
+    const char *t = NULL;
+    if (ss->cursor.mode != CURSOR_OFF)                               t = "Cur";
+    else if (scope_mask_focus && scope_mask_state() != MASK_PF_EMPTY) t = "Tol";
+    else if (scope_trig_level_focus)                                 t = "Lvl";
+    else if (scope_hpos_focus)                                       t = "Pos";
+    if (ch) *ch = c;
+    return t;
 }
 
 static void open_menu(scope_menu_t m)

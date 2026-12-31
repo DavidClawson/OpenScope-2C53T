@@ -369,6 +369,10 @@ static uint32_t scope_ui_epoch(const scope_state_t *s)
 
     h = redraw_epoch_mix(h, (uint32_t)s->cursor.mode
                             | ((uint32_t)s->cursor.active << 4));
+    /* What the arrows adjust: the top bar's tag and the Arrows key show it. */
+    h = redraw_epoch_mix(h, (uint32_t)scope_trig_level_focus
+                            | ((uint32_t)scope_hpos_focus  << 1)
+                            | ((uint32_t)scope_mask_focus  << 2));
     h = redraw_epoch_mix(h, ((uint32_t)s->cursor.v1_x << 16) | s->cursor.v2_x);
     h = redraw_epoch_mix(h, ((uint32_t)s->cursor.h1_y << 16) | s->cursor.h2_y);
 

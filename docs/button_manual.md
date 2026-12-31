@@ -79,7 +79,10 @@ Oscilloscope Settings -> **Softkeys** (experimental, 2026-12-18):
 | **Off** | The plot uses the full height. Softkeys act at the first press, and labels appear only while a menu is open |
 
 In Auto-hide and Off, the bar and strip go away about 5 seconds after the last
-key press, or when you leave a menu. The arrow keys then go back to V/div.
+key press, or when you leave a menu. The arrow keys keep what they adjust:
+while it isn't V/div, a tag at the right of the selected channel's box in the
+top bar says what it is (`Pos`, `Lvl`, `Tol` or `Cur`). **Arrows** moves it on,
+and a channel key gives the arrows back to V/div.
 In the time view they cover the bottom of the trace, which doesn't move or
 change size. FFT, Split and X-Y shrink to make room. Waterfall always keeps the
 bar. The setting survives a power cycle.
