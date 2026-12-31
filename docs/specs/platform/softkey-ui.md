@@ -141,41 +141,51 @@ round. Moved items keep their row, with the date and the reason.
 | Every state change says what happened in a popup, in every mode | Popups were scope-only (F15) | 2026-10-06 |
 | Every screen defaults to a big reading you can see across the bench | As on a bench DMM (see "Prior art") | 2026-10-06 |
 | Redraws never blank first; they draw over the old content | Blank-then-draw flickers (meter 2026-10-06, FFT 2026-12-16) | 2026-10-06 |
-| Scope plot: 8 divisions, 32 counts a division, height a multiple of 8 (168 px with the bar and strip shown) | Calibration and volts/div labels keep their meaning on any layout. **The 168 px half moved to Open 2026-12-17** (#146: the bar and strip cost 54 of 240 rows); the multiple-of-8 rule stays decided | 2026-12-16 |
+| Scope plot: 8 divisions, 32 counts a division, height a multiple of 8 (168 px with the bar and strip shown) | Calibration and volts/div labels keep their meaning on any layout. **The 168 px half moved to Open 2026-12-17** (#146: the bar and strip cost 54 of 240 rows), and was settled by the Softkeys setting below (216 px while hidden). **32 counts a division changed 2026-12-29** (#199): the fixed-scale view draws each range at its round step, about 25 counts. The multiple-of-8 rule stays decided | 2026-12-16 |
 | Measurement strip: two rows below the plot, one per channel, four cells each, from three presets | Stats over the trace hid CH2 (U03); presets beat a 30-item picker on four keys. **Whether it is always shown moved to Open 2026-12-17** (#146, with the bar) | 2026-12-16 |
-| No Max / Min / Mean until there is a 0 V reference | A gain-only calibration has no zero (F44); +Pk/−Pk from the mean instead | 2026-12-16 |
+| No Max / Min / Mean until there is a 0 V reference | A gain-only calibration has no zero (F44); +Pk/−Pk from the mean instead. **Moved to Open 2026-12-30:** 0 V now comes from each unit's factory calibration page (#199), within 0.04 division from 100 mV/div up on unit #1 | 2026-12-16 |
 | Trigger source and edge share one key (Slope: CH1 ↑ → CH1 ↓ → CH2 ↑ → CH2 ↓) | The Trigger menu has four keys: Mode · Slope · Level · Back | 2026-12-16 |
 | Colours and fonts are chosen through the four themes, not per request | Taste varies; themes let everyone have theirs | 2026-12-16 |
 | A MENU tap cycles the three instruments; holding MENU (0.8 s) opens Settings, and MENU in Settings goes back to the instrument it was opened from | #146: Settings "should [not] be a place you go often". The cost of two meanings on one key: a tap acts when the key is let go, not when it goes down (`src/util/tap_hold.h`, `make test-tap-hold`) | 2026-12-29 |
 | A setting that is on a softkey has no second home in Settings | #146. Oscilloscope Settings lost CH1/CH2 Coupling and Probe and Trigger Mode and Edge; it keeps the two 20M Limit rows and Softkeys | 2026-12-29 |
 | Volts/div in 1-2-5 steps, and the grid drawn at that scale by default (Settings › Oscilloscope › Vertical: Fixed / Autofit) | #146: odd steps (637 mV, 1.27 V) cannot be read off a grid. Each range's 32 counts are 1.25-1.29x a round step, so the step is that rounded down and the trace is drawn 1.27x taller; time/div follows in a second change | 2026-12-29 |
 | Time/div in 1-2-5 steps (200 ns ... 50 ms) | #146: each rate's 32 samples were 1.28x a round step, so a division now holds 25 samples and the screen shows 250 (it showed 320); the trigger position and the mask count samples, the columns only paint | 2026-12-29 |
+| Settings › Oscilloscope Settings › Softkeys: **Always** (default) / **Auto-hide** / **Off**; hidden, the plot is 216 px and the bar draws over the trace | #146: the bar and strip cost 54 of 240 rows. A setting keeps the labelled bar for people meeting the scope for the first time (#151). What a first press does and how long the bar stays are still Open | 2026-12-18 |
+| The trigger level reads in volts: the source channel's range and probe, from its 0 V; the code only where a range has no calibration | #146: "an arbitrary number 1 to 254" (#201) | 2026-12-30 |
+| Vertical position: with Arrows on Position, UP/DOWN move the selected channel a fifth of a division a press, in hardware (the channel's offset reference, stock's formula from the factory page); the 0 V marker and the trigger level move with it, and the level keeps its volts. Refused on Autofit; not saved | #146 (#202). On unit #1 one step is one ADC count on four ranges, and DC volts agree within a count at every position | 2026-12-30 |
+| The arrows keep what they adjust when the bar hides; while that isn't V/div, a badge at the right of the selected channel's top-bar box says what it is (`Pos`, `Lvl`, `Tol`, `Cur`) | Bench 2026-12-30: the hide sent the arrows back to V/div with nothing on screen, so a pause turned UP from Position into V/div. The level's badge in the trigger source's box jumped between boxes as Arrows cycled and read as a channel switch, so every badge goes in the selected channel's box (#203) | 2026-12-30 |
 
-**Open** (asked in the current round)
+**Open** (asked in round 2)
 
 - Softkey wording: do the labels say what the key does?
+- Noticing the softkeys (from #146): the old names are printed on the keys, so the labels on the screen weren't obvious at first. One idea: a hint the first time the scope screen opens.
 - The three strip presets: are those the right measurements, in the right order?
 - Trigger and Measure menus: what did you reach for and not find?
+- One trigger, two channels (bench 2026-12-30): there is one trigger, and its dotted line is drawn in the theme's trigger colour whichever channel is the source, so which channel it belongs to wasn't clear. Draw it in the source channel's colour, or put `1` / `2` at its end?
+- The channel keys (bench 2026-12-30): a press turns the channel on, selects it and opens its menu, as proposed on #146, so reaching Arrows from there takes a Back first. The alternative is a tap to select and a hold for the menu (`src/util/tap_hold.h`, as MENU does). Which fits the tasks people actually do?
+- Hidden softkeys (from round 1, no answers yet): should the first press act or only show the bar? Is 5 s right? Should the strip hide with the bar?
+- Max / Min / Mean (moved from Decided 2026-12-30): there is a 0 V reference now. Which belong in the strip presets, and in which?
+- From s00500's fork (#146): the trigger menu drawn over the trace. The Arrows mode shown at the top is in, as the badge (#203).
 - FFT and Split views: readable, steady, fast enough?
 - Single, Stop and Run: is it clear which state the scope is in?
-- Screen space (from #146, 2026-12-17): must the bar and strip always be shown? Ideas on the table: auto-hide drawn over a full-height 216 px plot; a Softkeys setting (Always / Auto-hide / Off); a long press on one softkey to toggle. Also: with labels hidden, does the first press act or only show the bar? **Prototype 2026-12-18:** Settings -> Oscilloscope Settings -> Softkeys, with both answers to try (Auto-hide shows first, Off acts at once; `scope_layout.h`, [manual](../../button_manual.md#hiding-the-softkeys)). Still to settle: should the strip hide with the bar, and is 5 s right?
 
 **Parked** (planned, not now)
 
 | What | When |
 |---|---|
-| Autoset on AUTO | P3 |
+| Autoset on AUTO | In review: #192 (s00500's port of their fork's) |
 | Screenshot to flash on SAVE | P3 |
 | Signal generator and settings on softkeys | P3 |
 | Full height for a lone channel; Invert | After P2 |
 | Saving the Readout preset across power-off | After P2 |
-| Max / Min / Mean | Needs a 0 V reference |
+| Max / Min / Mean | Moved to Open 2026-12-30 (0 V reference from the factory page, #199) |
 
 **Rounds**
 
 | Round | Issue | Image | Closes |
 |---|---|---|---|
-| 1 | #146 | [v0.6.0-rc1](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc1) (`308446b`) | 2027-01-06 |
+| 1 | #146 | [v0.6.0-rc1](https://github.com/DavidClawson/OpenScope-2C53T/releases/tag/v0.6.0-rc1) (`308446b`) | 2027-01-06 ([summary]({{ROUND1_SUMMARY_URL}})) |
+| 2 | {{ROUND2_ISSUE}} | {{RC4_LINK}} | {{ROUND2_CLOSES}} |
 
 ## Stage ladder
 
