@@ -115,8 +115,22 @@ def main():
 
         # 5. NORMAL trigger on a sine about as high as the plain mode's hysteresis
         f = 101.0; j.freq(f, 1); j.amp(0.1, 1); time.sleep(0.5); acquire("average")
-        mid = float(np.mean(fresh_frame(sc, commits=3)["ch1"]))
-        lvl = round((mid - 100) * 168 / 256)
+        # The middle of the swing, not the mean: the three levels below must lie
+        # inside the signal, and at 5 counts tall the two round to different
+        # levels (rc4 bench 2026-12-30: mean 130.2 picked a level on the minimum,
+        # 128..133 swing; the middle, 130.5, picks three that all trigger).
+        x = np.asarray(fresh_frame(sc, commits=3)["ch1"], float)
+        mid = (float(x.min()) + float(x.max())) / 2.0
+        # Where a level fires, from the command's reply (`exactly N/16`: the
+        # comparator fires at N/16 - 28 records), not from a map kept here: the
+        # map moved with #199 (level 0 is 0 V, code 156) and this line went stale.
+        def fires_at(n):
+            t = sc.trigger_level(n)
+            m = re.search(r"exactly (\d+)/16", t)
+            code = int(m.group(1)) / 16.0 if m else int(re.search(r"code 0x([0-9A-Fa-f]+)", t).group(1), 16)
+            return code - 28
+        z = fires_at(0); step = (fires_at(10) - z) / 10.0
+        lvl = round((mid - z) / step)
 
         def lock(m, level):
             """Records in 2 s, all on the rising edge?, spread of the phase in samples."""
