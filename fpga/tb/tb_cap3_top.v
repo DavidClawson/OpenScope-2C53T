@@ -550,6 +550,21 @@ module tb;
         lvl = 173;
         window(8'h0E, 8'hFF, 10);
         if (rx[8][4] !== 1'b0) begin errors++; $display("FAIL hold is on at boot"); end
+`ifdef SWITCH_BENCH
+        if ($test$plusargs("identity")) begin
+            repeat (2) begin
+                window(8'h0E, 8'hFF, 576);
+                if (rx[1] !== 8'hC3 || rx[2] !== 8'h0E || rx[3] !== 8'hA5 ||
+                    rx[30] !== `SWITCH_BENCH || rx[31] !== 1) errors++;
+                for (sl = 64; sl < 576; sl++)
+                    if (rx[sl] !== ((`SWITCH_BENCH == 2) ? sl[7:0] ^ {7'd0, sl[8]} : 8'h80))
+                        errors++;
+            end
+            if (errors == 0) $display("PASS: role, version and diagnostic tail");
+            else $display("FAIL: %0d errors", errors);
+            $finish;
+        end
+`endif
         if ($test$plusargs("fastonly")) begin        // quick look at T18/T19
             window(8'h08, 8'h80, 2); lvl = 128; #10000000; wait_strobed(30); rate_tests; fast_tests; ask_tests(1);
             if (errors == 0) $display("PASS: every slow rate, the fast engine"); else $display("FAILED: %0d errors", errors);

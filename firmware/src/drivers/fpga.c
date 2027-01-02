@@ -27,6 +27,12 @@
 #include "acq_seek.h"
 #include "avg_sample.h"
 #include "fpga_payload.h"
+#ifdef FPGA_SWITCH_BENCH
+#include "fpga_design.h"
+#include "fw_loader.h"
+#include "settings_store.h"
+#include "signal_gen.h"
+#endif
 #include "fpga_meter_plan.h"
 #include "meter_data.h"
 #include "scope_trigger.h"
@@ -4879,6 +4885,58 @@ void fpga_acq_resume(void)
     acq_pause_req = false;
 }
 
+#ifdef FPGA_SWITCH_BENCH
+/* Before task creation or under the shell's SC_SPI3 lease. */
+bool fpga_design_check(void)
+{
+    if (!fpga.initialized || fpga.bus_released || !fpga.h2_upload_done)
+        return false;
+    unsigned id = fpga_design_id();
+    uint16_t before = fpga.spi3_hw_timeouts;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        bool ok = true;
+        SPI3_CS_ASSERT();
+        for (unsigned i = 0; i < 576; i++) {
+            uint8_t value = spi3_xfer(i ? 0xff : 0x0e);
+            if (!design_byte(id, i, value)) ok = false;
+        }
+        SPI3_CS_DEASSERT();
+        if (!ok || before != fpga.spi3_hw_timeouts) return false;
+    }
+    return true;
+}
+
+/* SC_SPI3 has obtained a fresh ack between transactions. Recheck the
+ * guard after the reply drains, before committing to a reset. */
+void fpga_design_reset(unsigned id)
+{
+    taskENTER_CRITICAL();
+    if (!design_valid(id) || id == fpga_design_id() ||
+        !acq_pause_req || !acq_pause_ack || !fpga.initialized || fpga.bus_released ||
+        current_mode != MODE_OSCILLOSCOPE || ui_modal_active ||
+        siggen_get_config()->output_enabled || settings_store_pending() ||
+        fpga_holdlog_active() || fw_loader_state() != FW_LOADER_IDLE) {
+        taskEXIT_CRITICAL();
+        return;
+    }
+    uint16_t before = fpga.spi3_hw_timeouts;
+    fpga_scope_write_reg(0x01, 0x0c);
+    if (before != fpga.spi3_hw_timeouts) {
+        fpga_scope_write_reg(0x01, acq_rate_idx);
+        acq_reprime_req = true;
+        taskEXIT_CRITICAL();
+        return;
+    }
+    /* Terminal path only. No task or interrupt can touch SPI3 during
+     * the 20 ms slow-engine settling interval. SysTick is now ours. */
+    __disable_irq();
+    systick_delay_ms(20);
+    fpga_design_post(id);
+    __DSB();
+    NVIC_SystemReset();
+}
+#endif
+
 /* ═══════════════════════════════════════════════════════════════════
  * SPI3 FPGA config handshake (shared by fpga_init and `fpga reinit`)
  *
@@ -5258,6 +5316,12 @@ static void bb_cmd16(uint8_t hi, uint8_t lo)
 
 uint8_t fpga_bitbang_config_sequence(void)
 {
+    fpga_reader_t reader;
+    if (!fpga_reader_open(&reader)) {
+        fpga.h2_bytes_sent = 0;
+        fpga.h2_upload_done = 0;
+        return 0;
+    }
     gpio_init_type gpio_cfg;
     gpio_default_para_init(&gpio_cfg);
 
@@ -5314,8 +5378,12 @@ uint8_t fpga_bitbang_config_sequence(void)
     (void)bb_xfer(0);
     GPIOB->clr = BB_CS;
     (void)bb_xfer(0x3B);
-    for (uint32_t i = 0; i < fpga_payload.size; ++i)
-        (void)bb_xfer(fpga_payload.bytes[i]);
+    while (reader.remaining) {
+        unsigned length;
+        const uint8_t *page = fpga_reader_next(&reader, &length);
+        for (unsigned i = 0; i < length; ++i)
+            (void)bb_xfer(page[i]);
+    }
     GPIOB->scr = BB_CS;
     fpga.h2_bytes_sent  = fpga_payload.size;
     fpga.h2_upload_done = 1;
@@ -5553,6 +5621,12 @@ bool fpga_apply_coupling(uint8_t ch, uint8_t coupling)
 
 uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
 {
+    fpga_reader_t reader;
+    if (!fpga_reader_open(&reader)) {
+        fpga.h2_bytes_sent = 0;
+        fpga.h2_upload_done = 0;
+        return 0;
+    }
     gpio_init_type gpio_cfg;
     gpio_default_para_init(&gpio_cfg);
 
@@ -5868,7 +5942,11 @@ uint8_t fpga_spi3_config_sequence(const fpga_cfg_seq_opts_t *opt)
     fpga.h2_rx_other_count = 0;
     fpga.h2_close_rx_len = 0;
     memset((void *)fpga.h2_close_rx, 0, sizeof(fpga.h2_close_rx));
-    spi3_pump_h2_record(fpga_payload.bytes, fpga_payload.size);
+    while (reader.remaining) {
+        unsigned length;
+        const uint8_t *page = fpga_reader_next(&reader, &length);
+        spi3_pump_h2_record(page, length);
+    }
     if (!opt->single_br) spi3_set_br(opt->cmd_br);  /* EXP-34: keep SPE untouched */
     /* Trailing clocks: Gowin runs the CRC-check / DONE / wakeup on CCLK cycles
      * AFTER the last config byte. Our sequence sent none; rosenrot00's working

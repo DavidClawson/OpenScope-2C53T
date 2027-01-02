@@ -256,6 +256,10 @@ bool settings_store_flush(uint32_t now_ms)
     return write_now();
 }
 
+#ifdef FPGA_SWITCH_BENCH
+bool settings_store_pending(void) { return g_auto.pending; }
+#endif
+
 const settings_store_status_t *settings_store_get_status(void) { return &g_status; }
 
 /* ═══════════════════════════════════════════════════════════════════

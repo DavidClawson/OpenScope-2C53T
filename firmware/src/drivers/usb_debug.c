@@ -69,6 +69,9 @@
 #include "../ui/meter_voltage_wave.h"
 
 #include "fpga_payload.h"
+#ifdef FPGA_SWITCH_BENCH
+#include "fpga_design.h"
+#endif
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -3984,6 +3987,31 @@ static void cmd_fpga_bus_reacquire(void)
     usb_send_str("  Config port left untouched. `fpga reinit` now drives it.\r\n");
 }
 
+#ifdef FPGA_SWITCH_BENCH
+static void cmd_fpga_design(const char *args)
+{
+    if (!fpga_design_check()) {
+        usb_send_str("ERR: FPGA check failed\r\n");
+        return;
+    }
+    if (!*args) {
+        usb_debug_printf("design=%s id=%u version=%u verified=512\r\n",
+                         fpga_payload_name, fpga_design_id(), DESIGN_VERSION);
+        return;
+    }
+    unsigned id = !strcmp(args, "scope") ? DESIGN_SCOPE :
+                  !strcmp(args, "pattern") ? DESIGN_PATTERN : 0;
+    if (!id || id == fpga_design_id()) {
+        usb_send_str("ERR: select the other design (scope or pattern)\r\n");
+        return;
+    }
+    usb_send_str("Switch requested. Check design after reconnect.\r\n");
+    vTaskDelay(pdMS_TO_TICKS(100));
+    fpga_design_reset(id);
+    usb_send_str("ERR: switch refused. Use idle scope with GEN off.\r\n");
+}
+#endif
+
 /* fpga configbb — run the GPIO bit-bang SSPI config on demand (H7 step 1).
  * Fires the SAME bit-bang loader coldtrace uses at boot, but from the shell on
  * guest-bringup-bb, so bit-bang (succeeds) and hardware-SPI (`fpga reinit`, fails)
@@ -3996,6 +4024,10 @@ static void cmd_fpga_configbb(void)
 #if FPGA_CONFIG_B
     usb_send_str("bit-bang SSPI config (05-less V0.4 framing) — firing...\r\n");
     (void)fpga_bitbang_config_sequence();
+    if (!fpga.h2_upload_done) {
+        usb_send_str("FPGA upload incomplete\r\n");
+        return;
+    }
     uint32_t sr = ((uint32_t)fpga.cfg_status_reg[0] << 24) |
                   ((uint32_t)fpga.cfg_status_reg[1] << 16) |
                   ((uint32_t)fpga.cfg_status_reg[2] << 8) |
@@ -6714,6 +6746,11 @@ static void cmd_spi3_acqtest(void)
  * ═══════════════════════════════════════════════════════════════════ */
 static void cmd_spi3_h2txdiag(void)
 {
+    fpga_reader_t reader;
+    if (!fpga_reader_open(&reader)) {
+        usb_send_str("FPGA payload validation failed\r\n");
+        return;
+    }
     usb_send_str("=== H2 TX Replay Diagnostic ===\r\n");
     usb_send_str("Samples MISO only; no recovered ACK/apply proof.\r\n\r\n");
 
@@ -6743,8 +6780,14 @@ static void cmd_spi3_h2txdiag(void)
     resp_start[1] = spi3_raw_xfer(0x00);
 
     /* Stream entire table, sampling at key points */
+    unsigned base = 0, length = 0;
+    const uint8_t *page = NULL;
     for (uint32_t i = 0; i < fpga_payload.size; i++) {
-        uint8_t rx = spi3_raw_xfer(fpga_payload.bytes[i]);
+        if (i == base + length) {
+            base = i;
+            page = fpga_reader_next(&reader, &length);
+        }
+        uint8_t rx = spi3_raw_xfer(page[i - base]);
 
         if (rx != 0xFF && rx != 0xEE) total_nonff++;
 
@@ -7876,6 +7919,10 @@ reinit_bad_token:
         usb_send_str("reinit: SINGLE-BR — no spi3_set_br/SPE toggle through the transaction (EXP-34)\r\n");
 
     uint8_t close = fpga_spi3_config_sequence(&opt);
+    if (!fpga.h2_upload_done) {
+        usb_send_str("FPGA upload incomplete\r\n");
+        return;
+    }
 
     usb_debug_printf("0x3A close: %02X (stock F8)\r\n", close);
     usb_debug_printf("0x03 status: %02X %02X %02X %02X (stock 00 01 42 2E)\r\n",
@@ -8639,6 +8686,10 @@ static const shell_cmd_t shell_cmds[] = {
           "fpga busrelease                 Hand SPI3 to an external master (one-way, EXPERIMENTAL)\r\n"),
     CMD_V("fpga busreacquire", cmd_fpga_bus_reacquire, SC_EXACT,
           "fpga busreacquire               Take SPI3 back after busrelease (H7 capture prep)\r\n"),
+#ifdef FPGA_SWITCH_BENCH
+    CMD_A("fpga design", cmd_fpga_design, SC_SPI3,
+          "fpga design [scope|pattern]     Verify, or restart into another design\r\n"),
+#endif
     CMD_V("fpga configbb", cmd_fpga_configbb, SC_EXACT,
           "fpga configbb                   Run GPIO bit-bang SSPI config on demand (H7 step 1)\r\n"),
     CMD_V("fpga stock diag", cmd_fpga_stock_diag, SC_EXACT,
